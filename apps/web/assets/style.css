@@ -4293,6 +4293,35 @@ dialog.issue-panel .dlg-body {
   padding-left: 18px;
   overflow-wrap: anywhere;
 }
+/* what an import says of its file (E8-5): long lists scroll in their box */
+.csv-box {
+  max-height: 40vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.csv-box:empty {
+  display: none;
+}
+.csv-box p {
+  margin: 0;
+}
+.csv-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.csv-name {
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+#import-file {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+
 .list-table .list-select {
   width: 1%;
   padding-right: 0;

@@ -25,6 +25,7 @@ use ceiba_ui::gateway::{
     NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::gateway::{Column, FilterDraft, SavedFilter, SearchResult};
+use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportProblem, ImportReport, Separator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
@@ -926,6 +927,49 @@ async fn send_body(
     path: &str,
     body: Option<(&str, JsValue)>,
 ) -> Result<(String, Option<RequestId>), GatewayError> {
+    let (response, request_id) = respond(method, path, body).await?;
+    let text = text_of(&response).await;
+    if response.ok() {
+        return Ok((text, request_id));
+    }
+    Err(error_of(&text, response.status(), request_id))
+}
+
+/// Sends one `GET` and answers the bytes of a successful response as they
+/// are: reading them as text would drop the byte order mark of a CSV file.
+async fn download(path: &str) -> Result<FileContent, GatewayError> {
+    let (response, request_id) = respond("GET", path, None).await?;
+    if !response.ok() {
+        let text = text_of(&response).await;
+        return Err(error_of(&text, response.status(), request_id));
+    }
+    // Cut off on its way: as an answer that cannot be read.
+    let cut = || unreadable().with_request_id(request_id);
+    let promise = response.array_buffer().map_err(|_| cut())?;
+    let content = JsFuture::from(promise).await.map_err(|_| cut())?;
+    Ok(FileContent::new(
+        &js_sys::Uint8Array::new(&content).to_vec(),
+    ))
+}
+
+async fn text_of(response: &Response) -> String {
+    match response.text() {
+        Ok(promise) => JsFuture::from(promise)
+            .await
+            .ok()
+            .and_then(|text| text.as_string())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
+/// Sends one request and answers its response, whatever its status, with the
+/// identifier of its request.
+async fn respond(
+    method: &str,
+    path: &str,
+    body: Option<(&str, JsValue)>,
+) -> Result<(Response, Option<RequestId>), GatewayError> {
     let window = web_sys::window().ok_or(GatewayError::Unreachable)?;
     let init = RequestInit::new();
     init.set_method(method);
@@ -945,24 +989,13 @@ async fn send_body(
         .await
         .map_err(|_| GatewayError::Unreachable)?;
     let response: Response = response.dyn_into().map_err(|_| GatewayError::Unreachable)?;
-    let text = match response.text() {
-        Ok(promise) => JsFuture::from(promise)
-            .await
-            .ok()
-            .and_then(|text| text.as_string())
-            .unwrap_or_default(),
-        Err(_) => String::new(),
-    };
     let request_id = response
         .headers()
         .get("x-request-id")
         .ok()
         .flatten()
         .and_then(|id| RequestId::parse(&id));
-    if response.ok() {
-        return Ok((text, request_id));
-    }
-    Err(error_of(&text, response.status(), request_id))
+    Ok((response, request_id))
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, GatewayError> {
@@ -2154,6 +2187,52 @@ impl Gateway for HttpGateway {
         .await
     }
 
+    async fn export_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+        separator: Separator,
+    ) -> Result<FileContent, GatewayError> {
+        download(&export_path(
+            organization,
+            project,
+            query,
+            language,
+            separator,
+        ))
+        .await
+    }
+
+    async fn preview_import(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportPreview, GatewayError> {
+        let path = import_path(organization, project, false, create_statuses);
+        post_csv(&path, content, |text| {
+            read::<PreviewBody>(&text).map(PreviewBody::preview)
+        })
+        .await
+    }
+
+    async fn import_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportReport, GatewayError> {
+        let path = import_path(organization, project, true, create_statuses);
+        post_csv(&path, content, |text| {
+            read::<ReportBody>(&text).map(ReportBody::report)
+        })
+        .await
+    }
+
     async fn delete_issues(
         &self,
         organization: &OrganizationId,
@@ -3076,6 +3155,134 @@ fn search_path(
     )
 }
 
+/// The address of the file of a query (E8-5), also for the desktop, which
+/// asks for it again to save it.
+pub(crate) fn export_url(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    query: &str,
+    language: Language,
+    separator: Separator,
+) -> String {
+    let path = export_path(organization, project, query, language, separator);
+    api_url(API_ORIGIN, &path)
+}
+
+fn export_path(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    query: &str,
+    language: Language,
+    separator: Separator,
+) -> String {
+    project_path(
+        organization,
+        project,
+        &format!(
+            "/export?q={}&language={}&separator={}",
+            percent_encoded(query),
+            language.tag(),
+            separator.as_str()
+        ),
+    )
+}
+
+fn import_path(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    apply: bool,
+    create_statuses: bool,
+) -> String {
+    project_path(
+        organization,
+        project,
+        &format!("/import?apply={apply}&create_statuses={create_statuses}"),
+    )
+}
+
+/// Sends the file as it is and reads the answer with `decode`.
+async fn post_csv<T>(
+    path: &str,
+    content: &FileContent,
+    decode: impl FnOnce(String) -> Result<T, GatewayError>,
+) -> Result<T, GatewayError> {
+    let body = js_sys::Uint8Array::from(content.bytes());
+    let (text, request_id) = send_body("POST", path, Some(("text/csv", body.into()))).await?;
+    decode_answer(text, request_id, decode)
+}
+
+#[derive(Deserialize)]
+struct PreviewBody {
+    rows: u32,
+    ready: u32,
+    missing_statuses: Vec<String>,
+    can_create_statuses: bool,
+    unknown_people: Vec<String>,
+    unknown_sprints: Vec<String>,
+    unknown_versions: Vec<String>,
+    ignored_columns: Vec<String>,
+    problems: Vec<ProblemBody>,
+}
+
+#[derive(Deserialize)]
+struct ProblemBody {
+    row: u32,
+    code: String,
+}
+
+impl PreviewBody {
+    fn preview(self) -> ImportPreview {
+        ImportPreview {
+            rows: self.rows,
+            ready: self.ready,
+            missing_statuses: self.missing_statuses,
+            can_create_statuses: self.can_create_statuses,
+            unknown_people: self.unknown_people,
+            unknown_sprints: self.unknown_sprints,
+            unknown_versions: self.unknown_versions,
+            ignored_columns: self.ignored_columns,
+            problems: self
+                .problems
+                .into_iter()
+                .map(|problem| ImportProblem {
+                    row: problem.row,
+                    code: problem.code,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ReportBody {
+    created: u32,
+    failed: Vec<FailedRowBody>,
+}
+
+#[derive(Deserialize)]
+struct FailedRowBody {
+    row: u32,
+    code: String,
+    created: bool,
+}
+
+impl ReportBody {
+    fn report(self) -> ImportReport {
+        ImportReport {
+            created: self.created,
+            failed: self
+                .failed
+                .into_iter()
+                .map(|failed| ImportFailure {
+                    row: failed.row,
+                    code: failed.code,
+                    created: failed.created,
+                })
+                .collect(),
+        }
+    }
+}
+
 fn issue_type_text(issue_type: IssueType) -> &'static str {
     match issue_type {
         IssueType::Epic => "epic",
@@ -3174,6 +3381,89 @@ mod tests {
         assert_eq!(
             search_path(&organization, &project, "tipo = error", Language::English),
             "/organizations/o/projects/p/search?q=tipo%20%3D%20error&language=en"
+        );
+    }
+
+    #[test]
+    fn an_export_asks_for_the_query_its_words_and_its_separator() {
+        let organization = OrganizationId("o".to_owned());
+        let project = ProjectId("p".to_owned());
+        assert_eq!(
+            export_path(
+                &organization,
+                &project,
+                "tipo = error",
+                Language::Spanish,
+                Separator::Semicolon
+            ),
+            "/organizations/o/projects/p/export?q=tipo%20%3D%20error&language=es&separator=semicolon"
+        );
+        assert_eq!(
+            export_url(
+                &organization,
+                &project,
+                "",
+                Language::English,
+                Separator::Comma
+            ),
+            "/api/v1/organizations/o/projects/p/export?q=&language=en&separator=comma"
+        );
+    }
+
+    #[test]
+    fn an_import_says_whether_it_applies_and_creates_statuses() {
+        let organization = OrganizationId("o".to_owned());
+        let project = ProjectId("p".to_owned());
+        assert_eq!(
+            import_path(&organization, &project, false, true),
+            "/organizations/o/projects/p/import?apply=false&create_statuses=true"
+        );
+        assert_eq!(
+            import_path(&organization, &project, true, false),
+            "/organizations/o/projects/p/import?apply=true&create_statuses=false"
+        );
+    }
+
+    #[test]
+    fn a_look_at_a_file_is_read() {
+        let body = r#"{"rows":3,"ready":2,"missing_statuses":["Revisión"],
+            "can_create_statuses":true,"unknown_people":["ana"],
+            "unknown_sprints":["Sprint 0"],"unknown_versions":["0.9"],
+            "ignored_columns":["Watchers"],
+            "problems":[{"row":4,"code":"issue_title_missing"}]}"#;
+        let text = |text: &str| vec![text.to_owned()];
+        assert_eq!(
+            read::<PreviewBody>(body).map(PreviewBody::preview),
+            Ok(ImportPreview {
+                rows: 3,
+                ready: 2,
+                missing_statuses: text("Revisión"),
+                can_create_statuses: true,
+                unknown_people: text("ana"),
+                unknown_sprints: text("Sprint 0"),
+                unknown_versions: text("0.9"),
+                ignored_columns: text("Watchers"),
+                problems: vec![ImportProblem {
+                    row: 4,
+                    code: "issue_title_missing".to_owned(),
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn an_import_says_which_rows_failed_and_which_were_created_in_part() {
+        let body = r#"{"created":2,"failed":[{"row":4,"code":"refused","created":true}]}"#;
+        assert_eq!(
+            read::<ReportBody>(body).map(ReportBody::report),
+            Ok(ImportReport {
+                created: 2,
+                failed: vec![ImportFailure {
+                    row: 4,
+                    code: "refused".to_owned(),
+                    created: true,
+                }],
+            })
         );
     }
 

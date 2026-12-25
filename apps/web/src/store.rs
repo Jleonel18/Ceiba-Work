@@ -16,7 +16,7 @@ use leptos::task::spawn_local;
 
 use crate::address::{self, Entry};
 use crate::browser::{self, BrowserClipboard};
-use crate::http::HttpGateway;
+use crate::http::{HttpGateway, export_url};
 use crate::storage::BrowserStorage;
 use crate::texts::{self, Texts};
 
@@ -73,6 +73,21 @@ impl Store {
 
     fn run(self, commands: Vec<Command>) {
         for command in commands {
+            // So is keeping a file: `perform` has no document.
+            if let Command::SaveExport {
+                name,
+                content,
+                organization,
+                project,
+                query,
+                language,
+                separator,
+            } = command
+            {
+                let again = || export_url(&organization, &project, &query, language, separator);
+                browser::save_file(&name, &content, again);
+                continue;
+            }
             // A wait is the shell's: `perform` has no clock.
             if let Command::Wait(ticket, millis) = command {
                 set_timeout(

@@ -10,6 +10,7 @@ mod bell;
 mod board;
 mod bulk;
 mod ceiba;
+mod csv;
 mod dialogs;
 mod email;
 mod entry;

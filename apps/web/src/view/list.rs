@@ -20,6 +20,7 @@ use super::board::{
     version_text,
 };
 use super::bulk::{BulkBar, BulkDialogs, BulkSaidBox, SelectDrawn, SelectRow};
+use super::csv::{CsvButtons, CsvDialogs};
 use super::dialogs::{CloseButton, Modal};
 use super::{FailureNotice, NoticeBox, Spinner, focus, store};
 use crate::texts::{self, ListTexts};
@@ -135,6 +136,7 @@ pub fn ListTabView() -> impl IntoView {
         <Filters/>
         <Results/>
         <ColumnsDialog/>
+        <CsvDialogs/>
         <FilterDialog/>
         <DeleteDialog/>
         {move || panel.get().then(|| view! { <IssuePanelDialog/> })}
@@ -228,7 +230,7 @@ fn query_sentence(error: &QueryError, text: &ListTexts) -> &'static str {
 }
 
 /// The sentence, the word and the character of a wrong query.
-fn query_said(error: &QueryError, text: &ListTexts) -> String {
+pub(super) fn query_said(error: &QueryError, text: &ListTexts) -> String {
     let mut said = query_sentence(error, text).to_owned();
     if let Some(term) = error.term().filter(|term| !term.is_empty()) {
         said.push(' ');
@@ -464,6 +466,7 @@ fn Results() -> impl IntoView {
                 <button class="btn second small" type="button" on:click=move |_| store.send(Msg::ColumnsPressed)>
                     {move || lt().columns}
                 </button>
+                <CsvButtons/>
             </div>
         </div>
         <BulkSaidBox/>
