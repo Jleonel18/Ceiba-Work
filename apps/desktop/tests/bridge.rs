@@ -374,7 +374,7 @@ fn without_its_state_the_desktop_answers_503() {
 /// the same name.
 #[cfg(not(windows))]
 #[tokio::test]
-async fn an_attached_file_is_kept_as_it_was() {
+async fn an_attached_file_and_an_exported_one_are_kept_as_they_were() {
     const API: &str = "ceiba://localhost/api/v1";
     let app = TestApp::open().await;
     let delivery = ceiba_wiring::spawn_event_delivery(&app.storage, DeliveryWaker::new());
@@ -429,6 +429,17 @@ async fn an_attached_file_is_kept_as_it_was() {
     assert_eq!(
         ceiba_desktop::downloads::fetch(app.router.clone(), &gone).await,
         Err(StatusCode::NOT_FOUND)
+    );
+
+    // So is the file of an export (E8-5), with its byte order mark.
+    let exported = format!("{API}{project}/export?q=&language=es&separator=semicolon");
+    let exported = ceiba_desktop::downloads::fetch(app.router.clone(), &exported);
+    let exported = exported.await.unwrap();
+    assert_eq!(exported.name, "TAL.csv");
+    assert!(
+        exported
+            .content
+            .starts_with("\u{feff}Clave;Tipo;".as_bytes())
     );
     delivery.abort();
     let _ = delivery.await;

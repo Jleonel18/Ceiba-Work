@@ -137,8 +137,9 @@ pub(crate) async fn export<P: SearchPorts>(
     )
     .execute(actor, organization, project, &text, language, separator)
     .await?;
-    // The key of a project is only uppercase letters and digits.
-    let disposition = format!("attachment; filename=\"{}.csv\"", exported.project_key);
+    // The key of a project is only uppercase letters and digits. Written as
+    // that of an attached file, which is how the desktop reads it.
+    let disposition = format!("attachment; filename*=UTF-8''{}.csv", exported.project_key);
     Ok((
         StatusCode::OK,
         [

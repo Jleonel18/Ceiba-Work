@@ -163,7 +163,7 @@ async fn is_download(world: &mut HttpWorld, name: String) {
     assert_eq!(header(CONTENT_TYPE), Some("text/csv; charset=utf-8"));
     assert_eq!(
         header(CONTENT_DISPOSITION),
-        Some(format!("attachment; filename=\"{name}\"").as_str())
+        Some(format!("attachment; filename*=UTF-8''{name}").as_str())
     );
     assert_eq!(headers["x-content-type-options"], "nosniff");
 }
