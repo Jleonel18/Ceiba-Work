@@ -262,7 +262,7 @@ async fn find_in_project<R: IssueRepository>(
 /// what the check saw changes between the two (the sprint is closed, the
 /// version released, the assignee loses the right to write, the issue keeps
 /// changing or the storage fails), the issue is left moved, not edited, and
-/// refused with the reason of the edit.
+/// refused with the reason of what failed.
 pub struct ChangeIssues<'a, R, A, W, S, V, E, C, G> {
     issues: &'a R,
     access: &'a A,
