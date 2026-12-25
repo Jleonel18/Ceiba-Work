@@ -14,7 +14,7 @@ use ceiba_issues::domain::Placement;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
-use crate::json::{JsonBody, PathParams};
+use crate::json::{JsonBody, PathParams, present};
 use crate::ports::IssuePorts;
 use crate::routes::attachments::parameter;
 use crate::session::{self, Actor};
@@ -207,15 +207,6 @@ pub(crate) struct EditIssueRequest {
     /// has. Read as text so that one that is not a UUID is
     /// `blocker_not_found`.
     blocked_by: Option<Vec<String>>,
-}
-
-/// A field that is in the body, even as `null`: `Some(None)`. One that is
-/// not there stays `None` through `#[serde(default)]`.
-fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// `PUT /organizations/{org}/projects/{project}/issues/{issue}` (E4-2):

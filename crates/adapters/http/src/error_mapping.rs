@@ -38,9 +38,9 @@ use ceiba_identity::domain::{
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
-    AddCommentError, AttachmentError, CreateIssueError, DeleteIssueError, EditIssueError,
-    ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
-    RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
+    AddCommentError, AttachmentError, BulkError, BulkFailure, CreateIssueError, DeleteIssueError,
+    EditIssueError, ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError,
+    ListIssuesError, RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     AttachmentViolation, CommentViolation, DateViolation, IssueViolation, LabelViolation,
@@ -971,6 +971,30 @@ impl From<ListIssueHistoryError> for ApiError {
 /// `high` and `highest` (E4-2).
 pub(crate) fn unknown_priority() -> ApiError {
     unprocessable("unknown_priority")
+}
+
+impl From<BulkError> for ApiError {
+    fn from(error: BulkError) -> Self {
+        match error {
+            BulkError::NotAllowed => Self::not_allowed(),
+            BulkError::NotFound => project_not_found(),
+            BulkError::NoIssues => unprocessable("no_issues"),
+            BulkError::TooMany => unprocessable("too_many_issues"),
+            BulkError::NoChange => unprocessable("no_change"),
+            BulkError::Storage(error) => error.into(),
+        }
+    }
+}
+
+/// Why one issue of many was refused: the same answer as on its own.
+impl From<BulkFailure> for ApiError {
+    fn from(failure: BulkFailure) -> Self {
+        match failure {
+            BulkFailure::Edit(error) => error.into(),
+            BulkFailure::Move(error) => error.into(),
+            BulkFailure::Delete(error) => error.into(),
+        }
+    }
 }
 
 impl From<EditIssueError> for ApiError {

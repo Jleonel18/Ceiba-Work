@@ -10,6 +10,7 @@
 mod ai;
 mod attachments;
 mod backlog;
+mod bulk;
 mod comments;
 mod email;
 mod github;

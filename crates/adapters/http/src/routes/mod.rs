@@ -12,6 +12,7 @@ mod account;
 mod accounts;
 mod ai;
 mod attachments;
+mod bulk;
 mod comments;
 mod email;
 mod github;
@@ -275,6 +276,16 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/issues",
             get(issues::list::<P>).post(issues::create::<P>),
+        )
+        // Static segments win over `/issues/{issue}`; no issue is called
+        // like them.
+        .route(
+            "/organizations/{org}/projects/{project}/issues/changes",
+            post(bulk::change::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/deletions",
+            post(bulk::delete::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/sprints",

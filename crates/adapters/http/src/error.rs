@@ -65,6 +65,11 @@ impl ApiError {
         }
     }
 
+    /// The stable code, for an answer that carries one per item (E8-4).
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
+    }
+
     pub(crate) fn malformed_request() -> Self {
         Self::new(StatusCode::BAD_REQUEST, "malformed_request")
     }

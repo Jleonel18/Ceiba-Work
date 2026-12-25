@@ -258,6 +258,8 @@ async fn every_write_of_projects_from_another_site_is_refused() {
         (Method::POST, format!("{base}/{org}/members")),
         (Method::PUT, format!("{base}/{org}/members/{account}")),
         (Method::DELETE, format!("{base}/{org}/members/{account}")),
+        (Method::POST, format!("{base}/{org}/issues/changes")),
+        (Method::POST, format!("{base}/{org}/issues/deletions")),
     ];
     for (method, path) in writes {
         let request = request(method.clone(), &path)
