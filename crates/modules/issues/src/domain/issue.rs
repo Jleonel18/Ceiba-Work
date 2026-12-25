@@ -54,6 +54,16 @@ impl IssueType {
     pub fn is_planned(self) -> bool {
         matches!(self, Self::Story | Self::Task | Self::Bug)
     }
+
+    /// How high the type is in the hierarchy: an issue only has as children
+    /// issues of a lower level.
+    pub fn level(self) -> u8 {
+        match self {
+            Self::Subtask => 0,
+            Self::Story | Self::Task | Self::Bug => 1,
+            Self::Epic => 2,
+        }
+    }
 }
 
 /// The number of an issue within its project: it starts at 1 in every

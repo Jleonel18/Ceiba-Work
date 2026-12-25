@@ -682,6 +682,10 @@ async fn rejected(world: &mut IssuesWorld, reason: String) {
                 ),
             }
         }
+        Some(LastOperation::Bulk) => match world.bulk.as_ref().expect("no change was attempted") {
+            Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
+            Ok(outcome) => panic!("it was done: {outcome:?}; expected: {reason}"),
+        },
         Some(LastOperation::Created) | None => {
             match world.created.as_ref().expect("no operation was attempted") {
                 Err(rejection) => assert_eq!(rejection, &Rejection::from_words(&reason)),
@@ -1001,7 +1005,7 @@ async fn sees_no_issues(world: &mut IssuesWorld) {
 
 // Editing issues (E4-2)
 
-fn priority_named(words: &str) -> Priority {
+pub(crate) fn priority_named(words: &str) -> Priority {
     match words {
         "más baja" => Priority::Lowest,
         "baja" => Priority::Low,

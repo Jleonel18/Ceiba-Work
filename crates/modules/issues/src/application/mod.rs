@@ -8,6 +8,7 @@
 
 mod add_comment;
 mod attachments;
+mod bulk;
 mod create;
 mod delete;
 mod describe;
@@ -30,6 +31,10 @@ pub use add_comment::{AddComment, AddCommentCommand, AddCommentError};
 pub use attachments::{
     AttachFile, AttachFileCommand, AttachmentError, ListAttachments, ReadAttachment,
     RemoveAttachment,
+};
+pub use bulk::{
+    BulkError, BulkFailure, BulkOutcome, ChangeIssues, ChangeIssuesCommand, Choice, DeleteIssues,
+    IssuesChange, MAX_BULK_ISSUES,
 };
 pub use create::{CreateIssue, CreateIssueCommand, CreateIssueError, KeyedIssue};
 pub use delete::{DeleteIssue, DeleteIssueError};

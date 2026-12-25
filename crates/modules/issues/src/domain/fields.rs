@@ -172,6 +172,29 @@ impl Label {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether `text` names this label: without the spaces at the sides and
+    /// ignoring case (E4-2).
+    pub fn is_named(&self, text: &str) -> bool {
+        self.0.to_lowercase() == text.trim().to_lowercase()
+    }
+}
+
+/// The labels an issue is asked to have when those of `remove` are taken
+/// from it and then those of `add` it does not have are added (E8-4).
+/// [`Labels::new`] checks the result.
+pub fn relabelled(current: &[Label], remove: &[String], add: &[String]) -> Vec<String> {
+    let mut labels: Vec<Label> = current
+        .iter()
+        .filter(|label| !remove.iter().any(|text| label.is_named(text)))
+        .cloned()
+        .collect();
+    for text in add {
+        if !labels.iter().any(|label| label.is_named(text)) {
+            labels.push(Label::restore(text.clone()));
+        }
+    }
+    labels.into_iter().map(|label| label.0).collect()
 }
 
 impl fmt::Display for Label {
@@ -207,10 +230,7 @@ impl Labels {
         let mut labels: Vec<Label> = Vec::with_capacity(texts.len());
         for text in texts {
             let label = Label::new(text)?;
-            if labels
-                .iter()
-                .any(|kept| kept.as_str().to_lowercase() == label.as_str().to_lowercase())
-            {
+            if labels.iter().any(|kept| kept.is_named(label.as_str())) {
                 return Err(LabelViolation::Repeated);
             }
             labels.push(label);
