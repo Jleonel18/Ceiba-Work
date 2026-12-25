@@ -168,7 +168,12 @@ pub fn BulkBar() -> impl IntoView {
                 </p>
                 {button(Msg::BulkChangePressed, || text().change)}
                 {button(Msg::BulkDeletePressed, || bt().delete)}
-                {button(Msg::SelectionCleared, || text().clear)}
+                <button class="btn second small" type="button" disabled=sending
+                    on:click=move |_| {
+                        store.send(Msg::SelectionCleared);
+                        // The bar goes away with its button.
+                        request_animation_frame(|| focus(".list-select input"));
+                    }>{move || text().clear}</button>
             </div>
         })}
         {move || capped.get().then(|| view! {

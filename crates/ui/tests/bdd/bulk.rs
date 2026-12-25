@@ -471,6 +471,11 @@ fn system_failed(world: &mut UiWorld) {
     ));
 }
 
+#[then("la lista no dice nada de los cambios en bloque")]
+fn says_nothing(world: &mut UiWorld) {
+    assert_eq!(bulk(world).said(), None);
+}
+
 #[then(expr = "los sprints se han pedido {int} veces")]
 fn sprints_asked(world: &mut UiWorld, times: usize) {
     assert_eq!(world.server.count(Call::ListSprints), times);

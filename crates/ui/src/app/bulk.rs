@@ -89,6 +89,8 @@ impl App {
             let bulk = &mut page.list.bulk;
             if !bulk.selected.is_empty() && bulk.dialog.is_none() && bulk.sending.is_none() {
                 bulk.error = None;
+                // So closing it goes back to the button, not to an old answer.
+                bulk.said = None;
                 bulk.dialog = Some(dialog);
             }
         }

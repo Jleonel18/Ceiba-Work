@@ -326,6 +326,18 @@ Característica: Cambiar y eliminar varias tareas a la vez
       | PC-1  | sprint cerrado |
     Y los sprints se han pedido 2 veces
 
+  Escenario: Al abrir otro cambio se olvida la respuesta anterior
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que abre la pestaña «Lista» del proyecto "PC"
+    Y que selecciona la tarea "PC-1"
+    Cuando pulsa «Cambiar» en la selección
+    Y elige la prioridad "alta" para todas
+    Y envía el cambio
+    Entonces la lista dice que cambió 1 tareas
+    Cuando selecciona la tarea "PC-2"
+    Y pulsa «Cambiar» en la selección
+    Entonces la lista no dice nada de los cambios en bloque
+
   Escenario: Las que desaparecen con el diálogo abierto salen de la selección
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que abre la pestaña «Lista» del proyecto "PC"
