@@ -1667,6 +1667,9 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Límites:** 2000 caracteres, 100 condiciones, 100 valores en las listas, 20 paréntesis anidados y 5 campos para ordenar, comprobados al leer. Ningún texto puede agotar el servidor.
 - **Lo que se guarda es el árbol,** como su texto canónico en inglés, y cada persona lo lee en su idioma. Quien escribe una consulta la ve reescrita en su forma canónica.
 - **Filtros guardados:** un nombre, una consulta, sus columnas y si está compartido. Uno privado no existe para nadie más, ni para un admin. Lo comparte quien puede escribir tareas; solo lo edita su dueño; lo borra su dueño y, si está compartido, también quien tiene `ConfigureProject`. Hasta 100 por persona y proyecto. Sus eventos (`FilterSaved`, `FilterEdited`, `FilterDeleted`) no llevan ni el nombre ni la consulta.
+- **API:** `GET …/projects/{project}/search?q=&language=` y `…/filters` (`GET`, `POST`, y `PUT` y `DELETE` con su identificador). Los errores de una consulta dicen la posición y la palabra donde están.
+- **Migración `0048_saved_filters`:** la tabla `saved_filter`. Deshacerla pierde los filtros.
+- **Escenarios:** `E8-1-*.feature`, `E8-2-*.feature` y `E8-3-vista-de-lista.feature` en `search`, `http` y `ui`.
 
 ## D88 · Cambiar y eliminar muchas tareas a la vez (E8-4)
 
@@ -1680,6 +1683,20 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **El límite de escrituras (D51)** no se esquiva con esto: una petición gasta una escritura por cada 10 tareas, así que 200 cuestan 20 de las 120 de cada minuto.
 - **API:** `POST /organizations/{org}/projects/{project}/issues/changes` con `issue_ids` y `change` (un campo que falta no cambia, `null` lo vacía), y `POST …/issues/deletions` con `issue_ids`. Códigos: `no_issues`, `too_many_issues` y `no_change` (422).
 - **Escenarios:** `E8-4-cambios-en-bloque.feature` (issues) y `E8-4-api-de-cambios-en-bloque.feature` (API). Sin migración.
+
+## D89 · Exportar e importar CSV (E8-5)
+
+- **Decisión (2026-12-25):** las tareas de una consulta se exportan como un archivo CSV, y un archivo CSV, nuestro o de Jira, se importa en un proyecto. El formato lo lee y lo escribe el dominio de `search`, sin una dependencia nueva.
+- **Exporta** quien tiene `ExportData`, que son todos los papeles: las tareas de la consulta, en su orden, con 18 columnas fijas, en español o inglés y separadas por comas o por punto y coma, que es lo que espera Excel donde la coma es el signo decimal.
+- **Ninguna celda se ejecuta como fórmula.** Una hoja de cálculo ejecuta lo que empieza por `=`, `+`, `-` o `@`, así que esas celdas llevan un `'` delante. Lo mismo cada trozo de una celda después de una coma, un punto y coma, un tabulador o un salto de línea: un archivo abierto con un separador que no es el suyo partiría la celda por ahí. Al importar uno de nuestros archivos las marcas se quitan, así que todo vuelve como estaba; de los demás solo se quita la primera, porque las otras pueden ser parte del texto.
+- **Importar solo crea.** Nunca cambia una tarea que existe, así que importar dos veces el mismo archivo hace copias. Hace falta `ImportData`. Cada tarea pasa por los casos de uso que la crean, la editan y la mueven (`CreateIssue`, `EditIssue`, `TransitionIssue`), así que sus reglas, permisos, eventos e historial son los mismos; quien importa es el creador.
+- **Primero se mira:** la misma petición sin `apply` no crea nada y dice cuántas filas están listas, cuáles no y por qué, qué estados faltan, y qué personas, sprints, versiones y columnas se quedarían fuera. La interfaz siempre lo enseña antes de importar.
+- **No es todo o nada:** cada fila acaba creada o rechazada con un código, y la que se creó sin todo lo que pedía lo dice. Una fila cuyo padre se rechazó también se rechaza. Si falla el almacenamiento, la importación se para ahí y lo creado se queda.
+- **Estados:** los que faltan solo se crean si se pide y quien importa tiene `ConfigureProject`; si no, esas tareas empiezan en el primer estado.
+- **Lo que se queda fuera:** las personas que no están en el proyecto, los sprints cerrados o que no existen y las versiones publicadas o que no existen. La tarea se crea sin ellos y al mirar se dice cuáles son. No se crean ni se rellenan, porque un CSV no trae historial: meter una tarea en un sprint cerrado cambiaría lo que ese sprint entregó sin que nada diga cuándo.
+- **Límites:** 5 MiB, 500 filas, 1000 columnas y 48 KiB por descripción, porque una más larga no se podría editar después: la petición para editar la lleva entera y admite 64 KiB. El límite de escrituras (D51) no se esquiva: importar gasta una por cada 10 filas, pedidas antes de crear nada.
+- **API:** `GET …/projects/{project}/export?q=&language=&separator=` y `POST …/projects/{project}/import?apply=&create_statuses=`, con el archivo como cuerpo. Códigos: `csv_empty`, `csv_unreadable`, `csv_no_title_column` y `csv_too_many_rows` (422), y `payload_too_large` (413). Nada del archivo va a los registros ni a los errores.
+- **Escenarios:** `E8-5-exportar-csv.feature` y `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) y `E8-5-csv.feature` (interfaz). Sin migración.
 
 ## Sin decidir
 

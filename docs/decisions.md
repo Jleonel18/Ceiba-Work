@@ -1668,6 +1668,9 @@ Date of this round: November 10, 2026.
 - **Limits:** 2000 characters, 100 conditions, 100 values in the lists, 20 nested parentheses and 5 fields to sort by, checked while reading. No text can exhaust the server.
 - **What is stored is the tree,** as its canonical text in English, and each person reads it in their language. Whoever types a query sees it rewritten in its canonical form.
 - **Saved filters:** a name, a query, its columns, and whether it is shared. A private one does not exist for anyone else, not even an admin. Whoever may write issues shares it; only its owner edits it; its owner deletes it and, if it is shared, also whoever has `ConfigureProject`. Up to 100 for each person and project. Its events (`FilterSaved`, `FilterEdited`, `FilterDeleted`) carry neither the name nor the query.
+- **API:** `GET …/projects/{project}/search?q=&language=` and `…/filters` (`GET`, `POST`, and `PUT` and `DELETE` with its identifier). The errors of a query say the position and the word where they are.
+- **Migration `0048_saved_filters`:** the table `saved_filter`. Undoing it loses the filters.
+- **Scenarios:** `E8-1-*.feature`, `E8-2-*.feature` and `E8-3-vista-de-lista.feature` in `search`, `http` and `ui`.
 
 ## D88 · Changing and deleting many issues at once (E8-4)
 
@@ -1681,6 +1684,20 @@ Date of this round: November 10, 2026.
 - **The limit of writes (D51)** is not avoided with it: a request spends one write for every 10 issues, so 200 cost 20 of the 120 of each minute.
 - **API:** `POST /organizations/{org}/projects/{project}/issues/changes` with `issue_ids` and `change` (a missing field is not changed, `null` empties it), and `POST …/issues/deletions` with `issue_ids`. Codes: `no_issues`, `too_many_issues` and `no_change` (422).
 - **Scenarios:** `E8-4-cambios-en-bloque.feature` (issues) and `E8-4-api-de-cambios-en-bloque.feature` (API). No migration.
+
+## D89 · Exporting and importing CSV (E8-5)
+
+- **Decision (2026-12-25):** the issues of a query are exported as a CSV file, and a CSV file, ours or Jira's, is imported into a project. The format is read and written by the domain of `search`, without a new dependency.
+- **Exporting** is for whoever has `ExportData`, which is every role: the issues of the query, in its order, with 18 fixed columns, in Spanish or English and separated by commas or by semicolons, which is what Excel expects where the comma is the decimal sign.
+- **No cell runs as a formula.** A spreadsheet runs what starts with `=`, `+`, `-` or `@`, so those cells get a `'` in front. The same goes for each piece of a cell after a comma, a semicolon, a tab or a line break: a file opened with another separator than its own would split the cell there. When importing one of our files the marks are taken off, so everything comes back as it was; from other files only the first one is, as the others may be part of the text.
+- **An import only creates.** It never changes an issue that exists, so importing the same file twice makes copies. It needs `ImportData`. Each issue goes through the use cases that create, edit and move it (`CreateIssue`, `EditIssue`, `TransitionIssue`), so its rules, permissions, events and history are the same; whoever imports is the reporter.
+- **Looking first:** the same request without `apply` creates nothing and says how many rows are ready, which ones are not and why, which statuses are missing, and which people, sprints, versions and columns would be left out. The interface always shows it before importing.
+- **Not all or nothing:** each row ends created or refused with a code, and one created without all it asked for says so. A row whose parent was refused is refused too. If the storage fails, the import stops there and what was created stays.
+- **Statuses:** those that are missing are only created if it is asked for and whoever imports has `ConfigureProject`; otherwise, those issues start in the first status.
+- **What is left out:** people who are not in the project, sprints that are closed or do not exist, and versions that are released or do not exist. The issue is created without them and looking says which ones. They are not created nor filled in, because a CSV has no history: putting an issue in a closed sprint would change what that sprint delivered without anything saying when.
+- **Limits:** 5 MiB, 500 rows, 1000 columns and 48 KiB for each description, since a longer one could not be edited later: a request to edit carries it whole and admits 64 KiB. The limit of writes (D51) is not avoided: importing spends one for every 10 rows, asked for before creating anything.
+- **API:** `GET …/projects/{project}/export?q=&language=&separator=` and `POST …/projects/{project}/import?apply=&create_statuses=`, with the file as the body. Codes: `csv_empty`, `csv_unreadable`, `csv_no_title_column` and `csv_too_many_rows` (422), and `payload_too_large` (413). Nothing of the file goes into the logs or into the errors.
+- **Scenarios:** `E8-5-exportar-csv.feature` and `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) and `E8-5-csv.feature` (interface). No migration.
 
 ## Undecided
 

@@ -210,12 +210,14 @@ erDiagram
   }
   SAVED_FILTER {
     uuid id PK
-    uuid owner_id FK
-    uuid project_id FK
+    uuid organization_id
+    uuid project_id
+    uuid owner_id
     string name
-    json query "arbol canonico"
+    text query "texto canónico en inglés"
+    string columns "nombres, separados por comas"
     bool shared
-    json columns
+    int revision "concurrencia"
   }
   AUTOMATION_RULE {
     uuid id PK
@@ -447,6 +449,7 @@ Notas:
 - `ISSUE.sprint_id` (migración `0030_issue_sprint`, E6-2, D55) es el sprint de una historia, una tarea o un error, sin clave foránea a `SPRINT`, que es de `planning`; vacío es el backlog. Una subtarea no tiene sprint propio: está en el de su padre. El índice `issue_sprint (project_id, sprint_id)` sirve el tablero del sprint activo y cerrar un sprint. El rollback quita el índice y la columna.
 - `ISSUE_CLOSED_SPRINT` (tabla `issue_closed_sprint`, migración `0031_issue_closed_sprint`, E6-3, D56) es la copia que guarda `issues` de los sprints cerrados: `sprint_id` (clave primaria), `project_id` y `closed_at`, sin claves foráneas a `planning`. La inserta la reacción `issues.sprint-closed` en la misma transacción que mueve las tareas sin terminar del sprint, y una edición que pondría una tarea en un sprint de esta tabla no se guarda; si el destino de lo pendiente ya está en ella, lo pendiente va al backlog. Su rollback quita la tabla y conserva las entregas del suscriptor.
 - `VERSION` (tabla `version`, migración `0046_versions`, E7-1, D84) guarda `id`, `organization_id`, `project_id`, nombre, descripción opcional, fecha prevista opcional, estado (`unreleased` o `released`), revisión, `released_at` y las marcas de tiempo. `name_key`, el nombre en minúsculas, es único junto con `project_id` (índice `version_name_per_project`). No tiene claves foráneas entre módulos, y cada cambio se guarda con su evento. `ISSUE.version_id` es la versión de una tarea, sin clave foránea, con el índice `issue_version (project_id, version_id)`. `ISSUE_RELEASED_VERSION` (`version_id` como clave primaria, `project_id` y `released_at`) es la copia que guarda `issues` de las versiones publicadas, como `ISSUE_CLOSED_SPRINT` lo es de los sprints cerrados. Deshacerla quita las tres cosas y aparta las entradas del historial sobre la versión.
+- `SAVED_FILTER` (tabla `saved_filter`, migración `0048_saved_filters`, E8-2, D87) guarda los filtros guardados: el proyecto, su dueño, un nombre que se puede repetir, la consulta como su texto canónico en inglés, los nombres de sus columnas y si está compartido; además, la revisión y las fechas. No tiene claves foráneas entre módulos, y cada cambio se guarda con su evento. El índice `saved_filter_owner (project_id, owner_id)` los lista y cuenta los de una persona. Deshacer la migración borra la tabla.
 - `ACCOUNT.email` es único y se guarda en minúsculas. Las cuentas creadas antes de que fuera obligatorio lo tienen vacío (`NULL`), que no choca con el índice único (D8).
 - En `SESSION`, `created_at` es el momento en que empezó la sesión. El servidor borra una sesión 90 días después de cerrarse o vencer (D67).
 - `PASSWORD_RESET` guarda los códigos de un solo uso para restablecer una contraseña (E1-6): solo el hash del código, quién lo generó y la versión de credencial de la cuenta en ese momento. `created_at` es cuando se generó; una vez usado (`used_at`), la fila no vuelve a cambiar. El servidor la borra 90 días después de usarse o vencer (D67).
