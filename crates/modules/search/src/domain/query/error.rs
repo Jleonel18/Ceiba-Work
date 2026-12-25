@@ -34,10 +34,11 @@ pub struct QueryError {
 }
 
 impl QueryError {
-    pub(super) fn too_long() -> Self {
+    /// `at` is the first character of the typed text that does not fit.
+    pub(super) fn too_long(at: usize) -> Self {
         Self {
             problem: QueryProblem::TooLong,
-            at: super::MAX_QUERY_CHARS,
+            at,
             term: None,
         }
     }

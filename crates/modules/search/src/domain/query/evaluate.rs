@@ -285,7 +285,11 @@ impl Search<'_> {
             Field::Created => Some(SortKey::Instant(issue.created)),
             Field::Updated => Some(SortKey::Instant(issue.updated)),
             Field::Title => Some(text(&issue.title)),
-            Field::Description => issue.description.as_deref().map(text),
+            Field::Description => issue
+                .description
+                .as_deref()
+                .filter(|own| !own.is_empty())
+                .map(text),
             // As plain bytes (D54).
             Field::Rank => Some(SortKey::Text(issue.rank.clone())),
             Field::Label | Field::Text => None,

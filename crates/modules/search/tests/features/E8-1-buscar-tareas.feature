@@ -210,6 +210,13 @@ Característica: Buscar tareas
       | ORDENAR POR estado, prioridad DESC        | PC-3, PC-5, PC-6, PC-1, PC-2, PC-4 |
       | tipo = historia ORDENAR POR clave DESC    | PC-6, PC-2                         |
 
+  Escenario: Una descripción vacía cuenta como vacía también al ordenar
+    Dado que "PC-1" tiene la descripción ""
+    Cuando "luis" busca «descripción ESTÁ VACÍO»
+    Entonces encuentra, en este orden, "PC-1, PC-4, PC-5, PC-6"
+    Cuando "luis" busca «ORDENAR POR descripción»
+    Entonces encuentra, en este orden, "PC-3, PC-2, PC-1, PC-4, PC-5, PC-6"
+
   Escenario: La respuesta lleva la búsqueda leída
     Cuando "luis" busca «TIPO = BUG»
     Entonces la búsqueda devuelta en español es «tipo = error»

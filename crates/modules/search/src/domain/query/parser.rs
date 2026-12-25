@@ -16,7 +16,7 @@ use super::{
 pub(super) fn parse(text: &str) -> Result<(Option<Condition>, Vec<Sort>), QueryError> {
     // Counted before anything else is done with it.
     if text.chars().nth(MAX_QUERY_CHARS).is_some() {
-        return Err(QueryError::too_long());
+        return Err(QueryError::too_long(MAX_QUERY_CHARS));
     }
     let characters: Vec<char> = text.chars().collect();
     let mut parser = Parser {
@@ -53,12 +53,6 @@ struct Parser {
 impl Parser {
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.next)
-    }
-
-    fn take(&mut self) -> Option<Token> {
-        let token = self.tokens.get(self.next).cloned();
-        self.next += usize::from(token.is_some());
-        token
     }
 
     /// The next token if it is a word, folded.
@@ -197,16 +191,18 @@ impl Parser {
         Ok(Test { field, check })
     }
 
+    /// The operator that `token` starts has to be one the field admits.
+    fn admit(&self, admitted: bool, token: &Token) -> Result<(), QueryError> {
+        if admitted {
+            Ok(())
+        } else {
+            Err(self.about(QueryProblem::OperatorNotAllowed, token))
+        }
+    }
+
     fn check(&mut self, field: Field) -> Result<Check, QueryError> {
         let Some(token) = self.peek().cloned() else {
             return Err(self.unexpected());
-        };
-        let admitted = |admits: bool, parser: &Self| {
-            if admits {
-                Ok(())
-            } else {
-                Err(parser.about(QueryProblem::OperatorNotAllowed, &token))
-            }
         };
         let spec = field.spec();
         if let Kind::Operator(operator) = token.kind {
@@ -218,19 +214,19 @@ impl Parser {
                 | Operator::Less
                 | Operator::LessOrEqual => spec.orders,
             };
-            admitted(admits, self)?;
+            self.admit(admits, &token)?;
             self.next += 1;
             let value = self.value(field)?;
             return Ok(Check::Compare { operator, value });
         }
         let negated = self.skip_word(&["not", "no"]);
         if self.skip_word(&["in", "en"]) {
-            admitted(spec.equals, self)?;
+            self.admit(spec.equals, &token)?;
             let values = self.list(field)?;
             return Ok(Check::In { negated, values });
         }
         if self.skip_word(&["is", "esta"]) {
-            admitted(spec.empties, self)?;
+            self.admit(spec.empties, &token)?;
             // "NO ESTÁ VACÍO" and "ESTÁ NO VACÍO" say the same.
             let negated = negated || self.skip_word(&["not", "no"]);
             if !self.skip_word(&["empty", "vacio"]) {
@@ -349,17 +345,17 @@ impl Parser {
         };
         self.next += 1;
         let (amount, at) = if stuck.is_empty() {
-            match self.take() {
+            match self.peek() {
                 Some(Token {
                     kind: Kind::Word(word),
                     at,
                     ..
-                }) => (word, at),
-                Some(_) => {
-                    self.next -= 1;
-                    return Err(self.unexpected());
+                }) => {
+                    let amount = (word.clone(), *at);
+                    self.next += 1;
+                    amount
                 }
-                None => return Err(self.unexpected()),
+                _ => return Err(self.unexpected()),
             }
         } else {
             (stuck.to_owned(), token.at + 1)
@@ -412,13 +408,10 @@ impl Parser {
 
 /// The only part, or all of them joined.
 fn one_or(mut parts: Vec<Condition>, join: fn(Vec<Condition>) -> Condition) -> Condition {
-    match parts.pop() {
-        Some(only) if parts.is_empty() => only,
-        Some(last) => {
-            parts.push(last);
-            join(parts)
-        }
-        None => join(parts),
+    if parts.len() == 1 {
+        parts.remove(0)
+    } else {
+        join(parts)
     }
 }
 

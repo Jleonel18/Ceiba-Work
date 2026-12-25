@@ -7,6 +7,8 @@ mod field;
 mod fold;
 mod lexer;
 mod parser;
+#[cfg(test)]
+mod tests;
 mod tree;
 mod words;
 mod writer;
@@ -50,7 +52,7 @@ impl Query {
             .into_iter()
             .any(|language| query.written(language).chars().count() > MAX_QUERY_CHARS);
         if too_long {
-            return Err(QueryError::too_long());
+            return Err(QueryError::too_long(text.chars().count()));
         }
         Ok(query)
     }
