@@ -6,6 +6,8 @@ use ceiba_search::domain::{AccountId, OrganizationId, ProjectId, Query, QueryErr
 use ceiba_search::testing::{InMemoryProjectAccess, InMemorySearchableIssues};
 use cucumber::World;
 
+use crate::importing::CsvWorld;
+
 /// The clock stopped at the instant of the scenario.
 #[derive(Debug, Clone, Copy)]
 pub struct FixedClock(pub Timestamp);
@@ -36,6 +38,7 @@ pub struct SearchWorld {
     /// What the project holds, stored again before each search.
     pub searchable: Searchable,
     pub found: Option<Result<FoundIssues, SearchIssuesError>>,
+    pub csv: CsvWorld,
 }
 
 impl Default for SearchWorld {
@@ -52,6 +55,7 @@ impl Default for SearchWorld {
             issues: InMemorySearchableIssues::new(),
             searchable: Searchable::default(),
             found: None,
+            csv: CsvWorld::default(),
         }
     }
 }

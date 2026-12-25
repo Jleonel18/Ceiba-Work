@@ -90,6 +90,8 @@ pub struct SearchedIssue {
 /// The issues of a project and what it has that a query may name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Searchable {
+    /// The key of the project, such as `PC`: it names the exported file.
+    pub project_key: String,
     pub issues: Vec<SearchedIssue>,
     /// In the order of the workflow.
     pub statuses: Vec<SearchedStatus>,

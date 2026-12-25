@@ -3,7 +3,10 @@
 
 use std::future::Future;
 
-use crate::domain::{AccountId, OrganizationId, ProjectId, Searchable};
+use crate::domain::{
+    AccountId, ImportContext, IssueId, IssueToImport, IssueType, OrganizationId, ProjectId,
+    RowProblem, Searchable, StatusGroup, StatusId,
+};
 
 /// Failure of the storage behind a port.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,4 +57,66 @@ pub trait SearchableIssues {
         &self,
         project: ProjectId,
     ) -> impl Future<Output = Result<Searchable, StorageError>> + Send;
+}
+
+/// What happened to one row an import asked to create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateOutcome {
+    /// The issue is there. `problem` is why a later step of it, its fields
+    /// or its status, was refused: it stays without them.
+    Created {
+        id: IssueId,
+        problem: Option<RowProblem>,
+    },
+    /// Nothing was created.
+    Refused(RowProblem),
+}
+
+/// What happened to a status an import asked to create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateStatusOutcome {
+    Created(StatusId),
+    Refused(RowProblem),
+}
+
+/// Where an import writes (E8-5): issues and statuses belong to other
+/// modules, so their use cases are behind this port, and every rule of
+/// theirs holds. The permission to import is checked before any of it.
+pub trait ImportTarget {
+    /// The names a file may refer to in the project, and their identifiers.
+    fn context(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<ImportContext, StorageError>> + Send;
+
+    /// What the issues module would refuse of an issue, without storing
+    /// anything: looking at a file first has to tell the truth. `parent` is
+    /// the type of its parent, which may not be created yet.
+    fn check(&self, issue: &IssueToImport, parent: Option<IssueType>) -> Option<RowProblem>;
+
+    /// Why no status could be called that.
+    fn check_status(&self, name: &str) -> Option<RowProblem>;
+
+    /// Creates an issue, as `actor`, with all its fields and in its status
+    /// (`None`: the one new issues start in).
+    fn create(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        issue: &IssueToImport,
+        parent: Option<IssueId>,
+    ) -> impl Future<Output = Result<CreateOutcome, StorageError>> + Send;
+
+    /// Adds a status at the end of its group of the workflow.
+    fn create_status(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        name: &str,
+        group: StatusGroup,
+    ) -> impl Future<Output = Result<CreateStatusOutcome, StorageError>> + Send;
 }
