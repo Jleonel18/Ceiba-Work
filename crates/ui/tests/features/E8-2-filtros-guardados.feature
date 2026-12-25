@@ -125,6 +125,24 @@ Característica: Filtros guardados
     Entonces la lista avisa de que el filtro ya no existe
     Y «Mis filtros» son ""
 
+  Esquema del escenario: Si el filtro desaparece con su diálogo abierto, el diálogo se cierra
+    Dado que "pedro.r" guardó el filtro "Errores" con la consulta "tipo = error" y las columnas "key, title"
+    Y que "pedro.r" ya inició sesión en el navegador
+    Y que abre la pestaña «Lista» del proyecto "PC"
+    Y que elige el filtro "Errores"
+    Cuando <abre>
+    Y el filtro "Errores" se borra en el servidor
+    Y se vuelven a leer los filtros
+    Entonces no hay ningún diálogo de filtro abierto
+    Y la lista avisa de que el filtro ya no existe
+    Cuando guarda un filtro llamado "Otro"
+    Entonces «Mis filtros» son "Otro"
+
+    Ejemplos:
+      | abre                                   |
+      | pide borrar el filtro                  |
+      | abre el diálogo para cambiar el filtro |
+
   Escenario: Un nombre que el sistema rechaza se dice en el diálogo
     Dado que "pedro.r" ya inició sesión en el navegador
     Y que abre la pestaña «Lista» del proyecto "PC"

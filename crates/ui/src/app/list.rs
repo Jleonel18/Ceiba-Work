@@ -329,7 +329,10 @@ impl App {
         };
         list.filters_loading = None;
         match answer {
-            Ok(filters) => list.filters = Loadable::Loaded(filters),
+            Ok(filters) => {
+                list.filters = Loadable::Loaded(filters);
+                close_dialog_of_gone(list);
+            }
             // Filters already shown stay.
             Err(error) => {
                 if !matches!(list.filters, Loadable::Loaded(_)) {
@@ -740,6 +743,21 @@ impl App {
             commands.extend(self.refresh_project());
         }
         commands
+    }
+}
+
+/// Closes the dialog of a filter that is no longer on the list: nothing else
+/// could be done with it, and it would keep the others from opening. What is
+/// on its way says it by itself when it is answered.
+fn close_dialog_of_gone(list: &mut ListTab) {
+    let open = list
+        .removing
+        .as_ref()
+        .or_else(|| list.form.as_ref()?.editing.as_ref());
+    if list.writing.is_none() && open.is_some_and(|id| list.filter(id).is_none()) {
+        list.removing = None;
+        list.form = None;
+        list.filter_notice = Some(FilterNotice::Gone);
     }
 }
 

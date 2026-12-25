@@ -388,10 +388,16 @@ fn changed_by_other(world: &mut UiWorld, name: String) {
 }
 
 #[given(expr = "que el filtro {string} se borró en el servidor")]
+#[when(expr = "el filtro {string} se borra en el servidor")]
 fn deleted_by_other(world: &mut UiWorld, name: String) {
     world.server.with_project(KEY, |project| {
         project.filters.retain(|filter| filter.name != name);
     });
+}
+
+#[when("se vuelven a leer los filtros")]
+async fn reads_filters_again(world: &mut UiWorld) {
+    world.send(Msg::RetryFiltersPressed).await;
 }
 
 #[when(expr = "guarda un filtro llamado {string}")]
