@@ -7,11 +7,13 @@ Característica: Editar los campos de una tarea
 
   Editar pide `WriteIssues`, que tienen el admin y el miembro del proyecto y
   no quien solo lee, y se pregunta a `projects` con `CheckProjectPermission`
-  (D26), como crear. El asignado tiene que poder escribir en el proyecto; la
-  épica sigue las mismas reglas que al crear (D40).
+  (D26), como crear. A quien se asigna tiene que poder escribir en el
+  proyecto; quien ya estaba asignado se conserva aunque ya no pueda, para que
+  su tarea se siga pudiendo editar. La épica sigue las mismas reglas que al
+  crear (D40).
 
   Al guardar se mira además la copia de los escritores que issues guarda de
-  cada proyecto (D46): si ya sabe que quien edita o el asignado no pueden
+  cada proyecto (D46): si ya sabe que quien edita o el nuevo asignado no pueden
   escribir, no se guarda nada aunque la pregunta de antes lo permitiera.
 
   Cada campo que cambia emite su `IssueFieldChanged`, y la edición que
@@ -82,6 +84,28 @@ Característica: Editar los campos de una tarea
   Escenario: El asignado tiene que poder escribir en el proyecto
     Cuando "luis" edita la tarea "PC-2" y le asigna a "sara"
     Entonces la operación se rechaza porque el asignado no puede escribir
+
+  Esquema del escenario: La tarea de quien ya no puede escribir se sigue editando
+    Dado que "luis" asignó la tarea "PC-2" a "marta"
+    Y que <qué pasó con marta>
+    Y que la copia de issues ya sabe que "marta" no puede escribir en el proyecto "PC"
+    Cuando "luis" edita la tarea "PC-2" con la revisión 2 y el título "Publicar la versión"
+    Entonces la tarea "PC-2" tiene el título "Publicar la versión"
+    Y la tarea "PC-2" está asignada a "marta"
+    Y la tarea "PC-2" está en la revisión 3
+
+    Ejemplos:
+      | qué pasó con marta                                                    |
+      | "marta" salió del proyecto "PC"                                       |
+      | "luis" cambió el papel de "marta" en el proyecto "PC" a solo lectura  |
+
+  Escenario: A quien salió del proyecto no se le vuelve a asignar una tarea
+    Dado que "luis" asignó la tarea "PC-2" a "marta"
+    Y que "marta" salió del proyecto "PC"
+    Y que "luis" asignó la tarea "PC-2" a "luis"
+    Cuando "luis" edita la tarea "PC-2" y le asigna a "marta"
+    Entonces la operación se rechaza porque el asignado no puede escribir
+    Y la tarea "PC-2" está asignada a "luis"
 
   Escenario: Las etiquetas se recortan y se ordenan
     Cuando "luis" edita la tarea "PC-2" y le pone las etiquetas " urgente ", "backend"

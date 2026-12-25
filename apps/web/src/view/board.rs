@@ -22,7 +22,7 @@ use ceiba_ui::screens::board::{
     IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice,
     ParentError, StatusNameError,
 };
-use ceiba_ui::screens::project::{ProjectPage, SprintLabel};
+use ceiba_ui::screens::project::{ProjectMember, ProjectPage, SprintLabel};
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -2455,11 +2455,9 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
         )
     };
     let assignees = move || {
-        members()
-            .into_iter()
-            .filter(|member| member.role != ProjectRole::ReadOnly)
-            .map(|member| (member.account_id.0, member.username))
-            .collect::<Vec<_>>()
+        // Untouched, the issue keeps who it has, who may have left (E4-2).
+        let current = issue().and_then(|issue| issue.assignee);
+        assignee_options(members(), current.as_ref(), bt().unknown_account)
     };
     let parent_options = move || -> Vec<(String, String)> {
         let Some(issue_type) = issue().map(|issue| issue.issue_type) else {
@@ -3103,12 +3101,38 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
     }
 }
 
+/// Who an issue may be assigned to: whoever may write in the project, and
+/// who has it now even if they no longer may, so that the field says so
+/// instead of looking empty (E4-2).
+fn assignee_options(
+    members: Vec<ProjectMember>,
+    current: Option<&AccountId>,
+    unknown: &str,
+) -> Vec<(String, String)> {
+    let mut options: Vec<(String, String)> = members
+        .into_iter()
+        .filter(|member| {
+            member.role != ProjectRole::ReadOnly || Some(&member.account_id) == current
+        })
+        .map(|member| (member.account_id.0, member.username))
+        .collect();
+    if let Some(current) = current
+        && options.iter().all(|(id, _)| *id != current.0)
+    {
+        options.push((current.0.clone(), unknown.to_owned()));
+    }
+    options
+}
+
 #[cfg(test)]
 mod tests {
     use ceiba_ui::Language;
     use ceiba_ui::gateway::{AccountId, IssueHistoryEntry, IssueHistoryKind};
 
-    use super::{ARM, EDGE, EdgeScroll, STEP, SprintLabel, history_sentence, sprint_text};
+    use super::{
+        ARM, EDGE, EdgeScroll, ProjectMember, ProjectRole, STEP, SprintLabel, assignee_options,
+        history_sentence, sprint_text,
+    };
     use crate::texts;
 
     // A board from x = 16 to x = 374, as on a phone 390 px wide.
@@ -3363,6 +3387,35 @@ mod tests {
                 &changed("title", Some("Antes"), Some("<img src=x onerror=alert(1)>"))
             ),
             "lucia.m cambió título: Antes → <img src=x onerror=alert(1)>"
+        );
+    }
+
+    #[test]
+    fn who_has_the_issue_is_offered_even_if_they_no_longer_may_write() {
+        let member = |id: &str, role| ProjectMember {
+            account_id: AccountId(id.to_owned()),
+            username: format!("{id}.x"),
+            role,
+        };
+        let members = || {
+            vec![
+                member("lucia", ProjectRole::Admin),
+                member("sara", ProjectRole::ReadOnly),
+            ]
+        };
+        let offered = |current: Option<&str>| {
+            let current = current.map(|id| AccountId(id.to_owned()));
+            assignee_options(members(), current.as_ref(), "Cuenta desconocida")
+                .into_iter()
+                .map(|(id, name)| format!("{id}: {name}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offered(None), ["lucia: lucia.x"]);
+        assert_eq!(offered(Some("lucia")), ["lucia: lucia.x"]);
+        assert_eq!(offered(Some("sara")), ["lucia: lucia.x", "sara: sara.x"]);
+        assert_eq!(
+            offered(Some("pedro")),
+            ["lucia: lucia.x", "pedro: Cuenta desconocida"]
         );
     }
 }

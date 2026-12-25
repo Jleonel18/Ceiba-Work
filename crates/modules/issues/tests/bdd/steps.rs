@@ -252,6 +252,13 @@ async fn not_member(world: &mut IssuesWorld, username: String, _key: String) {
     account(world, &username);
 }
 
+#[given(expr = "que {string} salió del proyecto {string}")]
+async fn left(world: &mut IssuesWorld, username: String, key: String) {
+    let account = account(world, &username);
+    let project = project_id(world, &key);
+    world.access.revoke(account, project);
+}
+
 #[given(expr = "que {string} es miembro de otra organización")]
 async fn other_organization(world: &mut IssuesWorld, username: String) {
     let account = account(world, &username);
@@ -1127,6 +1134,12 @@ async fn edits_assignee(world: &mut IssuesWorld, username: String, key: String, 
         command.assignee = Some(assignee)
     })
     .await;
+}
+
+#[given(expr = "que {string} asignó la tarea {string} a {string}")]
+async fn assigned(world: &mut IssuesWorld, username: String, key: String, assignee: String) {
+    edits_assignee(world, username, key, assignee).await;
+    assert!(matches!(world.edited, Some(Ok(_))), "{:?}", world.edited);
 }
 
 #[when(expr = "{string} edita la tarea {string} y le pone {int} puntos")]

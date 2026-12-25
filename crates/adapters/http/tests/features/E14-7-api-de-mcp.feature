@@ -145,7 +145,7 @@ Característica: Conectar un asistente por MCP
     Cuando el asistente con el token "Claude" usa "comment_on_issue" con {"issue": "APP-1", "text": "Hola"}
     Entonces el asistente recibe "APP-1"
 
-  Escenario: Quien deja el proyecto sigue a la vista en sus tareas
+  Escenario: Quien deja el proyecto sigue a la vista en sus tareas, que se siguen editando
     Dado que "ana" eligió los plugins "mcp"
     Y que "luis" añadió a "ana" al proyecto "APP" con el papel "member"
     Y que "luis" creó el token personal "Claude" con el acceso "write"
@@ -154,7 +154,11 @@ Característica: Conectar un asistente por MCP
     Y el asistente con el token "Claude" usa "view_issue" con {"issue": "APP-1"}
     Entonces el asistente recibe '"assignee":"ana"'
     Cuando el asistente con el token "Claude" usa "edit_issue" con {"issue": "APP-1", "priority": "high"}
-    Entonces el asistente recibe el fallo "ana may not work on the issues"
+    Entonces el asistente recibe '"priority":"high"'
+    Y el asistente recibe '"assignee":"ana"'
+    Cuando el asistente con el token "Claude" usa "edit_issue" con {"issue": "APP-1", "assignee": null}
+    Y el asistente con el token "Claude" usa "edit_issue" con {"issue": "APP-1", "assignee": "ana"}
+    Entonces el asistente recibe el fallo "There is no member ana"
 
   Escenario: No hay nada que escuchar
     Cuando el asistente abre el canal de escucha
