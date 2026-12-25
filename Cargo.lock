@@ -742,6 +742,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-search"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-search",
+ "cucumber",
+ "futures",
+ "time",
+]
+
+[[package]]
 name = "ceiba-security"
 version = "0.1.0"
 dependencies = [

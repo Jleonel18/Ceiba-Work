@@ -1,0 +1,27 @@
+[package]
+name = "ceiba-search"
+description = "Search module: the query language of the issues of a project."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+testing = []
+
+[dependencies]
+ceiba-kernel.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+ceiba-search = { path = ".", features = ["testing"] }
+cucumber.workspace = true
+futures.workspace = true
+
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

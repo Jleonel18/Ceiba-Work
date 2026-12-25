@@ -8,6 +8,7 @@ members = [
     "crates/modules/issues",
     "crates/modules/projects",
     "crates/modules/planning",
+    "crates/modules/search",
     "crates/modules/plugins",
     "crates/modules/workflow",
     "crates/plugins/ai",
@@ -76,6 +77,7 @@ ceiba-mcp = { path = "crates/plugins/mcp" }
 ceiba-notifications = { path = "crates/plugins/notifications" }
 ceiba-projects = { path = "crates/modules/projects" }
 ceiba-planning = { path = "crates/modules/planning" }
+ceiba-search = { path = "crates/modules/search" }
 ceiba-plugins = { path = "crates/modules/plugins" }
 ceiba-security = { path = "crates/adapters/security" }
 # No engine here: each crate that uses it picks its own (D5).
