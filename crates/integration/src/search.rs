@@ -107,7 +107,7 @@ fn searched_priority(priority: Priority) -> SearchedPriority {
     }
 }
 
-pub(crate) fn group(category: StatusCategory) -> StatusGroup {
+fn group(category: StatusCategory) -> StatusGroup {
     match category {
         StatusCategory::ToDo => StatusGroup::ToDo,
         StatusCategory::InProgress => StatusGroup::InProgress,
