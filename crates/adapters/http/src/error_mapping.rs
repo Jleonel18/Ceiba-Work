@@ -73,8 +73,10 @@ use ceiba_projects::application::{
 use ceiba_projects::domain::{
     ProjectDescriptionViolation, ProjectKeyViolation, ProjectNameViolation,
 };
-use ceiba_search::application::{FilterError, SearchIssuesError};
-use ceiba_search::domain::{FilterViolation, QueryError, QueryProblem, UnknownValue};
+use ceiba_search::application::{ExportIssuesError, FilterError, ImportError, SearchIssuesError};
+use ceiba_search::domain::{
+    FileError, FilterViolation, QueryError, QueryProblem, RowProblem, UnknownValue,
+};
 use ceiba_workflow::application::ports::StorageError as WorkflowStorageError;
 use ceiba_workflow::application::{ConfigureWorkflowError, ViewWorkflowError};
 use ceiba_workflow::domain::{StatusNameViolation, WorkflowViolation};
@@ -1451,6 +1453,60 @@ impl From<SearchIssuesError> for ApiError {
                 Self::internal(format!("storage: {}", error.message))
             }
         }
+    }
+}
+
+impl From<ExportIssuesError> for ApiError {
+    fn from(error: ExportIssuesError) -> Self {
+        match error {
+            ExportIssuesError::NotAllowed => Self::not_allowed(),
+            ExportIssuesError::NotFound => project_not_found(),
+            ExportIssuesError::Query(error) => error.into(),
+            ExportIssuesError::UnknownValue(unknown) => unknown.into(),
+            ExportIssuesError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
+    }
+}
+
+impl From<ImportError> for ApiError {
+    fn from(error: ImportError) -> Self {
+        match error {
+            ImportError::NotAllowed => Self::not_allowed(),
+            ImportError::NotFound => project_not_found(),
+            ImportError::File(FileError::TooLarge) => Self::payload_too_large(),
+            ImportError::File(FileError::Empty) => unprocessable("csv_empty"),
+            ImportError::File(FileError::Unreadable) => unprocessable("csv_unreadable"),
+            ImportError::File(FileError::NoTitleColumn) => unprocessable("csv_no_title_column"),
+            ImportError::File(FileError::TooManyRows) => unprocessable("csv_too_many_rows"),
+            ImportError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+/// The code of why a row of a file was not created (E8-5): that of the
+/// error of the issues that says the same, when there is one.
+pub(crate) fn row_problem_code(problem: RowProblem) -> &'static str {
+    match problem {
+        RowProblem::TitleMissing => "issue_title_missing",
+        RowProblem::TitleTooLong => "issue_title_too_long",
+        RowProblem::InvalidCharacter => "invalid_character",
+        RowProblem::InvalidPoints => "invalid_points",
+        RowProblem::PointsNotAllowed => "epic_with_points",
+        RowProblem::InvalidDate => "invalid_date",
+        RowProblem::StartAfterDue => "start_after_due",
+        RowProblem::InvalidLabels => "invalid_labels",
+        RowProblem::ParentMissing => "subtask_without_parent",
+        RowProblem::ParentNotFound => "parent_not_found",
+        RowProblem::ParentNotAllowed => "parent_not_allowed",
+        RowProblem::ParentCycle => "parent_cycle",
+        RowProblem::ParentFailed => "parent_failed",
+        RowProblem::InvalidStatus => "invalid_status",
+        RowProblem::AssigneeNotAllowed => "assignee_not_allowed",
+        RowProblem::NotAllowed => "not_allowed",
+        RowProblem::ChangedMeanwhile => "changed_meanwhile",
+        RowProblem::Refused => "refused",
     }
 }
 

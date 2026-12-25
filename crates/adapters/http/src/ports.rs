@@ -27,7 +27,8 @@ use ceiba_projects::application::ports::{
     ProjectRepository,
 };
 use ceiba_search::application::ports::{
-    FilterEventPublisher, ProjectAccess as SearchAccess, SavedFilterRepository, SearchableIssues,
+    FilterEventPublisher, ImportTarget, ProjectAccess as SearchAccess, SavedFilterRepository,
+    SearchableIssues,
 };
 use ceiba_workflow::application::ports::{
     EventPublisher as WorkflowEventPublisher, ProjectAccess, StatusRetirement, WorkflowRepository,
@@ -189,11 +190,14 @@ pub trait SearchPorts: PlanningPorts {
     type SearchAccess: SearchAccess + Send + Sync;
     type SearchableIssues: SearchableIssues + Send + Sync;
     type FilterEvents: FilterEventPublisher + Send + Sync;
+    /// Where the issues of an imported file go (E8-5).
+    type ImportTarget: ImportTarget + Send + Sync;
 
     fn saved_filters(&self) -> &Self::SavedFilters;
     fn search_access(&self) -> &Self::SearchAccess;
     fn searchable_issues(&self) -> &Self::SearchableIssues;
     fn filter_events(&self) -> &Self::FilterEvents;
+    fn import_target(&self) -> &Self::ImportTarget;
 }
 
 /// The implementations of the ports of the plugins module (E11-4), on top

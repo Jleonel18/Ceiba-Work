@@ -14,6 +14,7 @@ mod ai;
 mod attachments;
 mod bulk;
 mod comments;
+mod csv;
 mod email;
 mod filters;
 mod github;
@@ -48,6 +49,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{any, delete, get, post, put};
 use ceiba_issues::domain::MAX_ATTACHMENT_BYTES;
+use ceiba_search::domain::MAX_IMPORT_BYTES;
 
 use crate::config::HttpConfig;
 use crate::error;
@@ -230,12 +232,21 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
         )
 }
 
-/// The search of issues and the saved filters (E8-1, E8-2), in both modes.
+/// The search of issues, the saved filters (E8-1, E8-2) and the CSV files
+/// (E8-5), in both modes.
 fn search_routes<P: EmailPorts>() -> Router<AppState<P>> {
     Router::new()
         .route(
             "/organizations/{org}/projects/{project}/search",
             get(search::run::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/export",
+            get(csv::export::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/import",
+            post(csv::import::<P>).layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES)),
         )
         .route(
             "/organizations/{org}/projects/{project}/filters",

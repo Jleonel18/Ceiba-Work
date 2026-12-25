@@ -25,7 +25,7 @@ pub(crate) struct SearchResponse {
 
 /// A parameter of the query string, decoded. One that is not text is a
 /// malformed request.
-fn decoded(query: Option<&str>, name: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn decoded(query: Option<&str>, name: &str) -> Result<Option<String>, ApiError> {
     query
         .unwrap_or_default()
         .split('&')

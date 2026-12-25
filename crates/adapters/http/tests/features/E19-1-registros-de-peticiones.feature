@@ -171,3 +171,38 @@ Característica: Los registros de cada petición
     Entonces ningún registro contiene "zanahoriasecreta"
     Y ningún registro contiene "remolachasecreta"
     Y ningún registro contiene "nabosecreto"
+
+  # --- El CSV (E8-5) ---
+
+  @E8-5
+  Escenario: Lo que trae un archivo importado no llega a los registros
+    Dado que "ana" inició sesión desde el navegador "ana"
+    Y que "ana" creó el proyecto "Aplicación móvil" con la clave "APP"
+    Y que el flujo del proyecto "APP" ya está preparado
+    Y que el nivel de los registros es "trace"
+    Cuando "ana" mira en el proyecto "APP" el archivo
+      """
+      Summary,Description,Status,Assignee,Sprint,columnasecreta
+      titulosecreto,descripcionsecreta,estadosecreto,personasecreta,sprintsecreto,celdasecreta
+      """
+    Entonces el servidor responde 200
+    Cuando "ana" importa en el proyecto "APP" el archivo creando los estados que faltan
+      """
+      Summary,Description,Status,Assignee,Sprint,columnasecreta
+      titulosecreto,descripcionsecreta,estadosecreto,personasecreta,sprintsecreto,celdasecreta
+      """
+    Entonces el servidor responde 200
+    Cuando "ana" importa en el proyecto "APP" el archivo
+      """
+      otracolumnasecreta
+      "sincerrarsecreta
+      """
+    Entonces el servidor responde 422 con el error "csv_unreadable"
+    Y ningún registro contiene "titulosecreto"
+    Y ningún registro contiene "descripcionsecreta"
+    Y ningún registro contiene "estadosecreto"
+    Y ningún registro contiene "personasecreta"
+    Y ningún registro contiene "sprintsecreto"
+    Y ningún registro contiene "columnasecreta"
+    Y ningún registro contiene "celdasecreta"
+    Y ningún registro contiene "sincerrarsecreta"

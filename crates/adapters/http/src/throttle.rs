@@ -305,6 +305,22 @@ pub(crate) async fn spend_write<P: IdentityPorts>(
     }
 }
 
+/// How many issues one write of the account's budget pays for (D51, D88).
+const ISSUES_PER_WRITE: usize = 10;
+
+/// Spends the writes of a request that writes `issues` issues, except the
+/// one [`crate::session::Actor`] already spent.
+pub(crate) async fn spend_writes_of<P: IdentityPorts>(
+    state: &AppState<P>,
+    account: Id,
+    issues: usize,
+) -> Result<(), ApiError> {
+    for _ in 1..issues.div_ceil(ISSUES_PER_WRITE) {
+        spend_write(state, account).await?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Password checks at the same time
 // ---------------------------------------------------------------------------

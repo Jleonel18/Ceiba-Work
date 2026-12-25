@@ -29,10 +29,10 @@ use ceiba_identity::testing::{
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
     IssuesStatusRetirement, McpCore, NotificationsCore, OpenIssuesOfVersions, PlanningSprints,
-    PlanningVersions, ProjectSearchableIssues, ProjectsIssueAccess, ProjectsPlanningAccess,
-    ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess, RulesOfProjects,
-    SprintClosedReaction, VersionReleasedReaction, WorkflowDoneStatuses, WorkflowInitialStatus,
-    WorkflowStatuses,
+    PlanningVersions, ProjectImportTarget, ProjectSearchableIssues, ProjectsIssueAccess,
+    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess,
+    RulesOfProjects, SprintClosedReaction, VersionReleasedReaction, WorkflowDoneStatuses,
+    WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -353,6 +353,21 @@ impl ceiba_planning::application::ports::VersionEventPublisher for DeliverAtOnce
     }
 }
 
+/// Where an imported file creates its issues and statuses (E8-5).
+pub type TestImportTarget = ProjectImportTarget<
+    InMemoryAccountRepository,
+    InMemoryProjectRepository,
+    TestAccess,
+    InMemoryWorkflowRepository,
+    InMemorySprintRepository,
+    InMemoryVersionRepository,
+    InMemoryIssueRepository,
+    NotifyAtOnce,
+    RecordingWorkflowEvents,
+    FixedClock,
+    NewIds,
+>;
+
 /// What workflow asks of issues while removing a status: the bridge of
 /// `ceiba-integration` over in-memory issues (D42).
 pub type TestStatusRetirement = IssuesStatusRetirement<InMemoryIssueRepository>;
@@ -606,6 +621,7 @@ pub struct TestPorts {
     pub saved_filters: InMemorySavedFilterRepository,
     pub search_access: TestSearchAccess,
     pub searchable_issues: TestSearchableIssues,
+    pub import_target: TestImportTarget,
     pub plugin_choices: InMemoryPluginChoiceRepository,
     pub write_budget: InMemoryWriteBudget,
     pub health: InMemoryStorageHealth,
@@ -724,7 +740,35 @@ impl TestPorts {
             versions: versions.clone(),
             issues: issues.clone(),
         };
+        let import_target = ProjectImportTarget {
+            accounts: accounts.inner.clone(),
+            projects: projects.clone(),
+            organizations: access.clone(),
+            workflows: workflows.clone(),
+            workflow_access: ProjectsWorkflowAccess::new(projects.clone(), access.clone()),
+            retirement: IssuesStatusRetirement::new(issues.clone()),
+            sprints: sprints.clone(),
+            versions: versions.clone(),
+            issues: issues.clone(),
+            issue_access: issue_access.clone(),
+            initial_status: WorkflowInitialStatus::new(workflows.clone()),
+            statuses: WorkflowStatuses::new(workflows.clone()),
+            issue_sprints: PlanningSprints::new(sprints.clone()),
+            issue_versions: PlanningVersions::new(versions.clone()),
+            issue_events: NotifyAtOnce {
+                reaction: IssueNotificationsReaction::new(
+                    notifications.clone(),
+                    core(),
+                    clock.clone(),
+                    NewIds,
+                ),
+            },
+            workflow_events: RecordingWorkflowEvents::default(),
+            clock: clock.clone(),
+            ids: NewIds,
+        };
         Self {
+            import_target,
             accounts,
             organizations,
             sessions: InMemorySessionRepository::default(),
@@ -965,6 +1009,7 @@ impl SearchPorts for TestPorts {
     type SearchAccess = TestSearchAccess;
     type SearchableIssues = TestSearchableIssues;
     type FilterEvents = SilentFilterEvents;
+    type ImportTarget = TestImportTarget;
 
     fn saved_filters(&self) -> &Self::SavedFilters {
         &self.saved_filters
@@ -977,6 +1022,9 @@ impl SearchPorts for TestPorts {
     }
     fn filter_events(&self) -> &Self::FilterEvents {
         &SilentFilterEvents
+    }
+    fn import_target(&self) -> &Self::ImportTarget {
+        &self.import_target
     }
 }
 

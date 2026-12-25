@@ -16,9 +16,9 @@ use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
     NotificationsCore, OpenIssuesOfVersions, PlanningSprints, PlanningVersions,
-    ProjectSearchableIssues, ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess,
-    ProjectsSearchAccess, ProjectsWorkflowAccess, RulesOfProjects, WorkflowInitialStatus,
-    WorkflowStatuses,
+    ProjectImportTarget, ProjectSearchableIssues, ProjectsIssueAccess, ProjectsPlanningAccess,
+    ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess, RulesOfProjects,
+    WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -190,6 +190,39 @@ pub(crate) fn notifications_core<E: Engine>(
     }
 }
 
+fn import_target<E: Engine>(
+    storage: &E,
+    asking: &E,
+    events: DeliveryWaker,
+) -> EngineImportTarget<E> {
+    let access = || IdentityOrganizationAccess::new(storage.accounts(), storage.organizations());
+    ProjectImportTarget {
+        accounts: storage.accounts(),
+        projects: storage.projects(),
+        organizations: access(),
+        workflows: storage.workflows(),
+        workflow_access: ProjectsWorkflowAccess::new(storage.projects(), access()),
+        retirement: IssuesStatusRetirement::new(storage.issues()),
+        sprints: storage.sprints(),
+        versions: storage.versions(),
+        issues: storage.issues(),
+        // Asked while writing, so of the reserved pool, as the issues' own
+        // (D46).
+        issue_access: ProjectsIssueAccess::new(
+            asking.projects(),
+            IdentityOrganizationAccess::new(asking.accounts(), asking.organizations()),
+        ),
+        initial_status: WorkflowInitialStatus::new(storage.workflows()),
+        statuses: WorkflowStatuses::new(storage.workflows()),
+        issue_sprints: PlanningSprints::new(storage.sprints()),
+        issue_versions: PlanningVersions::new(storage.versions()),
+        issue_events: events.clone(),
+        workflow_events: events,
+        clock: SystemClock,
+        ids: UuidV7Generator::new(SystemClock),
+    }
+}
+
 /// What search reads of a project, over the repositories of one engine.
 type EngineSearchableIssues<E> = ProjectSearchableIssues<
     <E as Engine>::Accounts,
@@ -199,6 +232,21 @@ type EngineSearchableIssues<E> = ProjectSearchableIssues<
     <E as Engine>::Sprints,
     <E as Engine>::Versions,
     <E as Engine>::Issues,
+>;
+
+/// Where an imported file creates its issues and statuses (E8-5).
+type EngineImportTarget<E> = ProjectImportTarget<
+    <E as Engine>::Accounts,
+    <E as Engine>::Projects,
+    IdentityOrganizationAccess<<E as Engine>::Accounts, <E as Engine>::Organizations>,
+    <E as Engine>::Workflows,
+    <E as Engine>::Sprints,
+    <E as Engine>::Versions,
+    <E as Engine>::Issues,
+    DeliveryWaker,
+    DeliveryWaker,
+    SystemClock,
+    UuidV7Generator<SystemClock>,
 >;
 
 /// What the MCP plugin asks of the modules, for one engine.
@@ -327,6 +375,7 @@ pub struct Ports<E: Engine> {
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
     >,
     searchable_issues: EngineSearchableIssues<E>,
+    import_target: EngineImportTarget<E>,
     planning_access: ProjectsPlanningAccess<
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
@@ -435,6 +484,7 @@ impl<E: Engine> Ports<E> {
                 versions: storage.versions(),
                 issues: storage.issues(),
             },
+            import_target: import_target(storage, &asking, waker.clone()),
             planning_access: ProjectsPlanningAccess::new(
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
@@ -681,6 +731,7 @@ impl<E: Engine> SearchPorts for Ports<E> {
     >;
     type SearchableIssues = EngineSearchableIssues<E>;
     type FilterEvents = DeliveryWaker;
+    type ImportTarget = EngineImportTarget<E>;
 
     fn saved_filters(&self) -> &Self::SavedFilters {
         &self.saved_filters
@@ -693,6 +744,9 @@ impl<E: Engine> SearchPorts for Ports<E> {
     }
     fn filter_events(&self) -> &Self::FilterEvents {
         &self.events
+    }
+    fn import_target(&self) -> &Self::ImportTarget {
+        &self.import_target
     }
 }
 

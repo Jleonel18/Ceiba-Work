@@ -23,21 +23,15 @@ use crate::state::AppState;
 use crate::throttle;
 use crate::wire;
 
-/// How many issues one write of the account's budget pays for (D51, D88).
-const ISSUES_PER_WRITE: usize = 10;
-
-/// Spends the writes of `count` issues, except the one [`Actor`] already
-/// spent. More issues than fit are refused by the use case, not here.
+/// Spends the writes of `count` issues. More issues than fit are refused by
+/// the use case, not here.
 async fn spend_writes<P: IssuePorts>(
     state: &AppState<P>,
     actor: Actor,
     count: usize,
 ) -> Result<(), ApiError> {
-    let writes = count.min(MAX_BULK_ISSUES).div_ceil(ISSUES_PER_WRITE);
-    for _ in 1..writes {
-        throttle::spend_write(state, actor.account_id.as_id()).await?;
-    }
-    Ok(())
+    let account = actor.account_id.as_id();
+    throttle::spend_writes_of(state, account, count.min(MAX_BULK_ISSUES)).await
 }
 
 /// The issues a request names. One that is not a UUID gets an identifier no

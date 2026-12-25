@@ -12,6 +12,7 @@ mod attachments;
 mod backlog;
 mod bulk;
 mod comments;
+mod csv;
 mod email;
 mod filters;
 mod github;
