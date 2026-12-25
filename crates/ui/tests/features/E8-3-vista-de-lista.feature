@@ -88,3 +88,18 @@ Característica: La vista de lista
     Y pulsa «Buscar»
     Entonces la lista muestra las tareas "PC-1"
     Y las tareas se han pedido 2 veces
+
+  Escenario: Volver a buscar al editar una tarea no pisa lo que se está escribiendo
+    Dado que abre la pestaña «Lista» del proyecto "PC"
+    Y que escribe la consulta "tipo = error"
+    Cuando abre la tarea "PC-2" desde la lista
+    Y cambia el título de la tarea abierta a "Cobro repetido"
+    Entonces la consulta vacía se ha buscado 2 veces
+    Y el campo de la consulta dice "tipo = error"
+
+  Escenario: Al volver a la pestaña se busca de nuevo
+    Dado que abre la pestaña «Lista» del proyecto "PC"
+    Cuando pulsa la pestaña «Tablero»
+    Y vuelve atrás a la lista
+    Entonces la consulta vacía se ha buscado 2 veces
+    Y la lista muestra las tareas "PC-1, PC-2, PC-3"

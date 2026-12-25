@@ -163,6 +163,7 @@ fn on_list(world: &mut UiWorld) {
     assert_eq!(page(world).tab(), ProjectTab::List);
 }
 
+#[given(expr = "que escribe la consulta {string}")]
 #[when(expr = "escribe la consulta {string}")]
 async fn types(world: &mut UiWorld, query: String) {
     world.send(Msg::QueryTyped(query)).await;
