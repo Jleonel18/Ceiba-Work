@@ -825,6 +825,7 @@ dependencies = [
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
+ "ceiba-search",
  "ceiba-storage-sql",
  "ceiba-workflow",
  "futures-util",

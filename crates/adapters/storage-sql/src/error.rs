@@ -68,6 +68,15 @@ pub(crate) fn planning_storage_error(
     }
 }
 
+/// The same, for the ports of the search module.
+pub(crate) fn search_storage_error(
+    error: impl Display,
+) -> ceiba_search::application::ports::StorageError {
+    ceiba_search::application::ports::StorageError {
+        message: error.to_string(),
+    }
+}
+
 /// The same, for the ports of the plugins module.
 pub(crate) fn plugin_storage_error(
     error: impl Display,
