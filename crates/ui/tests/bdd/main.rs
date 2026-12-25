@@ -20,6 +20,7 @@ mod email;
 mod errors;
 mod github;
 mod issues;
+mod list;
 mod local;
 mod notifications;
 mod plugins;
@@ -78,6 +79,9 @@ pub struct UiWorld {
     pub slow_move_answers: bool,
     /// «El servidor tarda en responder al historial» (E4-7).
     pub slow_issue_history: bool,
+    /// «El servidor tarda en responder las búsquedas» (E8-1): each search is
+    /// run when asked and its answer waits in `held_answers`.
+    pub slow_searches: bool,
     /// Holds the successful answer of the next watch or unwatch (E4-7).
     pub slow_watch_answers: bool,
     pub held_answers: VecDeque<Msg>,
@@ -117,6 +121,7 @@ impl Default for UiWorld {
             slow_workflow_answers: false,
             slow_move_answers: false,
             slow_issue_history: false,
+            slow_searches: false,
             slow_watch_answers: false,
             held_answers: VecDeque::new(),
             finishing: None,
@@ -199,6 +204,9 @@ impl UiWorld {
                     | Command::AskAi(..)
                     | Command::CreateIdea(..)
                     | Command::TurnProjectPlugin(..)
+                    | Command::SaveFilter(..)
+                    | Command::EditFilter(..)
+                    | Command::DeleteFilter(..)
             );
             if let Command::Wait(..) = command {
                 self.waits.push_back(command);
@@ -213,6 +221,7 @@ impl UiWorld {
             let workflow_read = matches!(command, Command::LoadWorkflow(..));
             let issue_move = matches!(command, Command::MoveIssue(..) | Command::RankIssue(..));
             let history_read = matches!(command, Command::LoadIssueHistory(..));
+            let search = matches!(command, Command::Search(..));
             if let Some(msg) = perform(&self.server, &self.storage, &self.clipboard, command).await
             {
                 let watch_answer =
@@ -225,6 +234,7 @@ impl UiWorld {
                     || (self.slow_move_answers && issue_move)
                     || watch_answer
                     || slow_history_answer
+                    || (self.slow_searches && search)
                 {
                     self.held_answers.push_back(msg);
                     continue;
@@ -258,6 +268,7 @@ impl UiWorld {
         self.slow_move_answers = false;
         self.slow_issue_history = false;
         self.slow_watch_answers = false;
+        self.slow_searches = false;
         let answers: Vec<Msg> = self.held_answers.drain(..).collect();
         for msg in answers {
             let app = self.app.as_mut().expect("no page was opened");

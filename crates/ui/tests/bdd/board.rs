@@ -307,6 +307,7 @@ fn sees_tab(world: &mut UiWorld, tab: String) {
     let route = match expected {
         ProjectTab::Board => Route::Project(project),
         ProjectTab::Backlog => Route::ProjectBacklog(project),
+        ProjectTab::List => Route::ProjectListView(project),
         ProjectTab::Timeline => Route::ProjectTimeline(project),
         ProjectTab::Sprints => Route::ProjectSprints(project),
         ProjectTab::Versions => Route::ProjectVersions(project),

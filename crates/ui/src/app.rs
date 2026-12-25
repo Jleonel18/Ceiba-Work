@@ -11,6 +11,7 @@ mod email;
 mod entry;
 mod github;
 mod issues;
+mod list;
 mod members;
 mod organization;
 mod plugins;
@@ -20,16 +21,16 @@ mod timeline;
 mod versions;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, EmailSettings, Failure,
-    FileContent, GatewayError, GitHubRepository, IssueAttachment, IssueComment, IssueEdit,
-    IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode,
-    MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint,
-    NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, Sprint,
-    SprintEdit, StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange,
-    WorkspaceUse,
+    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, Column, EmailSettings,
+    Failure, FileContent, FilterDraft, GatewayError, GitHubRepository, IssueAttachment,
+    IssueComment, IssueEdit, IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
+    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationPlugins, Placement, PluginChoice, PluginInfo,
+    Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
+    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, RequestId, SavedFilter,
+    SearchResult, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
+    Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -68,6 +69,8 @@ pub enum Route {
     ProjectVersions(ProjectId),
     /// A project, on its backlog view (E6-4, D57).
     ProjectBacklog(ProjectId),
+    /// A project, on its list (E8-1, E8-3).
+    ProjectListView(ProjectId),
     /// A project, on its timeline (E7-3, D77).
     ProjectTimeline(ProjectId),
     /// A project, on its repositories of GitHub (E12-1).
@@ -104,6 +107,7 @@ impl Route {
         | Self::ProjectSprints(id)
         | Self::ProjectVersions(id)
         | Self::ProjectBacklog(id)
+        | Self::ProjectListView(id)
         | Self::ProjectTimeline(id)
         | Self::ProjectGitHub(id)
         | Self::ProjectAi(id)
@@ -553,6 +557,39 @@ pub enum Msg {
     /// sent: an empty value would clear the date (E6-1).
     SprintDateUnreadable,
     SprintDialogClosed,
+
+    // The list of a project (E8-1 to E8-3).
+    QueryTyped(String),
+    /// «Buscar», or Enter in the field.
+    QuerySubmitted,
+    /// An example of «Cómo buscar»: it runs.
+    QueryExampleChosen(String),
+    SearchRetryPressed,
+    Searched(Ticket, Result<SearchResult, GatewayError>),
+    MoreRowsPressed,
+    ColumnsPressed,
+    ColumnsClosed,
+    ColumnToggled(Column),
+    /// «Bajar» (`true`) or «Subir» (`false`) a column shown.
+    ColumnMoved(Column, bool),
+    RetryFiltersPressed,
+    FiltersLoaded(Ticket, Result<Vec<SavedFilter>, GatewayError>),
+    SavedFilterChosen(String),
+    /// «Guardar filtro» or «Guardar como nuevo».
+    NewFilterPressed,
+    /// Rename or share the filter chosen.
+    EditFilterPressed,
+    FilterNameTyped(String),
+    FilterSharedToggled,
+    FilterFormSubmitted,
+    FilterFormClosed,
+    /// «Guardar cambios» of the query and the columns.
+    SaveFilterChangesPressed,
+    DeleteFilterPressed,
+    DeleteFilterConfirmed,
+    DeleteFilterCancelled,
+    FilterSaved(Ticket, Result<SavedFilter, GatewayError>),
+    FilterDeleted(Ticket, Result<(), GatewayError>),
 }
 
 impl Msg {
@@ -659,6 +696,20 @@ pub enum Command {
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
     LoadIssues(Ticket, OrganizationId, ProjectId),
     LoadVersions(Ticket, OrganizationId, ProjectId),
+    Search(Ticket, OrganizationId, ProjectId, String, Language),
+    LoadFilters(Ticket, OrganizationId, ProjectId, Language),
+    SaveFilter(Ticket, OrganizationId, ProjectId, FilterDraft, Language),
+    /// With the filter and the revision it is edited from.
+    EditFilter(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        String,
+        u64,
+        FilterDraft,
+        Language,
+    ),
+    DeleteFilter(Ticket, OrganizationId, ProjectId, String),
     CreateVersion(Ticket, OrganizationId, ProjectId, VersionDraft),
     /// The version, the revision it is edited from, and what it becomes.
     EditVersion(Ticket, OrganizationId, ProjectId, String, u64, VersionDraft),
@@ -1420,6 +1471,31 @@ impl App {
             Msg::RetryIssueHistoryPressed => self.load_issue_history(),
             Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
             Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
+            Msg::QueryTyped(query) => self.type_query(query),
+            Msg::QuerySubmitted => self.submit_query(),
+            Msg::QueryExampleChosen(query) => self.choose_example(query),
+            Msg::SearchRetryPressed => self.retry_search(),
+            Msg::Searched(ticket, answer) => self.searched(ticket, answer),
+            Msg::MoreRowsPressed => self.show_more_rows(),
+            Msg::ColumnsPressed => self.choose_columns(true),
+            Msg::ColumnsClosed => self.choose_columns(false),
+            Msg::ColumnToggled(column) => self.toggle_list_column(column),
+            Msg::ColumnMoved(column, down) => self.move_list_column(column, down),
+            Msg::RetryFiltersPressed => self.load_filters(),
+            Msg::FiltersLoaded(ticket, answer) => self.filters_loaded(ticket, answer),
+            Msg::SavedFilterChosen(id) => self.choose_saved_filter(&id),
+            Msg::NewFilterPressed => self.open_new_filter(),
+            Msg::EditFilterPressed => self.open_edit_filter(),
+            Msg::FilterNameTyped(name) => self.type_filter_name(name),
+            Msg::FilterSharedToggled => self.toggle_filter_shared(),
+            Msg::FilterFormSubmitted => self.submit_filter_form(),
+            Msg::FilterFormClosed => self.close_filter_form(),
+            Msg::SaveFilterChangesPressed => self.save_filter_changes(),
+            Msg::DeleteFilterPressed => self.ask_to_delete_filter(),
+            Msg::DeleteFilterConfirmed => self.delete_filter(),
+            Msg::DeleteFilterCancelled => self.cancel_filter_deletion(),
+            Msg::FilterSaved(ticket, answer) => self.filter_saved(ticket, answer),
+            Msg::FilterDeleted(ticket, answer) => self.filter_deleted(ticket, answer),
             Msg::RetryVersionsPressed => self.load_versions(),
             Msg::NewVersionPressed => self.open_new_version(),
             Msg::EditVersionPressed(version) => self.open_edit_version(&version),
@@ -1666,6 +1742,7 @@ impl App {
             | Route::ProjectSprints(project)
             | Route::ProjectVersions(project)
             | Route::ProjectBacklog(project)
+            | Route::ProjectListView(project)
             | Route::ProjectTimeline(project)
             | Route::ProjectGitHub(project)
             | Route::ProjectAi(project)

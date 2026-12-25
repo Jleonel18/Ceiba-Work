@@ -222,6 +222,36 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::JoinProject(ticket, organization, code) => {
             Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
         }
+        Command::Search(ticket, organization, project, query, language) => Msg::Searched(
+            ticket,
+            gateway
+                .search(&organization, &project, &query, language)
+                .await,
+        ),
+        Command::LoadFilters(ticket, organization, project, language) => Msg::FiltersLoaded(
+            ticket,
+            gateway.filters(&organization, &project, language).await,
+        ),
+        Command::SaveFilter(ticket, organization, project, draft, language) => Msg::FilterSaved(
+            ticket,
+            gateway
+                .save_filter(&organization, &project, &draft, language)
+                .await,
+        ),
+        Command::EditFilter(ticket, organization, project, filter, revision, draft, language) => {
+            Msg::FilterSaved(
+                ticket,
+                gateway
+                    .edit_filter(&organization, &project, &filter, revision, &draft, language)
+                    .await,
+            )
+        }
+        Command::DeleteFilter(ticket, organization, project, filter) => Msg::FilterDeleted(
+            ticket,
+            gateway
+                .delete_filter(&organization, &project, &filter)
+                .await,
+        ),
         Command::LoadVersions(ticket, organization, project) => {
             Msg::VersionsLoaded(ticket, gateway.list_versions(&organization, &project).await)
         }

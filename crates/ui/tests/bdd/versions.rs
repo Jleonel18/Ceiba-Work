@@ -121,6 +121,9 @@ fn has_issue(world: &mut UiWorld, key: String, title: String) {
             sprint: None,
             version: None,
             blocked_by: Vec::new(),
+            reporter: None,
+            created_at: None,
+            updated_at: None,
             revision: 1,
             rank: "i".to_owned(),
         });

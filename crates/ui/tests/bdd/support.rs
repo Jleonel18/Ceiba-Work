@@ -7,14 +7,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
-    Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository,
-    IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher,
-    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
-    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice, PluginInfo,
-    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
-    ProjectRules, ProjectSummary, ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo,
-    SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
+    FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
+    GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
+    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice,
+    PluginInfo, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
+    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullState, SavedFilter,
+    SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
+    SprintState, Version, VersionDraft, VersionState,
 };
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
@@ -110,6 +111,11 @@ pub enum Call {
     CreateVersion,
     EditVersion,
     ReleaseVersion,
+    Search,
+    Filters,
+    SaveFilter,
+    EditFilter,
+    DeleteFilter,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -172,6 +178,8 @@ pub struct FakeProject {
     pub versions: Vec<Version>,
     /// The next sprint number, used for deterministic fake timestamps.
     pub next_sprint: u32,
+    /// Its saved filters (E8-2).
+    pub filters: Vec<SavedFilter>,
 }
 
 /// The columns of the Scrum template, named in `language` (D37).
@@ -209,6 +217,10 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
 pub struct FakeServer {
     /// Whether this fake API runs locally inside the desktop.
     pub local: Cell<bool>,
+    /// What a query finds and how it is written (E8-1): the keys of the
+    /// issues. A query with no answer here finds every issue.
+    pub search_answers: RefCell<HashMap<String, (Vec<String>, String)>>,
+    pub search_requests: RefCell<Vec<(String, Language)>>,
     /// The local account, once the workspace has been opened.
     pub local_account: RefCell<Option<String>>,
     /// What the organization chose (E11-4).
@@ -457,6 +469,7 @@ impl FakeServer {
             sprints: Vec::new(),
             versions: Vec::new(),
             next_sprint: 1,
+            filters: Vec::new(),
         });
         id
     }
@@ -1948,6 +1961,156 @@ impl Gateway for FakeServer {
         Ok(code)
     }
 
+    /// The interface never reads a query, so neither does the fake: the
+    /// answers are those of the scenario.
+    async fn search(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+    ) -> Result<SearchResult, GatewayError> {
+        self.search_requests
+            .borrow_mut()
+            .push((query.to_owned(), language));
+        self.enter(Call::Search)?;
+        self.project_role(organization, project)?;
+        let preset = self.search_answers.borrow().get(query).cloned();
+        Ok(self.with_project_id(project, |found| {
+            let id_of = |key: &String| {
+                found
+                    .issues
+                    .iter()
+                    .find(|issue| issue.key == *key)
+                    .map_or_else(|| IssueId(format!("issue-{key}")), |issue| issue.id.clone())
+            };
+            match preset {
+                Some((keys, written)) => SearchResult {
+                    issue_ids: keys.iter().map(id_of).collect(),
+                    query: written,
+                },
+                None => {
+                    let mut issues = found.issues.clone();
+                    issues.sort_by_key(|issue| issue.number);
+                    SearchResult {
+                        issue_ids: issues.into_iter().map(|issue| issue.id).collect(),
+                        query: query.trim().to_owned(),
+                    }
+                }
+            }
+        }))
+    }
+
+    async fn filters(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _language: Language,
+    ) -> Result<Vec<SavedFilter>, GatewayError> {
+        self.enter(Call::Filters)?;
+        let (username, _) = self.project_role(organization, project)?;
+        let me = account_of(&username);
+        Ok(self.with_project_id(project, |found| {
+            let mut filters: Vec<SavedFilter> = found
+                .filters
+                .iter()
+                .filter(|filter| filter.shared || filter.owner == me)
+                .cloned()
+                .collect();
+            filters.sort_by_key(|filter| filter.name.to_lowercase());
+            filters
+        }))
+    }
+
+    async fn save_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &FilterDraft,
+        _language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        self.enter(Call::SaveFilter)?;
+        let (username, role) = self.project_role(organization, project)?;
+        if draft.name.trim().is_empty() {
+            return Err(Self::code("filter_name_missing"));
+        }
+        if draft.shared && role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let id = self.new_id();
+        let filter = SavedFilter {
+            id,
+            name: draft.name.trim().to_owned(),
+            query: draft.query.trim().to_owned(),
+            columns: draft.columns.clone(),
+            shared: draft.shared,
+            owner: account_of(&username),
+            revision: 1,
+        };
+        self.with_project_id(project, |found| found.filters.push(filter.clone()));
+        self.answer(Call::SaveFilter)?;
+        Ok(filter)
+    }
+
+    async fn edit_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+        revision: u64,
+        draft: &FilterDraft,
+        _language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        self.enter(Call::EditFilter)?;
+        let (username, role) = self.project_role(organization, project)?;
+        let me = account_of(&username);
+        if draft.shared && role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let edited = self.with_project_id(project, |found| {
+            let stored = found
+                .filters
+                .iter_mut()
+                .find(|stored| stored.id == filter && stored.owner == me)
+                .ok_or_else(|| Self::code("filter_not_found"))?;
+            if stored.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            stored.name = draft.name.trim().to_owned();
+            stored.query = draft.query.trim().to_owned();
+            stored.columns = draft.columns.clone();
+            stored.shared = draft.shared;
+            stored.revision += 1;
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::EditFilter)?;
+        Ok(edited)
+    }
+
+    async fn delete_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::DeleteFilter)?;
+        let (username, role) = self.project_role(organization, project)?;
+        let me = account_of(&username);
+        self.with_project_id(project, |found| {
+            let index = found
+                .filters
+                .iter()
+                .position(|stored| {
+                    stored.id == filter
+                        && (stored.owner == me || (stored.shared && role == ProjectRole::Admin))
+                })
+                .ok_or_else(|| Self::code("filter_not_found"))?;
+            found.filters.remove(index);
+            Ok::<_, GatewayError>(())
+        })?;
+        self.answer(Call::DeleteFilter)
+    }
+
     async fn list_issues(
         &self,
         organization: &OrganizationId,
@@ -2005,6 +2168,9 @@ impl Gateway for FakeServer {
                 sprint: None,
                 version: None,
                 blocked_by: Vec::new(),
+                reporter: None,
+                created_at: None,
+                updated_at: None,
                 revision: 1,
                 rank: rank_after_last(&found.issues),
             };

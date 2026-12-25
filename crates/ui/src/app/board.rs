@@ -22,6 +22,7 @@ impl App {
             Route::ProjectSprints(_) => ProjectTab::Sprints,
             Route::ProjectVersions(_) => ProjectTab::Versions,
             Route::ProjectBacklog(_) => ProjectTab::Backlog,
+            Route::ProjectListView(_) => ProjectTab::List,
             Route::ProjectTimeline(_) => ProjectTab::Timeline,
             Route::ProjectGitHub(_) => ProjectTab::GitHub,
             Route::ProjectAi(_) => ProjectTab::Ai,
@@ -39,6 +40,7 @@ impl App {
             Route::ProjectSprints(project) => (project, ProjectTab::Sprints),
             Route::ProjectVersions(project) => (project, ProjectTab::Versions),
             Route::ProjectBacklog(project) => (project, ProjectTab::Backlog),
+            Route::ProjectListView(project) => (project, ProjectTab::List),
             Route::ProjectTimeline(project) => (project, ProjectTab::Timeline),
             Route::ProjectGitHub(project) => (project, ProjectTab::GitHub),
             Route::ProjectAi(project) => (project, ProjectTab::Ai),
@@ -77,6 +79,7 @@ impl App {
                 matches!(page.sprints, Loadable::Loading | Loadable::Failed)
                     && page.sprints_loading.is_none()
             }
+            ProjectTab::List => false,
             ProjectTab::Versions => {
                 page.versions.loading.is_none() && page.versions.list.loaded().is_none()
             }
@@ -104,7 +107,8 @@ impl App {
             | ProjectTab::Members
             | ProjectTab::GitHub
             | ProjectTab::Ai
-            | ProjectTab::Plugins => false,
+            | ProjectTab::Plugins
+            | ProjectTab::List => false,
         };
         Some(if needs || never_loaded {
             self.load_tab()
@@ -126,6 +130,7 @@ impl App {
                 self.load_board()
             }
             Some(ProjectTab::Sprints) => self.load_sprints(),
+            Some(ProjectTab::List) => Vec::new(),
             Some(ProjectTab::Versions) => self.load_versions(),
             Some(ProjectTab::Members) => self.load_project_members(),
             Some(ProjectTab::GitHub) => self.load_github(),
