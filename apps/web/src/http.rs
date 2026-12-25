@@ -3211,6 +3211,28 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_many_sends_only_what_is_chosen_and_null_to_empty() {
+        let issues = [IssueId("a".to_owned()), IssueId("b".to_owned())];
+        let change = IssuesChange {
+            assignee: Some(None),
+            priority: Some(Some(Priority::High)),
+            remove_labels: vec!["vieja".to_owned()],
+            ..IssuesChange::default()
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&changes_body(&issues, &change)).ok(),
+            Some(serde_json::json!({
+                "issue_ids": ["a", "b"],
+                "change": {
+                    "assignee_id": null,
+                    "priority": "high",
+                    "remove_labels": ["vieja"],
+                },
+            }))
+        );
+    }
+
+    #[test]
     fn a_filter_is_sent_with_its_revision_only_when_saved_over() {
         let draft = FilterDraft {
             name: "Errores".to_owned(),
