@@ -3,7 +3,7 @@
 //! interface never reads a query: the system does.
 
 use crate::app::Ticket;
-use crate::gateway::{Column, Failure, GatewayError, IssueId, SavedFilter};
+use crate::gateway::{AccountId, Column, Failure, GatewayError, IssueId, SavedFilter};
 use crate::screens::account::Loadable;
 
 /// How many rows are drawn at first, and how many more each «Mostrar más».
@@ -115,6 +115,9 @@ pub enum FilterFormError {
     NameTooLong,
     NameInvalidCharacter,
     TooMany,
+    /// `changed_meanwhile`: the filters were read again; what was typed is
+    /// kept and may be saved over the new revision.
+    ChangedMeanwhile,
     /// The query to be saved is wrong.
     Query(QueryError),
 }
@@ -167,8 +170,11 @@ pub enum FilterNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Writing {
     pub(crate) ticket: Ticket,
-    /// The filter being deleted, if it is a deletion.
-    pub(crate) deleting: Option<String>,
+    /// The filter saved over, or being deleted.
+    pub(crate) filter: Option<String>,
+    /// What the field held, if the query in it is what is saved: that query
+    /// runs once it is stored.
+    pub(crate) field: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,18 +183,20 @@ pub struct ListTab {
     pub(crate) typed: String,
     /// The query of the result on screen, as the system wrote it.
     pub(crate) current: String,
-    /// The last query sent, for «Reintentar».
-    pub(crate) attempted: String,
     pub(crate) running: Option<Running>,
     /// The issues found, in order; none until the first answer.
     pub(crate) result: Option<Vec<IssueId>>,
+    /// Why the last search of `notice_query` has no result of its own.
     pub(crate) notice: Option<SearchNotice>,
+    pub(crate) notice_query: String,
     /// How many rows are drawn.
     pub(crate) rows: usize,
     pub(crate) columns: Vec<Column>,
     pub(crate) choosing_columns: bool,
     /// The issues of the page as the search saw them: a change runs it again.
     pub(crate) seen: Option<Vec<(IssueId, u64, String)>>,
+    /// The result has not been compared with the issues of the page yet.
+    pub(crate) unchecked: bool,
     /// The identifiers not on the page that were already asked for.
     pub(crate) asked: Vec<IssueId>,
     pub(crate) filters: Loadable<Vec<SavedFilter>>,
@@ -207,14 +215,15 @@ impl Default for ListTab {
         Self {
             typed: String::new(),
             current: String::new(),
-            attempted: String::new(),
             running: None,
             result: None,
             notice: None,
+            notice_query: String::new(),
             rows: PAGE_ROWS,
             columns: Column::DEFAULT.to_vec(),
             choosing_columns: false,
             seen: None,
+            unchecked: false,
             asked: Vec::new(),
             filters: Loadable::Loading,
             filters_loading: None,
@@ -287,6 +296,19 @@ impl ListTab {
 
     pub(crate) fn filter(&self, id: &str) -> Option<&SavedFilter> {
         self.filters.loaded()?.iter().find(|filter| filter.id == id)
+    }
+
+    /// Whether the filter chosen is that account's: only its owner changes
+    /// it.
+    pub fn owns_chosen(&self, account: &AccountId) -> bool {
+        self.chosen().is_some_and(|filter| filter.owner == *account)
+    }
+
+    /// Whether that account may delete the filter chosen: its owner, and for
+    /// a shared one also whoever configures the project.
+    pub fn may_delete_chosen(&self, account: &AccountId, configures: bool) -> bool {
+        self.chosen()
+            .is_some_and(|filter| filter.owner == *account || (filter.shared && configures))
     }
 
     /// Whether the query or the columns differ from the filter chosen.

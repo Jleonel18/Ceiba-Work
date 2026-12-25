@@ -674,7 +674,14 @@ impl ProjectPage {
     /// order, up to the rows drawn. An identifier the page does not have is
     /// left out: no row is made up.
     pub fn list_rows(&self) -> Vec<&BoardIssue> {
-        Vec::new()
+        let Some(found) = self.list.result() else {
+            return Vec::new();
+        };
+        found
+            .iter()
+            .filter_map(|id| self.board.issue(id))
+            .take(self.list.row_limit())
+            .collect()
     }
 
     pub fn timeline(&self) -> &Timeline {

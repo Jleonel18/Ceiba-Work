@@ -76,8 +76,8 @@ Característica: La vista de lista
 
   Escenario: Una tarea creada por otra persona se pide al servidor
     Dado que abre la pestaña «Lista» del proyecto "PC"
-    Y que otra persona crea en el servidor la tarea "PC-4" en la columna "Por hacer"
-    Cuando pulsa «Buscar»
+    Cuando otra persona crea en el servidor la tarea "PC-4" en la columna "Por hacer"
+    Y pulsa «Buscar»
     Entonces la lista muestra las tareas "PC-1, PC-2, PC-3, PC-4"
     Y las tareas se han pedido 2 veces
 

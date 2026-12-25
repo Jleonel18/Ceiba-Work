@@ -1015,7 +1015,8 @@ impl App {
 
     /// Applies a message and answers the commands to carry out.
     pub fn update(&mut self, msg: Msg) -> Vec<Command> {
-        let commands = self.apply(msg);
+        let mut commands = self.apply(msg);
+        commands.extend(self.follow_list());
         self.note_moves_on_their_way();
         self.hold_sign_in(commands)
     }
@@ -1076,7 +1077,9 @@ impl App {
             Msg::LanguageChosen(language) if language == self.language => Vec::new(),
             Msg::LanguageChosen(language) => {
                 self.language = language;
-                vec![Command::RememberLanguage(language)]
+                let mut commands = vec![Command::RememberLanguage(language)];
+                commands.extend(self.rewrite_list());
+                commands
             }
             Msg::ServerLoaded(answer) => self.server_loaded(answer),
             Msg::EntryChanged(field, value) => self.entry_changed(field, value),

@@ -79,7 +79,11 @@ impl App {
                 matches!(page.sprints, Loadable::Loading | Loadable::Failed)
                     && page.sprints_loading.is_none()
             }
-            ProjectTab::List => false,
+            ProjectTab::List => {
+                matches!(page.board.workflow, Loadable::Failed)
+                    || page.board.issues_failed()
+                    || (matches!(page.sprints, Loadable::Failed) && page.sprints_loading.is_none())
+            }
             ProjectTab::Versions => {
                 page.versions.loading.is_none() && page.versions.list.loaded().is_none()
             }
@@ -95,7 +99,7 @@ impl App {
             ProjectTab::Plugins => page.plugins.loading.is_none() && !page.plugins.is_saving(),
         };
         let never_loaded = match tab {
-            ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline => {
+            ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline | ProjectTab::List => {
                 page.board.loading.is_none()
                     && page.board.waiting.is_none()
                     && matches!(page.board.workflow, Loadable::Loading)
@@ -107,11 +111,13 @@ impl App {
             | ProjectTab::Members
             | ProjectTab::GitHub
             | ProjectTab::Ai
-            | ProjectTab::Plugins
-            | ProjectTab::List => false,
+            | ProjectTab::Plugins => false,
         };
         Some(if needs || never_loaded {
             self.load_tab()
+        } else if tab == ProjectTab::List {
+            // Others may have changed issues and filters since it was left.
+            self.open_list()
         } else {
             Vec::new()
         })
@@ -130,7 +136,12 @@ impl App {
                 self.load_board()
             }
             Some(ProjectTab::Sprints) => self.load_sprints(),
-            Some(ProjectTab::List) => Vec::new(),
+            // The list reads what the board reads, and searches (E8-1, E8-3).
+            Some(ProjectTab::List) => {
+                let mut commands = self.load_board();
+                commands.extend(self.open_list());
+                commands
+            }
             Some(ProjectTab::Versions) => self.load_versions(),
             Some(ProjectTab::Members) => self.load_project_members(),
             Some(ProjectTab::GitHub) => self.load_github(),
@@ -331,7 +342,7 @@ impl App {
         let page = self.project_page_mut()?;
         if !matches!(
             page.tab,
-            ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline
+            ProjectTab::Board | ProjectTab::Backlog | ProjectTab::Timeline | ProjectTab::List
         ) {
             return None;
         }
