@@ -38,6 +38,7 @@ use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
 use crate::screens::bell::Bell;
 use crate::screens::board::{BoardScope, IssueAttachmentNotice, IssuePanelTab};
+use crate::screens::bulk::{BulkDialog, ChangeForm};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
@@ -903,6 +904,8 @@ pub struct App {
     sent_moves: Vec<(Ticket, ProjectId)>,
     /// The deletions of issues on their way, with their project (E4-8).
     sent_deletes: Vec<(Ticket, ProjectId)>,
+    /// The changes and deletions of many issues on their way (E8-4).
+    sent_bulk: Vec<(Ticket, ProjectId)>,
     /// The sprints sent to be created or edited, with their project (E6-1).
     sent_sprints: Vec<(Ticket, ProjectId)>,
     /// The sprints sent to be started, with their project (E6-2).
@@ -954,6 +957,7 @@ impl App {
             sent_edits: Vec::new(),
             sent_moves: Vec::new(),
             sent_deletes: Vec::new(),
+            sent_bulk: Vec::new(),
             sent_sprints: Vec::new(),
             sent_sprint_starts: Vec::new(),
             sent_sprint_closes: Vec::new(),
@@ -1532,24 +1536,24 @@ impl App {
             Msg::DeleteFilterConfirmed => self.delete_filter(),
             Msg::DeleteFilterCancelled => self.cancel_filter_deletion(),
             Msg::FilterSaved(ticket, answer) => self.filter_saved(ticket, answer),
-            Msg::RowSelectionToggled(_)
-            | Msg::DrawnSelectionToggled
-            | Msg::FoundSelectionPressed
-            | Msg::SelectionCleared
-            | Msg::BulkChangePressed
-            | Msg::BulkDeletePressed
-            | Msg::BulkDialogClosed
-            | Msg::BulkStatusChosen(_)
-            | Msg::BulkAssigneeChosen(_)
-            | Msg::BulkPriorityChosen(_)
-            | Msg::BulkSprintChosen(_)
-            | Msg::BulkVersionChosen(_)
-            | Msg::BulkLabelsAddedTyped(_)
-            | Msg::BulkLabelsRemovedTyped(_)
-            | Msg::BulkChangeSubmitted
-            | Msg::BulkDeleteConfirmed
-            | Msg::BulkChanged(..)
-            | Msg::BulkDeleted(..) => Vec::new(),
+            Msg::RowSelectionToggled(issue) => self.toggle_row_selection(issue),
+            Msg::DrawnSelectionToggled => self.toggle_drawn_selection(),
+            Msg::FoundSelectionPressed => self.select_found(),
+            Msg::SelectionCleared => self.clear_selection(),
+            Msg::BulkChangePressed => self.open_bulk(BulkDialog::Change(ChangeForm::default())),
+            Msg::BulkDeletePressed => self.open_bulk(BulkDialog::Delete),
+            Msg::BulkDialogClosed => self.close_bulk_dialog(),
+            Msg::BulkStatusChosen(status) => self.choose_bulk_status(status),
+            Msg::BulkAssigneeChosen(assignee) => self.choose_bulk_assignee(assignee),
+            Msg::BulkPriorityChosen(priority) => self.choose_bulk_priority(priority),
+            Msg::BulkSprintChosen(sprint) => self.choose_bulk_sprint(sprint),
+            Msg::BulkVersionChosen(version) => self.choose_bulk_version(version),
+            Msg::BulkLabelsAddedTyped(labels) => self.type_added_labels(labels),
+            Msg::BulkLabelsRemovedTyped(labels) => self.type_removed_labels(labels),
+            Msg::BulkChangeSubmitted => self.submit_bulk_change(),
+            Msg::BulkDeleteConfirmed => self.confirm_bulk_deletion(),
+            Msg::BulkChanged(ticket, answer) => self.bulk_changed(ticket, answer),
+            Msg::BulkDeleted(ticket, answer) => self.bulk_deleted(ticket, answer),
             Msg::FilterDeleted(ticket, answer) => self.filter_deleted(ticket, answer),
             Msg::RetryVersionsPressed => self.load_versions(),
             Msg::NewVersionPressed => self.open_new_version(),

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use crate::app::Ticket;
 use crate::gateway::{Failure, IssueId, IssuesChange};
-use crate::screens::board::IssueEditError;
+use crate::screens::board::{IssueEditError, labels_of};
 
 /// The most issues one change or deletion takes (D88).
 pub const MAX_SELECTED: usize = 200;
@@ -48,6 +48,18 @@ pub enum Refusal {
     HasChildren,
     StatusGone,
     Other,
+}
+
+impl Refusal {
+    pub(crate) fn of(code: &str) -> Self {
+        match code {
+            "changed_meanwhile" => Self::ChangedMeanwhile,
+            "issue_not_found" => Self::Gone,
+            "issue_has_children" => Self::HasChildren,
+            "status_not_found" | "status_retiring" => Self::StatusGone,
+            code => IssueEditError::of(Some(code)).map_or(Self::Other, Self::Edit),
+        }
+    }
 }
 
 /// An issue refused, by the key it had when it was sent.
@@ -112,7 +124,9 @@ impl ChangeForm {
 
     /// Whether nothing is chosen: nothing to send.
     pub fn is_empty(&self) -> bool {
-        true
+        self.change == IssuesChange::default()
+            && labels_of(&self.added).is_empty()
+            && labels_of(&self.removed).is_empty()
     }
 }
 
@@ -163,5 +177,64 @@ impl Bulk {
 
     pub fn said(&self) -> Option<&BulkSaid> {
         self.said.as_ref()
+    }
+
+    /// Selects in this order until [`MAX_SELECTED`] are, and says so if
+    /// some are left out.
+    pub(crate) fn select(&mut self, issues: impl IntoIterator<Item = IssueId>) {
+        self.capped = false;
+        for issue in issues {
+            if self.selected.len() >= MAX_SELECTED && !self.selected.contains(&issue) {
+                self.capped = true;
+                return;
+            }
+            self.selected.insert(issue);
+        }
+    }
+
+    pub(crate) fn deselect<'a>(&mut self, issues: impl IntoIterator<Item = &'a IssueId>) {
+        for issue in issues {
+            self.selected.remove(issue);
+        }
+        self.settle();
+    }
+
+    /// Keeps only what is still there: nothing that is not on screen may be
+    /// changed.
+    pub(crate) fn keep_only(&mut self, there: &HashSet<&IssueId>) {
+        if self.selected.iter().any(|issue| !there.contains(issue)) {
+            self.selected.retain(|issue| there.contains(issue));
+            self.settle();
+        }
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.settle();
+    }
+
+    /// The tab is left: what is on its way stays so.
+    pub(crate) fn leave(&mut self) {
+        self.clear_selection();
+        self.dialog = None;
+        self.error = None;
+        self.said = None;
+    }
+
+    /// A query of its own: the last answer was about the one before.
+    pub(crate) fn start_over(&mut self) {
+        self.clear_selection();
+        self.said = None;
+    }
+
+    /// A dialog about nothing closes, unless it waits for its answer.
+    fn settle(&mut self) {
+        if self.selected.len() < MAX_SELECTED {
+            self.capped = false;
+        }
+        if self.selected.is_empty() && self.sending.is_none() {
+            self.dialog = None;
+            self.error = None;
+        }
     }
 }

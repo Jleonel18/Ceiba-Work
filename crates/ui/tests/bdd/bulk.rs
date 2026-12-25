@@ -1,6 +1,6 @@
 //! Steps of changing and deleting many issues of the list at once (E8-4).
 
-use ceiba_ui::gateway::{AccountId, IssueId, Priority};
+use ceiba_ui::gateway::{AccountId, Failure, IssueId, Priority};
 use ceiba_ui::screens::board::IssueEditError;
 use ceiba_ui::screens::bulk::{
     Bulk, BulkDialog, BulkError, BulkSaid, ChangeForm, DrawnSelection, Refusal, Refused,
@@ -443,6 +443,7 @@ fn refused_are(world: &mut UiWorld, step: &Step) {
             let reason = match row[1].as_str() {
                 "no puede asignarse" => Refusal::Edit(IssueEditError::AssigneeNotAllowed),
                 "tiene hijas" => Refusal::HasChildren,
+                "sprint cerrado" => Refusal::Edit(IssueEditError::SprintUnavailable),
                 "general" => Refusal::Other,
                 other => panic!("no reason {other:?}"),
             };
@@ -460,6 +461,19 @@ fn refused_are(world: &mut UiWorld, step: &Step) {
 #[then("la lista dice que no sabe si se hizo")]
 fn unsure(world: &mut UiWorld) {
     assert_eq!(bulk(world).said(), Some(&BulkSaid::Unreachable));
+}
+
+#[then("la lista dice que falló el sistema")]
+fn system_failed(world: &mut UiWorld) {
+    assert!(matches!(
+        bulk(world).said(),
+        Some(BulkSaid::Failed(Failure::System { .. }))
+    ));
+}
+
+#[then(expr = "los sprints se han pedido {int} veces")]
+fn sprints_asked(world: &mut UiWorld, times: usize) {
+    assert_eq!(world.server.count(Call::ListSprints), times);
 }
 
 #[then("el diálogo de cambios en bloque dice que va muy rápido")]

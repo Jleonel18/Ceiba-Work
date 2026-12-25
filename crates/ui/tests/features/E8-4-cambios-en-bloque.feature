@@ -233,8 +233,8 @@ Característica: Cambiar y eliminar varias tareas a la vez
     Y envía el cambio
     Y cancela los cambios en bloque
     Entonces el cambio está de camino
-    Y llegan las respuestas
-    Y se pidió un solo cambio en bloque
+    Cuando llegan las respuestas
+    Entonces se pidió un solo cambio en bloque
     Y la lista dice que cambió 1 tareas
 
   Escenario: Demasiadas escrituras seguidas
@@ -298,6 +298,33 @@ Característica: Cambiar y eliminar varias tareas a la vez
     Y las tareas se han pedido 2 veces
     Y la lista muestra las tareas "PC-3"
     Y no hay ninguna tarea seleccionada
+
+  Escenario: Un fallo del sistema puede haberlo dejado a medias
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que abre la pestaña «Lista» del proyecto "PC"
+    Y que selecciona la tarea "PC-1"
+    Y que el servidor rechaza los siguientes cambios en bloque con "internal"
+    Cuando pulsa «Cambiar» en la selección
+    Y elige la prioridad "alta" para todas
+    Y envía el cambio
+    Entonces no hay ningún diálogo de cambios en bloque
+    Y la lista dice que falló el sistema
+    Y las tareas se han pedido 2 veces
+    Y se pidió un solo cambio en bloque
+
+  Escenario: Si el sprint ya no admite tareas se vuelven a leer los sprints
+    Dado que "pedro.r" ya inició sesión en el navegador
+    Y que el proyecto "PC" tiene un sprint planificado llamado "Sprint 1"
+    Y que abre la pestaña «Lista» del proyecto "PC"
+    Y que selecciona la tarea "PC-1"
+    Y que el servidor rechazará en bloque la tarea "PC-1" con "sprint_closed"
+    Cuando pulsa «Cambiar» en la selección
+    Y planifica todas en el sprint "Sprint 1"
+    Y envía el cambio
+    Entonces las rechazadas son:
+      | clave | motivo         |
+      | PC-1  | sprint cerrado |
+    Y los sprints se han pedido 2 veces
 
   Escenario: Las que desaparecen con el diálogo abierto salen de la selección
     Dado que "pedro.r" ya inició sesión en el navegador

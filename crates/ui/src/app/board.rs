@@ -56,6 +56,10 @@ impl App {
         }
         page.tab = tab;
         page.board.menu = None;
+        // The selection of the list is of what is on screen (E8-4).
+        if tab != ProjectTab::List {
+            page.list.bulk.leave();
+        }
         // A confirmation not sent yet belongs to the tab left behind: it
         // must not answer the next «Confirmar» of the other tab.
         if !page

@@ -696,7 +696,12 @@ impl ProjectPage {
 
     /// Who issues may be assigned to: whoever may write in the project.
     pub fn assignable(&self) -> Vec<&ProjectMember> {
-        Vec::new()
+        self.members
+            .loaded()
+            .into_iter()
+            .flatten()
+            .filter(|member| member.role != ProjectRole::ReadOnly)
+            .collect()
     }
 
     pub fn timeline(&self) -> &Timeline {

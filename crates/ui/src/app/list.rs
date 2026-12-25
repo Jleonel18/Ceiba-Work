@@ -156,6 +156,11 @@ impl App {
         };
         let error = match answer {
             Ok(found) => {
+                if running.query == list.current {
+                    list.bulk.keep_only(&found.issue_ids.iter().collect());
+                } else {
+                    list.bulk.start_over();
+                }
                 if running.field.as_ref() == Some(&list.typed) {
                     list.typed = found.query.clone();
                 }
@@ -207,6 +212,8 @@ impl App {
                 })
         });
         if !same {
+            list.bulk
+                .keep_only(&issues.iter().map(|issue| &issue.id).collect());
             let now = issues
                 .iter()
                 .map(|issue| (issue.id.clone(), issue.revision, issue.rank.clone()))
