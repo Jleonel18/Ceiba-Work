@@ -1,5 +1,6 @@
 //! Runs a query over the issues of a project.
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 use ceiba_kernel::Timestamp;
@@ -28,7 +29,9 @@ pub(super) fn run(
     let mut found: Vec<(Vec<Option<SortKey>>, &SearchedIssue)> = searchable
         .issues
         .iter()
-        .filter(|issue| condition.is_none_or(|condition| search.holds(condition, issue)))
+        .filter(|issue| {
+            condition.is_none_or(|condition| search.holds(condition, &Candidate::new(issue)))
+        })
         .map(|issue| {
             let keys = sorts
                 .iter()
@@ -75,6 +78,50 @@ fn key_number(key: &str) -> Option<u64> {
 
 fn same(left: &str, right: &str) -> bool {
     fold(left) == fold(right)
+}
+
+/// An issue being tested, with its texts folded once however many tests look
+/// in them: a query may have a hundred, and a description be long.
+struct Candidate<'a> {
+    issue: &'a SearchedIssue,
+    title: OnceCell<String>,
+    description: OnceCell<String>,
+}
+
+impl<'a> Candidate<'a> {
+    fn new(issue: &'a SearchedIssue) -> Self {
+        Self {
+            issue,
+            title: OnceCell::new(),
+            description: OnceCell::new(),
+        }
+    }
+
+    /// `~`: whether the text of the field has those words.
+    fn contains(&self, field: Field, value: &Value) -> bool {
+        let Value::Text(wanted) = value else {
+            return false;
+        };
+        let wanted = fold(wanted);
+        let titled = || {
+            self.title
+                .get_or_init(|| fold(&self.issue.title))
+                .contains(&wanted)
+        };
+        let described = || {
+            self.issue.description.as_ref().is_some_and(|description| {
+                self.description
+                    .get_or_init(|| fold(description))
+                    .contains(&wanted)
+            })
+        };
+        match field {
+            Field::Title => titled(),
+            Field::Description => described(),
+            Field::Text => titled() || described(),
+            _ => false,
+        }
+    }
 }
 
 struct Search<'a> {
@@ -142,7 +189,7 @@ impl Search<'_> {
         }
     }
 
-    fn holds(&self, condition: &Condition, issue: &SearchedIssue) -> bool {
+    fn holds(&self, condition: &Condition, issue: &Candidate) -> bool {
         match condition {
             Condition::All(parts) => parts.iter().all(|part| self.holds(part, issue)),
             Condition::Any(parts) => parts.iter().any(|part| self.holds(part, issue)),
@@ -153,14 +200,14 @@ impl Search<'_> {
 
     /// A negated test is the exact negation of its positive one, so it holds
     /// for an empty field.
-    fn passes(&self, test: &Test, issue: &SearchedIssue) -> bool {
-        let field = test.field;
+    fn passes(&self, test: &Test, candidate: &Candidate) -> bool {
+        let (field, issue) = (test.field, candidate.issue);
         match &test.check {
             Check::Compare { operator, value } => match operator {
                 Operator::Equal => self.is(field, value, issue),
                 Operator::NotEqual => !self.is(field, value, issue),
-                Operator::Matches => contains(field, value, issue),
-                Operator::NotMatches => !contains(field, value, issue),
+                Operator::Matches => candidate.contains(field, value),
+                Operator::NotMatches => !candidate.contains(field, value),
                 Operator::Greater => self.order(field, value, issue) == Some(Ordering::Greater),
                 Operator::Less => self.order(field, value, issue) == Some(Ordering::Less),
                 Operator::GreaterOrEqual => {
@@ -309,22 +356,6 @@ fn moved(today: Date, offset: Offset) -> Date {
         (days, Date::MAX)
     };
     today.checked_add(Duration::days(days)).unwrap_or(limit)
-}
-
-/// `~`: whether the text of the field has those words.
-fn contains(field: Field, value: &Value, issue: &SearchedIssue) -> bool {
-    let Value::Text(wanted) = value else {
-        return false;
-    };
-    let wanted = fold(wanted);
-    let has = |own: &str| fold(own).contains(&wanted);
-    let described = || issue.description.as_deref().is_some_and(has);
-    match field {
-        Field::Title => has(&issue.title),
-        Field::Description => described(),
-        Field::Text => has(&issue.title) || described(),
-        _ => false,
-    }
 }
 
 /// `IS EMPTY`, for the fields that admit it.
