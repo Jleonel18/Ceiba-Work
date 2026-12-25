@@ -163,7 +163,7 @@ This table lives in a single place, `Role::allows(ProjectAction)`, with one row 
 
   The conditions are joined with `AND` / `Y`, `OR` / `O`, `NOT` / `NO` and parentheses, `AND` before `OR`; the order is `ORDER BY` / `ORDENAR POR` with `DESC` where needed. `IN` / `EN` takes a list between parentheses and `IS EMPTY` / `ESTÁ VACÍO` is negated with `IS NOT EMPTY` / `NO ESTÁ VACÍO`. The functions are `currentUser()` / `yo()`, `activeSprint()` / `sprintActivo()` and `today()` / `hoy()`, with `+ 7d` or `- 2w` (`2s` in Spanish). A value with spaces goes between quotes.
 - **`SavedFilter`** — a query with a name and the columns of the list, private or shared with the project. A private one only exists for its owner. At most 100 for each person and project.
-- **Bulk changes** — apply the same use case as the individual change, issue by issue, and return what failed.
+- **Bulk changes** — they belong to `issues`: they apply the same use case as the individual change, issue by issue, and return what failed (D88).
 - **CSV import** — values are mapped to existing statuses, types and accounts; creating new statuses during the import requires `ConfigureProject`.
 
 ### plugins

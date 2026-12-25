@@ -163,7 +163,7 @@ Esta tabla está en un único sitio, `Role::allows(ProjectAction)`, con una fila
 
   Las condiciones se unen con `Y` / `AND`, `O` / `OR`, `NO` / `NOT` y paréntesis, `Y` antes que `O`; el orden es `ORDENAR POR` / `ORDER BY`, con `DESC` donde haga falta. `EN` / `IN` lleva una lista entre paréntesis y `ESTÁ VACÍO` / `IS EMPTY` se niega con `NO ESTÁ VACÍO` / `IS NOT EMPTY`. Las funciones son `yo()` / `currentUser()`, `sprintActivo()` / `activeSprint()` y `hoy()` / `today()`, con `+ 7d` o `- 2s` (`2w` en inglés). Un valor con espacios va entre comillas.
 - **`SavedFilter`** — una consulta con nombre y las columnas de la lista, privada o compartida con el proyecto. Una privada solo existe para su dueño. Como mucho 100 por persona y proyecto.
-- **Cambios en bloque** — aplican el mismo caso de uso que el cambio individual, tarea por tarea, y devuelven qué falló.
+- **Cambios en bloque** — son de `issues`: aplican el mismo caso de uso que el cambio individual, tarea por tarea, y devuelven qué falló (D88).
 - **Importación CSV** — los valores se mapean a estados, tipos y cuentas existentes; crear estados nuevos durante la importación exige `ConfigureProject`.
 
 ### plugins

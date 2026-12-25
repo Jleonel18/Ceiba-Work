@@ -1668,6 +1668,19 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Lo que se guarda es el árbol,** como su texto canónico en inglés, y cada persona lo lee en su idioma. Quien escribe una consulta la ve reescrita en su forma canónica.
 - **Filtros guardados:** un nombre, una consulta, sus columnas y si está compartido. Uno privado no existe para nadie más, ni para un admin. Lo comparte quien puede escribir tareas; solo lo edita su dueño; lo borra su dueño y, si está compartido, también quien tiene `ConfigureProject`. Hasta 100 por persona y proyecto. Sus eventos (`FilterSaved`, `FilterEdited`, `FilterDeleted`) no llevan ni el nombre ni la consulta.
 
+## D88 · Cambiar y eliminar muchas tareas a la vez (E8-4)
+
+- **Decisión (2026-12-25):** hasta 200 tareas de un proyecto se cambian o se eliminan en una petición. No es una operación nueva sobre las tareas, sino la de cada tarea aplicada muchas veces: `ChangeIssues` y `DeleteIssues`, en el módulo `issues`, llaman a `EditIssue`, `TransitionIssue` y `DeleteIssue`, así que sus reglas, eventos, historial y avisos son los mismos. Por eso vive ahí y no en `search`.
+- **Qué se cambia:** estado, asignado, prioridad, sprint, versión, y etiquetas que añadir o quitar. Solo lo elegido; el resto de cada tarea queda como esté en ese momento.
+- **No es todo o nada:** cada tarea acaba hecha, o rechazada con el código que tendría sola, y la respuesta dice cuáles y por qué. Una épica entre cincuenta tareas no impide darles sprint a las otras cuarenta y nueve.
+- **Si alguien cambia una tarea mientras tanto,** se lee y se intenta una vez más; no se pisa nada de la otra persona.
+- **Estado y otros campos a la vez:** lo demás se comprueba antes de mover, así que un cambio rechazado no deja la tarea movida. Son dos guardados distintos: si lo comprobado cambia entre los dos (se cierra el sprint, por ejemplo), la tarea queda movida y se dice como rechazada.
+- **Eliminar** va de las subtareas a las épicas, así que un padre elegido con todas sus hijas se elimina. El que conserva hijas que no se eligieron se rechaza, también con la regla `delete_with_subtasks` (D86): nunca se elimina nada que no se haya elegido.
+- **Permiso:** `DeleteIssues`, cuya fila de la tabla ya decía «y cambios en bloque».
+- **El límite de escrituras (D51)** no se esquiva con esto: una petición gasta una escritura por cada 10 tareas, así que 200 cuestan 20 de las 120 de cada minuto.
+- **API:** `POST /organizations/{org}/projects/{project}/issues/changes` con `issue_ids` y `change` (un campo que falta no cambia, `null` lo vacía), y `POST …/issues/deletions` con `issue_ids`. Códigos: `no_issues`, `too_many_issues` y `no_change` (422).
+- **Escenarios:** `E8-4-cambios-en-bloque.feature` (issues) y `E8-4-api-de-cambios-en-bloque.feature` (API). Sin migración.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

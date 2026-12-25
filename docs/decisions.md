@@ -1669,6 +1669,19 @@ Date of this round: November 10, 2026.
 - **What is stored is the tree,** as its canonical text in English, and each person reads it in their language. Whoever types a query sees it rewritten in its canonical form.
 - **Saved filters:** a name, a query, its columns, and whether it is shared. A private one does not exist for anyone else, not even an admin. Whoever may write issues shares it; only its owner edits it; its owner deletes it and, if it is shared, also whoever has `ConfigureProject`. Up to 100 for each person and project. Its events (`FilterSaved`, `FilterEdited`, `FilterDeleted`) carry neither the name nor the query.
 
+## D88 · Changing and deleting many issues at once (E8-4)
+
+- **Decision (2026-12-25):** up to 200 issues of a project are changed or deleted in one request. It is not a new operation on the issues but the one of each issue applied many times: `ChangeIssues` and `DeleteIssues`, in the `issues` module, call `EditIssue`, `TransitionIssue` and `DeleteIssue`, so their rules, events, history and notices are the same. That is why it lives there and not in `search`.
+- **What is changed:** status, assignee, priority, sprint, version, and labels to add or remove. Only what was chosen; the rest of each issue is kept as it is at that moment.
+- **Not all or nothing:** each issue ends done, or refused with the code it would have on its own, and the answer says which ones and why. An epic among fifty tasks does not prevent giving a sprint to the other forty-nine.
+- **If someone changes an issue meanwhile,** it is read and tried once more; nothing of the other person is overwritten.
+- **Status and other fields at once:** the rest is checked before moving, so a refused change does not leave the issue moved. They are two separate saves: if what was checked changes between them (the sprint is closed, for example), the issue is left moved and is told as refused.
+- **Deleting** goes from the subtasks to the epics, so a parent chosen with all its children is deleted. One that keeps children that were not chosen is refused, also with the rule `delete_with_subtasks` (D86): nothing that was not chosen is ever deleted.
+- **Permission:** `DeleteIssues`, whose row in the table already said «and bulk changes».
+- **The limit of writes (D51)** is not avoided with it: a request spends one write for every 10 issues, so 200 cost 20 of the 120 of each minute.
+- **API:** `POST /organizations/{org}/projects/{project}/issues/changes` with `issue_ids` and `change` (a missing field is not changed, `null` empties it), and `POST …/issues/deletions` with `issue_ids`. Codes: `no_issues`, `too_many_issues` and `no_change` (422).
+- **Scenarios:** `E8-4-cambios-en-bloque.feature` (issues) and `E8-4-api-de-cambios-en-bloque.feature` (API). No migration.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.
