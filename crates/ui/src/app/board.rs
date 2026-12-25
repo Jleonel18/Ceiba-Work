@@ -59,6 +59,7 @@ impl App {
         // The selection of the list is of what is on screen (E8-4).
         if tab != ProjectTab::List {
             page.list.bulk.leave();
+            page.list.csv.leave();
         }
         // A confirmation not sent yet belongs to the tab left behind: it
         // must not answer the next «Confirmar» of the other tab.

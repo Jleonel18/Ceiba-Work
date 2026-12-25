@@ -476,6 +476,6 @@ enum Answered {
 
 /// Whether some of it may be stored: no answer, or a failure of the system,
 /// which stops halfway and keeps what was done.
-fn may_be_done(error: &GatewayError) -> bool {
+pub(super) fn may_be_done(error: &GatewayError) -> bool {
     error.outcome_unknown() || matches!(error.failure(), Failure::System { .. })
 }

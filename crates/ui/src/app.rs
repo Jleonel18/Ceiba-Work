@@ -950,6 +950,9 @@ pub struct App {
     sent_deletes: Vec<(Ticket, ProjectId)>,
     /// The changes and deletions of many issues on their way (E8-4).
     sent_bulk: Vec<(Ticket, ProjectId)>,
+    /// The imports on their way, their project and whether they create
+    /// statuses (E8-5).
+    sent_imports: Vec<(Ticket, ProjectId, bool)>,
     /// The sprints sent to be created or edited, with their project (E6-1).
     sent_sprints: Vec<(Ticket, ProjectId)>,
     /// The sprints sent to be started, with their project (E6-2).
@@ -1002,6 +1005,7 @@ impl App {
             sent_moves: Vec::new(),
             sent_deletes: Vec::new(),
             sent_bulk: Vec::new(),
+            sent_imports: Vec::new(),
             sent_sprints: Vec::new(),
             sent_sprint_starts: Vec::new(),
             sent_sprint_closes: Vec::new(),
