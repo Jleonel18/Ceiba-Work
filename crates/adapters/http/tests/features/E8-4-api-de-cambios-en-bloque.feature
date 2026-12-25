@@ -96,6 +96,24 @@ Característica: Cambiar o eliminar muchas tareas desde el navegador
     Cuando "sara" elimina en bloque 201 tareas que no existen del proyecto "APP"
     Entonces el servidor responde 422 con el error "too_many_issues"
 
+  Esquema del escenario: Un cambio en bloque gasta una escritura por cada 10 tareas
+    Si gastara una sola, una cuenta podría llenar el historial saltándose el
+    límite de escrituras por minuto (D51).
+
+    Dado que el servidor permite 3 escrituras por minuto por cuenta
+    # Una ventana nueva: las escrituras de los antecedentes ya cuentan.
+    Y que el reloj del servidor marca "2026-12-24T16:00:00Z"
+    Cuando "sara" <verbo> en bloque 30 tareas que no existen del proyecto "APP"
+    Entonces el servidor responde 200
+    Dado que el reloj del servidor marca "2026-12-24T17:00:00Z"
+    Cuando "sara" <verbo> en bloque 31 tareas que no existen del proyecto "APP"
+    Entonces el servidor responde 429 con el error "too_many_requests"
+
+    Ejemplos:
+      | verbo   |
+      | cambia  |
+      | elimina |
+
   Escenario: Eliminar varias tareas
     Cuando "sara" elimina en bloque en el proyecto "APP" con el cuerpo {"issue_ids": ["<APP-3>", "no-es-uuid", "<APP-2>"]}
     Entonces el servidor responde 200

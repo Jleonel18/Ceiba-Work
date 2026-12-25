@@ -8,7 +8,7 @@ use axum::extract::State;
 use axum::http::HeaderName;
 use ceiba_issues::application::{
     BulkFailure, BulkOutcome, ChangeIssues, ChangeIssuesCommand, Choice, DeleteIssues,
-    IssuesChange, SprintChoice, VersionChoice,
+    IssuesChange, MAX_BULK_ISSUES, SprintChoice, VersionChoice,
 };
 use ceiba_issues::domain::IssueId;
 use ceiba_kernel::{Id, IdGenerator};
@@ -20,7 +20,25 @@ use crate::ports::IssuePorts;
 use crate::routes::issues::IssueResponse;
 use crate::session::{self, Actor};
 use crate::state::AppState;
+use crate::throttle;
 use crate::wire;
+
+/// How many issues one write of the account's budget pays for (D51, D88).
+const ISSUES_PER_WRITE: usize = 10;
+
+/// Spends the writes of `count` issues, except the one [`Actor`] already
+/// spent. More issues than fit are refused by the use case, not here.
+async fn spend_writes<P: IssuePorts>(
+    state: &AppState<P>,
+    actor: Actor,
+    count: usize,
+) -> Result<(), ApiError> {
+    let writes = count.min(MAX_BULK_ISSUES).div_ceil(ISSUES_PER_WRITE);
+    for _ in 1..writes {
+        throttle::spend_write(state, actor.account_id.as_id()).await?;
+    }
+    Ok(())
+}
 
 /// The issues a request names. One that is not a UUID gets an identifier no
 /// issue has, so the use case answers it as an issue that is not found,
@@ -148,6 +166,7 @@ pub(crate) async fn change<P: IssuePorts>(
     JsonBody(request): JsonBody<ChangesRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<ChangesResponse>), ApiError> {
     let change = request.change.into_change()?;
+    spend_writes(&state, actor, request.issue_ids.len()).await?;
     let (actor, organization, project) =
         wire::issue_place(&organization, &project, actor.account_id)?;
     let ports = &*state.ports;
@@ -199,6 +218,7 @@ pub(crate) async fn delete<P: IssuePorts>(
     PathParams((organization, project)): PathParams<(String, String)>,
     JsonBody(request): JsonBody<DeletionsRequest>,
 ) -> Result<([(HeaderName, String); 1], Json<DeletionsResponse>), ApiError> {
+    spend_writes(&state, actor, request.issue_ids.len()).await?;
     let (actor, organization, project) =
         wire::issue_place(&organization, &project, actor.account_id)?;
     let ports = &*state.ports;
