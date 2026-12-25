@@ -4257,6 +4257,53 @@ dialog.issue-panel .dlg-body {
   flex-wrap: wrap;
   gap: 8px;
 }
+.list-tools,
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* what is done with the selection (E8-4) */
+.bulk-bar {
+  margin-bottom: 12px;
+}
+.bulk-count {
+  margin: 0 8px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.bulk-capped {
+  margin-bottom: 12px;
+}
+.bulk-said {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.bulk-said:empty {
+  display: none;
+}
+.bulk-said p,
+.bulk-refused {
+  margin: 0;
+}
+.bulk-refused {
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.list-table .list-select {
+  width: 1%;
+  padding-right: 0;
+}
+.list-check {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  cursor: pointer;
+}
 .list-count {
   margin: 0;
   font-size: 14px;

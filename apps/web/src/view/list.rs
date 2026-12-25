@@ -1,6 +1,9 @@
 //! The list of a project (E8-1 to E8-3): the query and its errors, the saved
 //! filters and the table of the issues found, with the columns chosen. The
-//! query is read by the system; nothing of it is read here.
+//! query is read by the system; nothing of it is read here. The selection
+//! of its rows (E8-4) is in `bulk`.
+
+use std::collections::HashSet;
 
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::{AccountId, Column, IssueId, IssueType, SavedFilter};
@@ -16,6 +19,7 @@ use super::board::{
     IssuePanelDialog, account_name, around, board_notice, bt, sprint_text, type_class, type_name,
     version_text,
 };
+use super::bulk::{BulkBar, BulkDialogs, BulkSaidBox, SelectDrawn, SelectRow};
 use super::dialogs::{CloseButton, Modal};
 use super::{FailureNotice, NoticeBox, Spinner, focus, store};
 use crate::texts::{self, ListTexts};
@@ -424,6 +428,9 @@ fn Results() -> impl IntoView {
         rows.with(|rows| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>())
     });
     let more = move || store.project(|page| page.list().has_more());
+    // Whoever writes may select rows (E8-4).
+    let selects = Memo::new(move |_| store.project(|page| page.writes()));
+    let selected = Memo::new(move |_| store.project(|page| page.list().bulk().selected().clone()));
     let shown = Memo::new(move |_| (!failed.get() && read.get()).then(|| count.get()).flatten());
     let table = Memo::new(move |_| shown.get().is_some_and(|found| found > 0));
     // Nothing to wait for once a search or the issues failed: their notices
@@ -445,10 +452,23 @@ fn Results() -> impl IntoView {
                     found => around(lt().count, &found.to_string()),
                 })}
             </p>
-            <button class="btn second small" type="button" on:click=move |_| store.send(Msg::ColumnsPressed)>
-                {move || lt().columns}
-            </button>
+            <div class="list-tools">
+                {move || (selects.get() && table.get() && more()).then(|| view! {
+                    <button class="btn second small" type="button"
+                        on:click=move |_| store.send(Msg::FoundSelectionPressed)>
+                        {move || shown.get().map(|found| {
+                            around(lt().bulk.select_found, &found.to_string())
+                        })}
+                    </button>
+                })}
+                <button class="btn second small" type="button" on:click=move |_| store.send(Msg::ColumnsPressed)>
+                    {move || lt().columns}
+                </button>
+            </div>
         </div>
+        <BulkSaidBox/>
+        <BulkBar/>
+        <BulkDialogs/>
         {move || failed.get().then(|| view! {
             <div class="failed">
                 <NoticeBox notice=move || bt().failed dot="dot signal"/>
@@ -461,6 +481,11 @@ fn Results() -> impl IntoView {
                 <table class="list-table">
                     <thead>
                         <tr class="label">
+                            {move || selects.get().then(|| view! {
+                                <th scope="col" class="list-select">
+                                    <SelectDrawn ids=ids selected=selected/>
+                                </th>
+                            })}
                             <For each=move || columns.get() key=|column| *column children=move |column| view! {
                                 <th scope="col" data-column=column.as_str()>{move || column_name(column)}</th>
                             }/>
@@ -468,7 +493,7 @@ fn Results() -> impl IntoView {
                     </thead>
                     <tbody>
                         <For each=move || ids.get() key=|id| id.clone() children=move |id| view! {
-                            <IssueRow id=id rows=rows columns=columns/>
+                            <IssueRow id=id rows=rows columns=columns selects=selects selected=selected/>
                         }/>
                     </tbody>
                 </table>
@@ -496,7 +521,13 @@ fn opener(columns: &[Column]) -> Option<Column> {
 /// A row is drawn once per issue: a change redraws only the words in it, so
 /// the button that opened the panel is still there when it closes.
 #[component]
-fn IssueRow(id: IssueId, rows: Memo<Vec<Row>>, columns: Memo<Vec<Column>>) -> impl IntoView {
+fn IssueRow(
+    id: IssueId,
+    rows: Memo<Vec<Row>>,
+    columns: Memo<Vec<Column>>,
+    selects: Memo<bool>,
+    selected: Memo<HashSet<IssueId>>,
+) -> impl IntoView {
     let store = store();
     let found = id.clone();
     let row =
@@ -510,8 +541,21 @@ fn IssueRow(id: IssueId, rows: Memo<Vec<Row>>, columns: Memo<Vec<Column>>) -> im
             .collect::<Vec<_>>()
     };
     let opened_id = id.clone();
+    let named = Signal::derive(move || {
+        row.with(|row| {
+            row.as_ref()
+                .map(|row| format!("{} · {}", row.key, row.title))
+                .unwrap_or_default()
+        })
+    });
+    let chosen_id = id.clone();
     view! {
         <tr data-issue=id.0.clone()>
+            {move || selects.get().then(|| view! {
+                <td class="list-select">
+                    <SelectRow id=chosen_id.clone() named=named selected=selected/>
+                </td>
+            })}
             <For each=cells key=|cell| *cell children=move |(column, opens)| {
                 let text = move || {
                     row.with(|row| row.as_ref().map(|row| row.cells[column as usize].clone()))

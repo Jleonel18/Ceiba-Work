@@ -2015,7 +2015,7 @@ fn NewIssueDialog() -> impl IntoView {
 }
 
 /// The text of the error of an edited issue (E4-2).
-fn edit_error_text(error: IssueEditError) -> &'static str {
+pub(super) fn edit_error_text(error: IssueEditError) -> &'static str {
     match error {
         IssueEditError::TitleMissing => bt().title_missing,
         IssueEditError::TitleTooLong => bt().title_too_long,
@@ -2042,7 +2042,7 @@ fn edit_error_text(error: IssueEditError) -> &'static str {
 }
 
 /// The name of a priority as the interface writes it (E4-2).
-fn priority_text(priority: Priority) -> &'static str {
+pub(super) fn priority_text(priority: Priority) -> &'static str {
     let index = Priority::ALL
         .iter()
         .position(|candidate| *candidate == priority)

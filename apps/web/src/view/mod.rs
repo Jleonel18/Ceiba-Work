@@ -8,6 +8,7 @@ mod attachments;
 mod backlog;
 mod bell;
 mod board;
+mod bulk;
 mod ceiba;
 mod dialogs;
 mod email;
