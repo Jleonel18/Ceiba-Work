@@ -2948,6 +2948,19 @@ async fn sprint_an_old_close_revision_saves_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_close_needs_a_planned_destination() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    sprint_contract::a_close_needs_a_planned_destination(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sprint_a_closed_sprint_lets_another_one_start() {
     let Some(database) = TestDatabase::create().await else {
         return;

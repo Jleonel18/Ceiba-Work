@@ -34,6 +34,9 @@ pub enum SavedSprintStart {
 pub enum SavedSprintClose {
     Saved(Box<Sprint>),
     ChangedMeanwhile,
+    /// The sprint chosen for the unfinished issues is not a planned sprint
+    /// of the project (any more): nothing was saved.
+    DestinationNotPlanned,
 }
 
 /// Where sprints and their events live.
@@ -79,11 +82,15 @@ pub trait SprintRepository {
     ) -> impl Future<Output = Result<SavedSprintStart, StorageError>> + Send;
 
     /// Saves a close and its event atomically only if the stored revision is
-    /// `expected_revision` (E6-3, D56).
+    /// `expected_revision` and `move_to`, where its unfinished issues go, is
+    /// a planned sprint of the project (E6-3, D56). It never runs at the same
+    /// time as a start in the project: with parallel sprints (D86), the
+    /// destination could start meanwhile.
     fn close(
         &self,
         sprint: Sprint,
         expected_revision: u64,
+        move_to: Option<SprintId>,
         event: SprintEvent,
     ) -> impl Future<Output = Result<SavedSprintClose, StorageError>> + Send;
 }

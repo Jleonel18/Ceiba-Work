@@ -4,9 +4,7 @@ use super::authorization::{self, Refusal};
 use super::ports::{
     EventPublisher, PlanningAction, ProjectAccess, SavedSprintClose, SprintRepository, StorageError,
 };
-use crate::domain::{
-    AccountId, OrganizationId, ProjectId, Sprint, SprintId, SprintState, SprintViolation,
-};
+use crate::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintId, SprintViolation};
 
 /// What a member asks when closing a sprint (E6-3, D56): the revision read,
 /// and where its unfinished issues go: a planned sprint of the project, or
@@ -107,23 +105,12 @@ where
         }
         let (sprint, event) =
             current.close(self.ids.generate(), actor, self.clock.now(), close.move_to)?;
-        // The destination stays planned until this close is saved: it cannot
-        // start while this sprint is active (one active sprint per project,
-        // D53), and only an active sprint is closed.
-        if let Some(destination) = close.move_to {
-            let planned = destination != sprint_id
-                && self.sprints.find(destination).await?.is_some_and(|found| {
-                    found.project_id() == project
-                        && found.organization_id() == organization
-                        && found.state() == SprintState::Planned
-                });
-            if !planned {
-                return Err(CloseSprintError::DestinationNotPlanned);
-            }
-        }
+        // Whether the destination is a planned sprint of the project is
+        // checked in the transaction of the save: with parallel sprints
+        // (D86), someone may start it meanwhile.
         match self
             .sprints
-            .close(sprint, close.revision, event.clone())
+            .close(sprint, close.revision, close.move_to, event.clone())
             .await?
         {
             SavedSprintClose::Saved(sprint) => {
@@ -133,6 +120,7 @@ where
                 Ok(*sprint)
             }
             SavedSprintClose::ChangedMeanwhile => Err(CloseSprintError::ChangedMeanwhile),
+            SavedSprintClose::DestinationNotPlanned => Err(CloseSprintError::DestinationNotPlanned),
         }
     }
 }

@@ -209,9 +209,12 @@ impl SprintRepository for SqliteSprintRepository {
         &self,
         sprint: Sprint,
         expected_revision: u64,
+        move_to: Option<SprintId>,
         event: SprintEvent,
     ) -> Result<SavedSprintClose, StorageError> {
         let mut transaction = self.begin_immediate().await?;
+        // `BEGIN IMMEDIATE`: no start comes between the check of the
+        // destination and the save.
         let updated = sqlx::query(
             "UPDATE sprint
              SET state = ?1, revision = ?2, updated_at = ?3
@@ -227,6 +230,21 @@ impl SprintRepository for SqliteSprintRepository {
         .map_err(planning_storage_error)?;
         if updated.rows_affected() == 0 {
             return Ok(SavedSprintClose::ChangedMeanwhile);
+        }
+        if let Some(destination) = move_to {
+            let planned: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM sprint
+                 WHERE id = ?1 AND project_id = ?2 AND state = 'planned'",
+            )
+            .bind(destination.as_id().to_string())
+            .bind(sprint.project_id().as_id().to_string())
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(planning_storage_error)?;
+            if planned.is_none() {
+                // Rolled back (D56, D86).
+                return Ok(SavedSprintClose::DestinationNotPlanned);
+            }
         }
         insert_event_row(&mut transaction, sprint_event_row(&event))
             .await

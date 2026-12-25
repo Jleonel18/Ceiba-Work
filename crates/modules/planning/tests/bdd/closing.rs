@@ -1,6 +1,6 @@
 //! Steps of closing a sprint (E6-3, D56).
 
-use ceiba_kernel::IdGenerator;
+use ceiba_kernel::{Clock as _, IdGenerator};
 use ceiba_planning::application::ports::SprintRepository as _;
 use ceiba_planning::application::{CloseSprint, SprintClose};
 use ceiba_planning::domain::{Sprint, SprintEvent, SprintId, SprintState};
@@ -133,6 +133,18 @@ async fn closed_before(
     assert!(matches!(world.last, Some(Ok(_))), "{:?}", world.last);
 }
 
+/// The race of D86: the destination is still planned for whoever closes, and
+/// someone starts it before the close is saved.
+#[given(expr = "que {string} inicia el sprint {string} justo antes de que se guarde el cierre")]
+async fn started_before_the_close(world: &mut PlanningWorld, username: String, name: String) {
+    let actor = world.account(&username);
+    let (started, event) = stored(world, &name)
+        .await
+        .start(world.ids.generate(), actor, world.clock.now())
+        .unwrap();
+    world.sprints.start_before_the_next_close(started, event);
+}
+
 #[when(
     regex = r#"^"([^"]+)" cierra el sprint "([^"]+)" del proyecto "([^"]+)" con revisión (\d+) y lleva lo pendiente (al backlog|a un sprint que no existe|a "([^"]+)")$"#
 )]
@@ -211,6 +223,15 @@ async fn published(world: &mut PlanningWorld, name: String) {
         .map(SprintEvent::name)
         .collect();
     assert_eq!(published, [name.as_str()]);
+}
+
+#[then(expr = "no se emite ningún {string}")]
+async fn none(world: &mut PlanningWorld, name: String) {
+    let events = world.stored_events();
+    assert!(
+        events.iter().all(|event| event.name() != name),
+        "{events:?}"
+    );
 }
 
 #[then(expr = "no se emite otro {string}")]
