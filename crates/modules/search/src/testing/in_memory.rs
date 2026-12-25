@@ -34,6 +34,11 @@ impl InMemoryProjectAccess {
     ) {
         locked(&self.members).insert((actor, organization, project), actions.to_vec());
     }
+
+    /// The account stops being a member.
+    pub fn revoke(&self, actor: AccountId, organization: OrganizationId, project: ProjectId) {
+        locked(&self.members).remove(&(actor, organization, project));
+    }
 }
 
 impl ProjectAccess for InMemoryProjectAccess {

@@ -1,7 +1,7 @@
 //! How texts are compared: without telling apart capitals or accents.
 
 /// The text in lower case and without the accents of Spanish.
-pub(super) fn fold(text: &str) -> String {
+pub(in crate::domain) fn fold(text: &str) -> String {
     text.chars()
         .flat_map(char::to_lowercase)
         // An accent typed as a mark of its own, after its letter.

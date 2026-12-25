@@ -15,6 +15,7 @@ mod writer;
 
 pub use error::{QueryError, QueryProblem, UnknownValue};
 pub use field::Field;
+pub(super) use fold::fold;
 
 use crate::domain::{AccountId, IssueId, Language, Searchable};
 use time::Date;

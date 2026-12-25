@@ -2,6 +2,7 @@
 
 use cucumber::World;
 
+mod filters;
 mod language;
 mod searching;
 mod support;
