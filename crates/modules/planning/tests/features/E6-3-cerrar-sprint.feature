@@ -10,7 +10,8 @@ Característica: Cerrar un sprint
   emite `SprintClosed`, que dice a dónde van las tareas sin terminar. Las
   tareas no las toca planning: las mueve issues en reacción al evento (D56).
   El destino tiene que ser un sprint planificado del mismo proyecto, o
-  ninguno para el backlog.
+  ninguno para el backlog, y se mira al guardar: con sprints en paralelo
+  (D86), otra persona puede iniciarlo mientras se cierra este.
 
   Antecedentes:
     Dado que "marta" creó el proyecto "PC" con la plantilla Scrum en español
@@ -68,6 +69,15 @@ Característica: Cerrar un sprint
     Dado que el proyecto "PC" tiene un sprint cerrado llamado "Sprint 0"
     Cuando "luis" cierra el sprint "Sprint 1" del proyecto "PC" con revisión 1 y lleva lo pendiente a "Sprint 0"
     Entonces la operación se rechaza porque el sprint de destino no está planificado
+
+  Escenario: El destino que otra persona inicia mientras se cierra no recibe lo pendiente
+    Dado que el proyecto "PC" permite sprints en paralelo
+    Y que el sprint "Sprint 2" tiene fechas
+    Y que "marta" inicia el sprint "Sprint 2" justo antes de que se guarde el cierre
+    Cuando "luis" cierra el sprint "Sprint 1" del proyecto "PC" con revisión 1 y lleva lo pendiente a "Sprint 2"
+    Entonces la operación se rechaza porque el sprint de destino no está planificado
+    Y el sprint "Sprint 1" sigue activo
+    Y no se emite ningún "SprintClosed"
 
   Escenario: El destino tiene que ser del mismo proyecto
     Dado que "marta" creó el proyecto "WEB" con la plantilla Scrum en español

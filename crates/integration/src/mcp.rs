@@ -516,7 +516,6 @@ where
             EditIssueError::NotFound => refused(PROJECT_GONE),
             EditIssueError::IssueNotFound => refused(ISSUE_GONE),
             EditIssueError::AssigneeNotAllowed => {
-                // It may be who already had the issue and left the project.
                 let name = match assignee {
                     Some(assignee) => self.username(assignee).await?,
                     None => None,

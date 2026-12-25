@@ -243,6 +243,7 @@ fn Told(notice: IssueAttachmentNotice) -> impl IntoView {
             Told::NameInvalid => t.name_invalid,
             Told::NameTooLong => t.name_too_long,
             Told::TooMany => t.too_many,
+            Told::OrganizationFull => t.organization_full,
             Told::Unreadable => t.unreadable,
             Told::Unreachable => t.unreachable,
             Told::RemovalUnreachable => t.removal_unreachable,

@@ -5,6 +5,10 @@ use ceiba_identity::domain::{LoginThrottlePolicy, SessionPolicy};
 /// The fewest characters an operator's metrics bearer token may contain.
 pub const MIN_METRICS_TOKEN_LENGTH: usize = 32;
 
+/// How much the files of an organization weigh at most unless told
+/// otherwise: 1 GiB (D82).
+pub const DEFAULT_ATTACHMENT_BYTES_PER_ORGANIZATION: u64 = 1024 * 1024 * 1024;
+
 /// The bearer token that authorizes reading server metrics (D65).
 #[derive(Clone, PartialEq, Eq)]
 pub struct MetricsToken(String);
@@ -100,6 +104,10 @@ pub struct HttpConfig {
     /// answered 503 `server_busy` instead of queued. By default, one per
     /// core; zero is taken as one.
     pub max_password_checks: usize,
+    /// How many bytes the files attached to the issues of an organization
+    /// may weigh together (`CEIBA_ATTACHMENTS_MAX_MIB`, D82). `None` for no
+    /// limit, as on the desktop, whose disk is of whoever uses it.
+    pub attachment_bytes_per_organization: Option<u64>,
     /// Local mode, for the desktop (E13-1, D63). The adapter reads no
     /// cookie: every request acts as the workspace's local account, and
     /// answers as without a session while the workspace is not open. It
@@ -127,6 +135,7 @@ impl Default for HttpConfig {
             max_password_checks: std::thread::available_parallelism()
                 .map(std::num::NonZeroUsize::get)
                 .unwrap_or(1),
+            attachment_bytes_per_organization: Some(DEFAULT_ATTACHMENT_BYTES_PER_ORGANIZATION),
             local_mode: false,
             metrics_token: None,
         }

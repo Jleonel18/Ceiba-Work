@@ -877,6 +877,9 @@ impl From<AttachmentError> for ApiError {
             AttachmentError::IssueNotFound => issue_not_found(),
             AttachmentError::AttachmentNotFound => attachment_not_found(),
             AttachmentError::TooMany => Self::new(StatusCode::CONFLICT, "too_many_attachments"),
+            AttachmentError::OrganizationFull => {
+                Self::new(StatusCode::CONFLICT, "organization_attachments_full")
+            }
             AttachmentError::Violation(violation) => match violation {
                 V::NameMissing => unprocessable("attachment_name_missing"),
                 V::NameTooLong => unprocessable("attachment_name_too_long"),

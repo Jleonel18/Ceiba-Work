@@ -52,6 +52,7 @@ async fn attach(
         &world.events,
         &world.clock,
         &world.ids,
+        world.room_for_files,
     )
     .execute(
         account(world, username),
@@ -163,6 +164,11 @@ async fn has_files_already(world: &mut IssuesWorld, issue: String, count: usize,
         .await;
         accepted(world);
     }
+}
+
+#[given(expr = "que los archivos de cada organización pesan como mucho {int} bytes")]
+async fn room_for_files(world: &mut IssuesWorld, bytes: u64) {
+    world.room_for_files = Some(bytes);
 }
 
 // Reading and removing.
@@ -330,6 +336,7 @@ impl From<AttachmentError> for Rejection {
             AttachmentError::IssueNotFound => Self::IssueNotFound,
             AttachmentError::AttachmentNotFound => Self::AttachmentNotFound,
             AttachmentError::TooMany => Self::TooManyAttachments,
+            AttachmentError::OrganizationFull => Self::OrganizationFull,
             AttachmentError::Violation(violation) => Self::Attachment(violation),
             AttachmentError::Storage(error) => panic!("storage failed: {error:?}"),
         }
@@ -342,6 +349,7 @@ pub fn reason(words: &str) -> Option<Rejection> {
     Some(match words {
         "el archivo no se encuentra" => Rejection::AttachmentNotFound,
         "la tarea ya tiene el máximo de archivos" => Rejection::TooManyAttachments,
+        "la organización no tiene sitio para más archivos" => Rejection::OrganizationFull,
         "el archivo está vacío" => Rejection::Attachment(V::Empty),
         "el archivo es demasiado grande" => Rejection::Attachment(V::TooLarge),
         "el nombre del archivo falta" => Rejection::Attachment(V::NameMissing),

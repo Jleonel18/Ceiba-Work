@@ -700,6 +700,7 @@ pub struct AttachmentTexts {
     pub name_invalid: Notice,
     pub name_too_long: Notice,
     pub too_many: Notice,
+    pub organization_full: Notice,
     pub unreadable: Notice,
     pub unreachable: Notice,
     pub removal_unreachable: Notice,
@@ -2327,6 +2328,10 @@ static SPANISH: Texts = Texts {
                 title: "La tarea ya tiene 20 archivos.",
                 detail: "Quita alguno que no haga falta para adjuntar otro.",
             },
+            organization_full: Notice {
+                title: "Tu organización no tiene sitio para este archivo.",
+                detail: "Quita archivos que no hagan falta o pide más espacio a quien administra el servidor.",
+            },
             unreadable: Notice {
                 title: "No pudimos leer el archivo.",
                 detail: "Comprueba que sigue en su sitio y que puedes abrirlo.",
@@ -3683,6 +3688,10 @@ static ENGLISH: Texts = Texts {
             too_many: Notice {
                 title: "The issue already has 20 files.",
                 detail: "Remove one you don't need to attach another.",
+            },
+            organization_full: Notice {
+                title: "Your organization has no room for this file.",
+                detail: "Remove files you don't need, or ask whoever runs the server for more space.",
             },
             unreadable: Notice {
                 title: "We couldn't read the file.",

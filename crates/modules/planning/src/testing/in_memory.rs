@@ -11,6 +11,8 @@ use crate::domain::{ProjectId, Sprint, SprintEvent, SprintId, SprintState};
 struct State {
     sprints: Vec<Sprint>,
     events: Vec<SprintEvent>,
+    /// What someone else saves just before the next close.
+    before_close: Option<(Sprint, SprintEvent)>,
 }
 
 /// Sprint repository kept in memory for tests. Clones share their storage.
@@ -28,6 +30,12 @@ impl InMemorySprintRepository {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Someone else starts a sprint just before the next close is saved: it
+    /// is stored then, whatever whoever closes read before.
+    pub fn start_before_the_next_close(&self, started: Sprint, event: SprintEvent) {
+        self.state().before_close = Some((started, event));
     }
 
     /// Every event stored with a sprint, in storage order.
@@ -134,9 +142,18 @@ impl SprintRepository for InMemorySprintRepository {
         &self,
         sprint: Sprint,
         expected_revision: u64,
+        move_to: Option<SprintId>,
         event: SprintEvent,
     ) -> Result<SavedSprintClose, StorageError> {
         let mut state = self.state();
+        if let Some((started, event)) = state.before_close.take() {
+            for stored in &mut state.sprints {
+                if stored.id() == started.id() {
+                    *stored = started.clone();
+                }
+            }
+            state.events.push(event);
+        }
         let Some(index) = state
             .sprints
             .iter()
@@ -148,6 +165,16 @@ impl SprintRepository for InMemorySprintRepository {
         };
         if state.sprints[index].revision() != expected_revision {
             return Ok(SavedSprintClose::ChangedMeanwhile);
+        }
+        // The sprint being closed is not planned either.
+        if let Some(destination) = move_to
+            && !state.sprints.iter().any(|stored| {
+                stored.id() == destination
+                    && stored.project_id() == sprint.project_id()
+                    && stored.state() == SprintState::Planned
+            })
+        {
+            return Ok(SavedSprintClose::DestinationNotPlanned);
         }
         state.sprints[index] = sprint.clone();
         state.events.push(event);

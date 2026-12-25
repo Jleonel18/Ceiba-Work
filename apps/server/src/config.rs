@@ -30,6 +30,7 @@ pub const WEB_DIR: &str = "CEIBA_WEB_DIR";
 pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 pub const BACKUP_DIR: &str = "CEIBA_BACKUP_DIR";
 pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
+pub const ATTACHMENTS_MAX_MIB: &str = "CEIBA_ATTACHMENTS_MAX_MIB";
 pub const SECRET_KEY: &str = "CEIBA_SECRET_KEY";
 pub const PLUGINS: &str = "CEIBA_PLUGINS";
 pub const AI_API_URL: &str = "CEIBA_AI_API_URL";
@@ -105,6 +106,10 @@ pub struct ServerConfig {
     pub backup_dir: Option<PathBuf>,
     /// `CEIBA_BACKUP_KEEP`: how many daily backups are kept.
     pub backup_keep: NonZeroUsize,
+    /// `CEIBA_ATTACHMENTS_MAX_MIB`: how many bytes the files of each
+    /// organization may weigh together (E4-6, D82). `None` keeps the
+    /// adapter's default.
+    pub attachment_bytes_per_organization: Option<u64>,
     /// The plugins of this installation (E11-1, D79): `CEIBA_PLUGINS`.
     /// Unset, all of them.
     pub plugins: InstalledPlugins,
@@ -139,6 +144,7 @@ pub enum ConfigError {
     InvalidClientIpHeader(String),
     InvalidMaxPasswordChecks(String),
     InvalidBackupKeep(String),
+    InvalidAttachmentsMax(String),
     UnknownPlugin(String),
     /// The first needs the second, which is not in the list.
     PluginNeeds(&'static str, &'static str),
@@ -199,6 +205,10 @@ impl fmt::Display for ConfigError {
             Self::InvalidBackupKeep(value) => write!(
                 formatter,
                 "{BACKUP_KEEP} must be a positive whole number, not {value:?}"
+            ),
+            Self::InvalidAttachmentsMax(value) => write!(
+                formatter,
+                "{ATTACHMENTS_MAX_MIB} must be a positive whole number of MiB, not {value:?}"
             ),
             Self::UnknownPlugin(value) => {
                 let known = Plugin::ALL.map(Plugin::id).join(",");
@@ -402,6 +412,14 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
             .map_err(|_| ConfigError::InvalidBackupKeep(value))?,
     };
 
+    let attachment_bytes_per_organization = match var(ATTACHMENTS_MAX_MIB) {
+        None => None,
+        Some(value) => match value.parse::<u64>().map(|mib| mib.checked_mul(1024 * 1024)) {
+            Ok(Some(bytes)) if bytes > 0 => Some(bytes),
+            _ => return Err(ConfigError::InvalidAttachmentsMax(value)),
+        },
+    };
+
     let metrics_token = var(METRICS_TOKEN)
         .map(|value| MetricsToken::new(value).map_err(|_| ConfigError::InvalidMetricsToken))
         .transpose()?;
@@ -466,6 +484,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         web_dir: var(WEB_DIR).map(PathBuf::from),
         backup_dir: var(BACKUP_DIR).map(PathBuf::from),
         backup_keep,
+        attachment_bytes_per_organization,
         plugins,
         github,
         ai,
@@ -551,6 +570,24 @@ mod tests {
             let error = with_url(&[(BACKUP_KEEP, value)]).unwrap_err();
             assert_eq!(error, ConfigError::InvalidBackupKeep(value.to_owned()));
             assert!(error.to_string().contains(BACKUP_KEEP));
+        }
+    }
+
+    #[test]
+    fn the_files_of_an_organization_have_a_limit() {
+        assert_eq!(
+            with_url(&[]).unwrap().attachment_bytes_per_organization,
+            None
+        );
+        let config = with_url(&[(ATTACHMENTS_MAX_MIB, "5")]).unwrap();
+        assert_eq!(
+            config.attachment_bytes_per_organization,
+            Some(5 * 1024 * 1024)
+        );
+        for value in ["0", "-1", "all", "18446744073709551615"] {
+            let error = with_url(&[(ATTACHMENTS_MAX_MIB, value)]).unwrap_err();
+            assert_eq!(error, ConfigError::InvalidAttachmentsMax(value.to_owned()));
+            assert!(error.to_string().contains(ATTACHMENTS_MAX_MIB));
         }
     }
 

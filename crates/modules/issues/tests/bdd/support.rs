@@ -94,6 +94,10 @@ impl FakeProjectAccess {
             .insert((account, project), role);
     }
 
+    pub fn revoke(&self, account: AccountId, project: ProjectId) {
+        self.state.lock().unwrap().roles.remove(&(account, project));
+    }
+
     /// The next answer about writing in the project is yes; right after
     /// it, the account only reads it.
     pub fn demote_after_next_question(&self, account: AccountId, project: ProjectId) {

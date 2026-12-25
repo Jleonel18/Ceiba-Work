@@ -1699,6 +1699,9 @@ pub enum IssueAttachmentNotice {
     NameTooLong,
     /// `too_many_attachments`: the issue has no room for another.
     TooMany,
+    /// `organization_attachments_full`: the files of the organization weigh
+    /// all they may.
+    OrganizationFull,
     /// The browser could not read the chosen file.
     Unreadable,
     /// No answer: it may have been attached; the files were read again.

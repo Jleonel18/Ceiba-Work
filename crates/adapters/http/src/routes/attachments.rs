@@ -143,6 +143,7 @@ pub(crate) async fn add<P: IssuePorts>(
         ports.issue_events(),
         ports.clock(),
         ports.ids(),
+        state.config.attachment_bytes_per_organization,
     )
     .execute(
         actor,

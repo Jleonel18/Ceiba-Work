@@ -20,6 +20,7 @@ pub fn local_router(
         Arc::new(Ports::<SqliteStorage>::with_github(storage, waker, github)),
         HttpConfig {
             allowed_origins,
+            attachment_bytes_per_organization: None,
             local_mode: true,
             ..HttpConfig::default()
         },

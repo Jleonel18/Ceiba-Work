@@ -75,6 +75,15 @@ async fn attached(
     assert_eq!(last(world).status, 201);
 }
 
+#[given(expr = "que el servidor deja {int} bytes para los archivos de cada organización")]
+async fn room_for_files(world: &mut HttpWorld, bytes: u64) {
+    let config = ceiba_http::HttpConfig {
+        attachment_bytes_per_organization: Some(bytes),
+        ..world.config.clone()
+    };
+    world.reconfigure(config);
+}
+
 #[given(expr = "que {string} adjuntó {int} archivos a la tarea {string} del proyecto {string}")]
 async fn attached_many(
     world: &mut HttpWorld,

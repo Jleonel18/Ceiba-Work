@@ -91,6 +91,12 @@ Característica: Adjuntar archivos desde el navegador
     Cuando "sara" adjunta a la tarea "APP-1" del proyecto "APP" el archivo "otro.txt" con el contenido "Hola"
     Entonces el servidor responde 409 con el error "too_many_attachments"
 
+  Escenario: Los archivos de una organización no pesan más de lo que deja el servidor
+    Dado que el servidor deja 10 bytes para los archivos de cada organización
+    Y que "sara" adjuntó a la tarea "APP-1" del proyecto "APP" el archivo "uno.txt" con el contenido "123456"
+    Cuando "sara" adjunta a la tarea "APP-1" del proyecto "APP" el archivo "dos.txt" con el contenido "12345"
+    Entonces el servidor responde 409 con el error "organization_attachments_full"
+
   Escenario: Quien solo lee descarga, pero ni adjunta ni quita
     Dado que "luis" adjuntó a la tarea "APP-1" del proyecto "APP" el archivo "notas.txt" con el contenido "Hola"
     Y que "luis" cambió el papel de "sara" en el proyecto "APP" a "read_only"

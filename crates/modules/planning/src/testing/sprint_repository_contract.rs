@@ -320,7 +320,7 @@ pub async fn a_close_saves_the_closed_sprint_with_its_event<R: SprintRepository>
     assert_eq!(
         must(
             repository
-                .close(closed.clone(), active.revision(), event.clone())
+                .close(closed.clone(), active.revision(), None, event.clone())
                 .await
         ),
         SavedSprintClose::Saved(Box::new(closed.clone()))
@@ -342,7 +342,7 @@ pub async fn an_old_close_revision_saves_nothing<R: SprintRepository>(
     let before = stored_event_ids().await;
 
     assert_eq!(
-        must(repository.close(closed, 0, event.clone()).await),
+        must(repository.close(closed, 0, None, event.clone()).await),
         SavedSprintClose::ChangedMeanwhile
     );
     assert_eq!(must(repository.find(active.id()).await), Some(active));
@@ -360,7 +360,15 @@ pub async fn a_closed_sprint_lets_another_one_start<R: SprintRepository>(reposit
     must(repository.create(active.clone(), active_event).await);
     must(repository.create(planned.clone(), planned_event).await);
     let (closed, event) = must(active.close(new_id(), actor, later(), Some(planned.id())));
-    must(repository.close(closed, active.revision(), event).await);
+    let destination = Some(planned.id());
+    assert!(matches!(
+        must(
+            repository
+                .close(closed, active.revision(), destination, event)
+                .await
+        ),
+        SavedSprintClose::Saved(_)
+    ));
     let (started, event) = must(planned.start(new_id(), actor, later()));
 
     assert_eq!(
@@ -371,6 +379,44 @@ pub async fn a_closed_sprint_lets_another_one_start<R: SprintRepository>(reposit
         ),
         SavedSprintStart::Saved(Box::new(started))
     );
+}
+
+/// The unfinished issues only go to a planned sprint of the project (D56),
+/// also when it started after whoever closes read it (D86): otherwise
+/// nothing is saved.
+pub async fn a_close_needs_a_planned_destination<R: SprintRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = ProjectId::new(new_id());
+    let organization = OrganizationId::new(new_id());
+    let (active, event) = created(project, organization, now(), SprintState::Active);
+    must(repository.create(active.clone(), event).await);
+    let mut refused = vec![active.id(), SprintId::new(new_id())];
+    for (project, state) in [
+        (project, SprintState::Active),
+        (project, SprintState::Closed),
+        (ProjectId::new(new_id()), SprintState::Planned),
+    ] {
+        let (other, event) = created(project, organization, later(), state);
+        must(repository.create(other.clone(), event).await);
+        refused.push(other.id());
+    }
+    let before = stored_event_ids().await;
+    for destination in refused {
+        let actor = AccountId::new(new_id());
+        let (closed, event) = must(active.close(new_id(), actor, later(), Some(destination)));
+        assert_eq!(
+            must(
+                repository
+                    .close(closed, active.revision(), Some(destination), event)
+                    .await
+            ),
+            SavedSprintClose::DestinationNotPlanned
+        );
+    }
+    assert_eq!(must(repository.find(active.id()).await), Some(active));
+    assert_eq!(stored_event_ids().await, before);
 }
 
 /// With parallel sprints (E2-6, D86), one starts beside those active, and

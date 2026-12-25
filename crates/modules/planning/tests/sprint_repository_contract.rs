@@ -128,3 +128,12 @@ fn a_closed_sprint_lets_another_one_start() {
         &InMemorySprintRepository::new(),
     ));
 }
+
+#[test]
+fn a_close_needs_a_planned_destination() {
+    let repository = InMemorySprintRepository::new();
+    block_on(contract::a_close_needs_a_planned_destination(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}

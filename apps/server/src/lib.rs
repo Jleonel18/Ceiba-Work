@@ -56,8 +56,8 @@ pub use ceiba_wiring::{
     DELIVERY_INTERVAL, DeliveryWaker, ReportingHandler, WebInterface, YieldingPasswordHasher,
 };
 pub use config::{
-    AI_API_URL, ALLOWED_ORIGINS, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER, ConfigError,
-    DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl, GITHUB_API_URL, GITHUB_SYNC_MINUTES,
+    AI_API_URL, ALLOWED_ORIGINS, ATTACHMENTS_MAX_MIB, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER,
+    ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl, GITHUB_API_URL, GITHUB_SYNC_MINUTES,
     INSECURE_COOKIES, LISTEN, MAIL_FROM, MAX_PASSWORD_CHECKS, METRICS_TOKEN, MailConfig,
     PUBLIC_URL, SECRET_KEY, SMTP_URL, ServerConfig, WEB_DIR, config_from,
 };
@@ -93,6 +93,9 @@ pub fn http_config(config: &ServerConfig) -> HttpConfig {
             .max_password_checks
             .map_or(defaults.max_password_checks, std::num::NonZeroUsize::get),
         metrics_token: config.metrics_token.clone(),
+        attachment_bytes_per_organization: config
+            .attachment_bytes_per_organization
+            .or(defaults.attachment_bytes_per_organization),
         ..defaults
     }
 }

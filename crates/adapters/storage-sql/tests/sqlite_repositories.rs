@@ -2276,6 +2276,16 @@ async fn sprint_an_old_close_revision_saves_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sprint_a_close_needs_a_planned_destination() {
+    let database = TestDatabase::create().await;
+    sprint_contract::a_close_needs_a_planned_destination(
+        &database.storage.sprints(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sprint_a_closed_sprint_lets_another_one_start() {
     let database = TestDatabase::create().await;
     sprint_contract::a_closed_sprint_lets_another_one_start(&database.storage.sprints()).await;
@@ -2666,6 +2676,13 @@ async fn issue_a_file_is_stored_read_and_removed() {
 async fn issue_a_file_needs_a_writer_and_an_issue_that_is_seen() {
     let database = TestDatabase::create().await;
     issue_contract::a_file_needs_a_writer_and_an_issue_that_is_seen(&database.storage.issues())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_the_files_of_an_organization_never_weigh_too_much() {
+    let database = TestDatabase::create().await;
+    issue_contract::the_files_of_an_organization_never_weigh_too_much(&database.storage.issues())
         .await;
 }
 

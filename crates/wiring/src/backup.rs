@@ -188,18 +188,27 @@ fn daily_backups(dir: &Path, extension: &str) -> io::Result<Vec<(Timestamp, Path
     Ok(found)
 }
 
+/// Leaves out the backups from the future, made while the clock was ahead:
+/// they say nothing about the last days, and count again once their date
+/// comes.
+fn drop_future(backups: &mut Vec<(Timestamp, PathBuf)>, now: Timestamp) {
+    backups.retain(|(taken, _)| *taken <= now);
+}
+
 /// Whether the backup of the day is due: the newest one is a day old, or
-/// from the future (the clock was wrong), or there is none.
+/// there is none. One from the future is no backup of the last day.
 fn is_due(newest: Option<Timestamp>, now: Timestamp) -> bool {
     newest.is_none_or(|newest| {
         !(0..DAY_MILLIS).contains(&(now.as_unix_millis() - newest.as_unix_millis()))
     })
 }
 
-/// Deletes the daily backups beyond the newest `keep`, and what a backup
+/// Deletes the daily backups beyond the newest `keep`, without counting nor
+/// deleting those from the future, and what a backup
 /// that was cut short (a power cut) left behind a day ago or more.
 fn forget_old(dir: &Path, extension: &str, keep: NonZeroUsize, now: Timestamp) -> io::Result<()> {
-    let backups = daily_backups(dir, extension)?;
+    let mut backups = daily_backups(dir, extension)?;
+    drop_future(&mut backups, now);
     let extra = backups.len().saturating_sub(keep.get());
     for (_, path) in backups.into_iter().take(extra) {
         fs::remove_file(path)?;
@@ -226,9 +235,9 @@ async fn back_up_if_due<W: BackupWriter>(
     keep: NonZeroUsize,
     now: Timestamp,
 ) -> Result<Option<W::Taken>, W::Error> {
-    let newest = daily_backups(dir, W::EXTENSION)?
-        .last()
-        .map(|(taken, _)| *taken);
+    let mut backups = daily_backups(dir, W::EXTENSION)?;
+    drop_future(&mut backups, now);
+    let newest = backups.last().map(|(taken, _)| *taken);
     if !is_due(newest, now) {
         return Ok(None);
     }
@@ -324,13 +333,8 @@ mod tests {
         }
         let keep = NonZeroUsize::new(2).unwrap();
         forget_old(dir.path(), EXTENSION, keep, at("2026-12-22T15:00:00Z")).unwrap();
-        let mut left: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
         assert_eq!(
-            left,
+            names_in(dir.path()),
             [
                 "ceiba-20261221T150000Z.backup.gz",
                 "ceiba-20261222T145900Z.backup.gz.partial",
@@ -351,6 +355,54 @@ mod tests {
         async fn write(&self, file: &Path) -> Result<(), io::Error> {
             fs::write(file, b"backup")
         }
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The clock was ahead once, and is right again: the backup from the
+    /// future neither makes one be due at every check nor takes the place of
+    /// those of the last days.
+    #[test]
+    fn a_backup_from_the_future_does_not_push_out_the_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let future = "ceiba-20270101T000000Z.backup.gz";
+        for name in [
+            "ceiba-20261221T150000Z.backup.gz",
+            "ceiba-20261222T150000Z.backup.gz",
+            "ceiba-20261223T150000Z.backup.gz",
+            future,
+        ] {
+            File::create(dir.path().join(name)).unwrap();
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let keep = NonZeroUsize::new(3).unwrap();
+        let mut made = 0;
+        for minute in ["00", "10", "20", "30", "40", "50"] {
+            let now = at(&format!("2026-12-24T15:{minute}:00Z"));
+            let taken = runtime
+                .block_on(back_up_if_due(&Fake, dir.path(), keep, now))
+                .unwrap();
+            made += usize::from(taken.is_some());
+        }
+        assert_eq!(made, 1, "one backup a day");
+        assert_eq!(
+            names_in(dir.path()),
+            [
+                "ceiba-20261222T150000Z.backup.gz",
+                "ceiba-20261223T150000Z.backup.gz",
+                "ceiba-20261224T150000Z.backup.gz",
+                future,
+            ]
+        );
     }
 
     #[test]

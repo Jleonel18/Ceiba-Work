@@ -79,6 +79,23 @@ async fn insert_sprint(
     Ok(())
 }
 
+/// Holds the starts of the sprints of a project until the transaction ends;
+/// a close takes it too, for the sprint its issues go to.
+async fn lock_starts(
+    transaction: &mut Transaction<'_, Postgres>,
+    project: ProjectId,
+) -> Result<(), StorageError> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(advisory_lock_key(
+            "sprint_start",
+            &project.as_id().to_string(),
+        ))
+        .execute(&mut **transaction)
+        .await
+        .map_err(planning_storage_error)?;
+    Ok(())
+}
+
 impl SprintRepository for PostgresSprintRepository {
     async fn create(&self, sprint: Sprint, event: SprintEvent) -> Result<(), StorageError> {
         let mut transaction = self.pool.begin().await.map_err(planning_storage_error)?;
@@ -166,14 +183,7 @@ impl SprintRepository for PostgresSprintRepository {
     ) -> Result<SavedSprintStart, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(planning_storage_error)?;
         // One start at a time in each project: the second sees the first.
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(advisory_lock_key(
-                "sprint_start",
-                &sprint.project_id().as_id().to_string(),
-            ))
-            .execute(&mut *transaction)
-            .await
-            .map_err(planning_storage_error)?;
+        lock_starts(&mut transaction, sprint.project_id()).await?;
         let updated = sqlx::query(
             "UPDATE sprint
              SET state = $1, revision = $2, updated_at = $3
@@ -216,9 +226,12 @@ impl SprintRepository for PostgresSprintRepository {
         &self,
         sprint: Sprint,
         expected_revision: u64,
+        move_to: Option<SprintId>,
         event: SprintEvent,
     ) -> Result<SavedSprintClose, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(planning_storage_error)?;
+        // No start comes between the check of the destination and the save.
+        lock_starts(&mut transaction, sprint.project_id()).await?;
         let updated = sqlx::query(
             "UPDATE sprint
              SET state = $1, revision = $2, updated_at = $3
@@ -234,6 +247,21 @@ impl SprintRepository for PostgresSprintRepository {
         .map_err(planning_storage_error)?;
         if updated.rows_affected() == 0 {
             return Ok(SavedSprintClose::ChangedMeanwhile);
+        }
+        if let Some(destination) = move_to {
+            let planned: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM sprint
+                 WHERE id = $1::uuid AND project_id = $2::uuid AND state = 'planned'",
+            )
+            .bind(destination.as_id().to_string())
+            .bind(sprint.project_id().as_id().to_string())
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(planning_storage_error)?;
+            if planned.is_none() {
+                // Rolled back (D56, D86).
+                return Ok(SavedSprintClose::DestinationNotPlanned);
+            }
         }
         insert_event_row(&mut transaction, sprint_event_row(&event))
             .await

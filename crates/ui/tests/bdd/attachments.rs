@@ -170,11 +170,12 @@ fn sent(world: &mut UiWorld, times: usize) {
 }
 
 #[then(
-    regex = "^el panel avisa de que (no caben más archivos|el archivo no cabe|el archivo está vacío|el nombre es demasiado largo|el nombre no sirve|hay que esperar un momento|no sabemos si se adjuntó el archivo|no sabemos si se quitó el archivo)$"
+    regex = "^el panel avisa de que (no caben más archivos|la organización no tiene sitio|el archivo no cabe|el archivo está vacío|el nombre es demasiado largo|el nombre no sirve|hay que esperar un momento|no sabemos si se adjuntó el archivo|no sabemos si se quitó el archivo)$"
 )]
 fn says(world: &mut UiWorld, what: String) {
     let expected = match what.as_str() {
         "no caben más archivos" => IssueAttachmentNotice::TooMany,
+        "la organización no tiene sitio" => IssueAttachmentNotice::OrganizationFull,
         "el archivo no cabe" => IssueAttachmentNotice::TooLarge,
         "el archivo está vacío" => IssueAttachmentNotice::Empty,
         "el nombre es demasiado largo" => IssueAttachmentNotice::NameTooLong,

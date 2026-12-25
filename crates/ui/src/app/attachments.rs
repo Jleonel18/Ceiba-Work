@@ -176,6 +176,7 @@ impl App {
                 panel.attachment_notice = Some(Notice::TooMany);
                 return self.load_attachments();
             }
+            Some("organization_attachments_full") => Notice::OrganizationFull,
             Some("too_many_requests") => Notice::TooFast,
             _ => return self.files_refused(&error),
         };

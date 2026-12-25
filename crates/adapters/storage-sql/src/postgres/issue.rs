@@ -1376,6 +1376,7 @@ impl IssueRepository for PostgresIssueRepository {
         content: &[u8],
         event: IssueEvent,
         writers: &[AccountId],
+        room: Option<u64>,
     ) -> Result<SavedAttachment, StorageError> {
         let mut transaction = self.pool.begin().await.map_err(issue_storage_error)?;
         let project = event.project_id();
@@ -1407,6 +1408,30 @@ impl IssueRepository for PostgresIssueRepository {
                 .map_err(issue_storage_error)?;
         if usize::try_from(stored).map_err(issue_storage_error)? >= MAX_ATTACHMENTS {
             return Ok(SavedAttachment::TooMany);
+        }
+        if let Some(room) = room {
+            let organization = event.organization_id().as_id().to_string();
+            // Only one file at a time is weighed in each organization. A lock
+            // of two numbers, which never meets those of one: it is always
+            // the last one taken, so nobody waits in a circle.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext('attachment'), hashtext($1))")
+                .bind(&organization)
+                .execute(&mut *transaction)
+                .await
+                .map_err(issue_storage_error)?;
+            let weight: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(attachment.size_bytes), 0)::bigint
+                 FROM attachment JOIN issue ON issue.id = attachment.issue_id
+                 WHERE issue.organization_id = $1::uuid",
+            )
+            .bind(&organization)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(issue_storage_error)?;
+            let weight = u64::try_from(weight).map_err(issue_storage_error)?;
+            if weight.saturating_add(attachment.size()) > room {
+                return Ok(SavedAttachment::OrganizationFull);
+            }
         }
         let id = attachment.id().as_id().to_string();
         sqlx::query(
