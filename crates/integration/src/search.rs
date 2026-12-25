@@ -83,7 +83,7 @@ where
     }
 }
 
-fn failed(message: String) -> StorageError {
+pub(crate) fn failed(message: String) -> StorageError {
     StorageError { message }
 }
 
@@ -107,7 +107,7 @@ fn searched_priority(priority: Priority) -> SearchedPriority {
     }
 }
 
-fn group(category: StatusCategory) -> StatusGroup {
+pub(crate) fn group(category: StatusCategory) -> StatusGroup {
     match category {
         StatusCategory::ToDo => StatusGroup::ToDo,
         StatusCategory::InProgress => StatusGroup::InProgress,
@@ -129,49 +129,47 @@ pub struct ProjectSearchableIssues<A, P, O, W, S, V, I> {
     pub issues: I,
 }
 
-impl<A, P, O, W, S, V, I> ProjectSearchableIssues<A, P, O, W, S, V, I>
+/// The accounts of the members whose membership counts (D25).
+pub(crate) async fn members<P, O>(
+    projects: &P,
+    organizations: &O,
+    project: &Project,
+) -> Result<Vec<ceiba_kernel::Id>, StorageError>
 where
-    A: AccountRepository + Sync,
     P: ProjectRepository + Sync,
     O: OrganizationAccess + Sync,
 {
-    /// The accounts of the members whose membership counts (D25).
-    async fn members(&self, project: &Project) -> Result<Vec<ceiba_kernel::Id>, StorageError> {
-        let memberships = self
-            .projects
-            .find_memberships(project.id())
+    let memberships = projects
+        .find_memberships(project.id())
+        .await
+        .map_err(|error| failed(error.message))?;
+    let mut members = Vec::with_capacity(memberships.len());
+    for membership in memberships {
+        let standing = organizations
+            .standing(membership.account_id(), project.organization_id())
             .await
             .map_err(|error| failed(error.message))?;
-        let mut members = Vec::with_capacity(memberships.len());
-        for membership in memberships {
-            let standing = self
-                .organizations
-                .standing(membership.account_id(), project.organization_id())
-                .await
-                .map_err(|error| failed(error.message))?;
-            if membership.is_valid_under(&standing) {
-                members.push(membership.account_id().as_id());
-            }
+        if membership.is_valid_under(&standing) {
+            members.push(membership.account_id().as_id());
         }
-        Ok(members)
     }
+    Ok(members)
+}
 
-    /// The username of each account that exists, asked in one question.
-    async fn usernames(
-        &self,
-        accounts: BTreeSet<ceiba_kernel::Id>,
-    ) -> Result<HashMap<ceiba_kernel::Id, String>, StorageError> {
-        let ids: Vec<_> = accounts.into_iter().map(IdentityAccountId::new).collect();
-        let found = self
-            .accounts
-            .find_by_ids(&ids)
-            .await
-            .map_err(|error| failed(error.message))?;
-        Ok(found
-            .into_iter()
-            .map(|account| (account.id().as_id(), account.username().as_str().to_owned()))
-            .collect())
-    }
+/// The username of each account that exists, asked in one question.
+pub(crate) async fn usernames<A: AccountRepository + Sync>(
+    accounts: &A,
+    wanted: BTreeSet<ceiba_kernel::Id>,
+) -> Result<HashMap<ceiba_kernel::Id, String>, StorageError> {
+    let ids: Vec<_> = wanted.into_iter().map(IdentityAccountId::new).collect();
+    let found = accounts
+        .find_by_ids(&ids)
+        .await
+        .map_err(|error| failed(error.message))?;
+    Ok(found
+        .into_iter()
+        .map(|account| (account.id().as_id(), account.username().as_str().to_owned()))
+        .collect())
 }
 
 impl<A, P, O, W, S, V, I> SearchableIssues for ProjectSearchableIssues<A, P, O, W, S, V, I>
@@ -218,7 +216,7 @@ where
             .list(PlanningProjectId::new(project.as_id()))
             .await
             .map_err(|error| failed(error.message))?;
-        let members = self.members(&found).await?;
+        let members = members(&self.projects, &self.organizations, &found).await?;
         let accounts = issues
             .iter()
             .flat_map(|issue| [issue.assignee_id(), Some(issue.reporter_id())])
@@ -226,7 +224,7 @@ where
             .map(|account| account.as_id())
             .chain(members.iter().copied())
             .collect();
-        let names = self.usernames(accounts).await?;
+        let names = usernames(&self.accounts, accounts).await?;
         let person = |account: ceiba_kernel::Id| SearchedPerson {
             account: AccountId::new(account),
             name: names.get(&account).cloned(),
