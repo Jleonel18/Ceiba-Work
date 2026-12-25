@@ -52,6 +52,7 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_PUBLIC_URL`          | Dónde abre la gente Ceiba, para los enlaces de los correos: `https://ceiba.example.com`. Obligatoria con `CEIBA_SMTP_URL`. | ninguna |
 | `CEIBA_BACKUP_DIR`          | Carpeta en la que el servidor deja cada día una copia de su base (D68).                                                     | sin copias        |
 | `CEIBA_BACKUP_KEEP`         | Cuántas copias diarias se conservan.                                                                                        | `7`               |
+| `CEIBA_ATTACHMENTS_MAX_MIB` | Cuántos MiB pueden pesar juntos los archivos adjuntos de cada organización (D82).                                           | `1024`            |
 
 Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
 
