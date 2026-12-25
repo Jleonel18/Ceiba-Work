@@ -1,15 +1,19 @@
 //! CSV in and out (E8-5): the codec, the export of the issues of a query
 //! and what an imported file says, all of it pure.
 
+mod codec;
+mod columns;
 mod context;
+mod dates;
 mod export;
 mod import;
 mod plan;
 mod problem;
+mod words;
 
 pub use context::{
     ExistingIssue, ImportContext, ImportLookup, IssueToImport, Named, NewStatus, Resolved,
-    SprintId, StatusId, VersionId,
+    SprintId, StatusId, VersionId, distinct_names, distinct_statuses,
 };
 pub use export::export_csv;
 pub use import::{ImportFile, ImportedIssue, ImportedRow, read_import};

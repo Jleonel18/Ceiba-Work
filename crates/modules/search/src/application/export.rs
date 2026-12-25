@@ -1,8 +1,10 @@
 use ceiba_kernel::Clock;
 
-use super::ports::{ProjectAccess, SearchableIssues, StorageError};
+use super::ports::{
+    ProjectAccess, ProjectPermission, SearchAction, SearchableIssues, StorageError,
+};
 use crate::domain::{
-    AccountId, Language, OrganizationId, ProjectId, QueryError, UnknownValue,
+    AccountId, Language, OrganizationId, ProjectId, Query, QueryError, UnknownValue, export_csv,
 };
 
 /// Why nothing was exported.
@@ -18,6 +20,24 @@ pub enum ExportIssuesError {
     Storage(StorageError),
 }
 
+impl From<StorageError> for ExportIssuesError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<QueryError> for ExportIssuesError {
+    fn from(error: QueryError) -> Self {
+        Self::Query(error)
+    }
+}
+
+impl From<UnknownValue> for ExportIssuesError {
+    fn from(error: UnknownValue) -> Self {
+        Self::UnknownValue(error)
+    }
+}
+
 /// The exported file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportedIssues {
@@ -26,7 +46,8 @@ pub struct ExportedIssues {
     pub csv: String,
 }
 
-/// Query use case: exports the issues of a query as CSV (E8-5).
+/// Query use case: whoever may export takes the issues of a query as CSV
+/// (E8-5).
 pub struct ExportIssues<'a, I, A, C> {
     issues: &'a I,
     access: &'a A,
@@ -49,13 +70,30 @@ where
 
     pub async fn execute(
         &self,
-        _actor: AccountId,
-        _organization: OrganizationId,
-        _project: ProjectId,
-        _text: &str,
-        _language: Language,
+        actor: AccountId,
+        organization: OrganizationId,
+        project: ProjectId,
+        text: &str,
+        language: Language,
     ) -> Result<ExportedIssues, ExportIssuesError> {
-        let _ = (self.issues, self.access, self.clock);
-        Err(ExportIssuesError::NotFound)
+        // Asked first: whoever may not export learns nothing about the text.
+        match self
+            .access
+            .permission(actor, organization, project, SearchAction::Export)
+            .await?
+        {
+            ProjectPermission::Allowed => {}
+            ProjectPermission::NotAllowed => return Err(ExportIssuesError::NotAllowed),
+            ProjectPermission::NotFound => return Err(ExportIssuesError::NotFound),
+        }
+        let query = Query::parse(text)?;
+        let searchable = self.issues.read(project).await?;
+        let today = self.clock.now().as_utc_date_time().date();
+        let found = query.run(&searchable, today, actor)?;
+        let csv = export_csv(&searchable, &found, language);
+        Ok(ExportedIssues {
+            project_key: searchable.project_key,
+            csv,
+        })
     }
 }

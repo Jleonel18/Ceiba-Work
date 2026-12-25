@@ -16,7 +16,7 @@ mod writer;
 pub use error::{QueryError, QueryProblem, UnknownValue};
 pub use field::Field;
 
-use crate::domain::{AccountId, IssueId, Language, Searchable};
+use crate::domain::{AccountId, IssueId, IssueType, Language, Priority, Searchable};
 use time::Date;
 use tree::{Condition, Sort};
 
@@ -78,4 +78,29 @@ impl Query {
             actor,
         )
     }
+}
+
+/// How texts are compared, for whoever else in the domain compares names.
+pub(in crate::domain) fn folded(text: &str) -> String {
+    fold::fold(text)
+}
+
+/// The type a word of either language names.
+pub(in crate::domain) fn type_named(word: &str) -> Option<IssueType> {
+    words::value_named(words::TYPES, word)
+}
+
+/// The priority a word of either language names.
+pub(in crate::domain) fn priority_named(word: &str) -> Option<Priority> {
+    words::value_named(words::PRIORITIES, word)
+}
+
+/// The canonical word of a type: lower case.
+pub(in crate::domain) fn type_word(kind: IssueType, language: Language) -> &'static str {
+    words::word_of(words::TYPES, &kind, language)
+}
+
+/// The canonical word of a priority: lower case, with `_` for spaces.
+pub(in crate::domain) fn priority_word(priority: Priority, language: Language) -> &'static str {
+    words::word_of(words::PRIORITIES, &priority, language)
 }
