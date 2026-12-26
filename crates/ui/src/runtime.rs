@@ -222,6 +222,36 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::JoinProject(ticket, organization, code) => {
             Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
         }
+        Command::Search(ticket, organization, project, query, language) => Msg::Searched(
+            ticket,
+            gateway
+                .search(&organization, &project, &query, language)
+                .await,
+        ),
+        Command::LoadFilters(ticket, organization, project, language) => Msg::FiltersLoaded(
+            ticket,
+            gateway.filters(&organization, &project, language).await,
+        ),
+        Command::SaveFilter(ticket, organization, project, draft, language) => Msg::FilterSaved(
+            ticket,
+            gateway
+                .save_filter(&organization, &project, &draft, language)
+                .await,
+        ),
+        Command::EditFilter(ticket, organization, project, filter, revision, draft, language) => {
+            Msg::FilterSaved(
+                ticket,
+                gateway
+                    .edit_filter(&organization, &project, &filter, revision, &draft, language)
+                    .await,
+            )
+        }
+        Command::DeleteFilter(ticket, organization, project, filter) => Msg::FilterDeleted(
+            ticket,
+            gateway
+                .delete_filter(&organization, &project, &filter)
+                .await,
+        ),
         Command::LoadVersions(ticket, organization, project) => {
             Msg::VersionsLoaded(ticket, gateway.list_versions(&organization, &project).await)
         }
@@ -321,6 +351,44 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway
                 .delete_issue(&organization, &project, &issue, subtasks)
+                .await,
+        ),
+        Command::ChangeIssues(ticket, organization, project, issues, change) => Msg::BulkChanged(
+            ticket,
+            gateway
+                .change_issues(&organization, &project, &issues, &change)
+                .await,
+        ),
+        Command::ExportIssues(ticket, organization, project, query, language, separator) => {
+            Msg::Exported(
+                ticket,
+                gateway
+                    .export_issues(&organization, &project, &query, language, separator)
+                    .await,
+            )
+        }
+        Command::PreviewImport(ticket, organization, project, content, create_statuses) => {
+            Msg::ImportLooked(
+                ticket,
+                gateway
+                    .preview_import(&organization, &project, &content, create_statuses)
+                    .await,
+            )
+        }
+        Command::ImportIssues(ticket, organization, project, content, create_statuses) => {
+            Msg::Imported(
+                ticket,
+                gateway
+                    .import_issues(&organization, &project, &content, create_statuses)
+                    .await,
+            )
+        }
+        // Saving a file is the shell's (`Command::SaveExport`).
+        Command::SaveExport { .. } => return None,
+        Command::DeleteIssues(ticket, organization, project, issues) => Msg::BulkDeleted(
+            ticket,
+            gateway
+                .delete_issues(&organization, &project, &issues)
                 .await,
         ),
         Command::LoadIssueComments(ticket, organization, project, issue) => {

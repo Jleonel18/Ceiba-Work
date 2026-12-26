@@ -12,8 +12,11 @@ mod account;
 mod accounts;
 mod ai;
 mod attachments;
+mod bulk;
 mod comments;
+mod csv;
 mod email;
+mod filters;
 mod github;
 mod health;
 mod history;
@@ -27,6 +30,7 @@ mod organizations;
 mod password_resets;
 mod plugins;
 mod projects;
+mod search;
 mod server;
 mod sessions;
 mod sprints;
@@ -45,6 +49,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{any, delete, get, post, put};
 use ceiba_issues::domain::MAX_ATTACHMENT_BYTES;
+use ceiba_search::domain::MAX_IMPORT_BYTES;
 
 use crate::config::HttpConfig;
 use crate::error;
@@ -102,10 +107,12 @@ pub fn router<P: EmailPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
         open::<P>()
             .merge(local_only::<P>())
             .merge(with_actor::<P>())
+            .merge(search_routes::<P>())
     } else {
         let api = open::<P>()
             .merge(without_session(state.clone()))
             .merge(with_actor::<P>())
+            .merge(search_routes::<P>())
             .merge(server_only::<P>());
         if config.metrics_token.is_some() {
             api.route("/metrics", get(metrics::scrape::<P>))
@@ -225,6 +232,32 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
         )
 }
 
+/// The search of issues, the saved filters (E8-1, E8-2) and the CSV files
+/// (E8-5), in both modes.
+fn search_routes<P: EmailPorts>() -> Router<AppState<P>> {
+    Router::new()
+        .route(
+            "/organizations/{org}/projects/{project}/search",
+            get(search::run::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/export",
+            get(csv::export::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/import",
+            post(csv::import::<P>).layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES)),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/filters",
+            get(filters::list::<P>).post(filters::create::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/filters/{filter}",
+            put(filters::edit::<P>).delete(filters::delete::<P>),
+        )
+}
+
 /// The routes that act as an account ([`crate::session::Actor`]): the one
 /// of the session on a server, the local account in local mode.
 fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
@@ -275,6 +308,16 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/projects/{project}/issues",
             get(issues::list::<P>).post(issues::create::<P>),
+        )
+        // Static segments win over `/issues/{issue}`; no issue is called
+        // like them.
+        .route(
+            "/organizations/{org}/projects/{project}/issues/changes",
+            post(bulk::change::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/issues/deletions",
+            post(bulk::delete::<P>),
         )
         .route(
             "/organizations/{org}/projects/{project}/sprints",

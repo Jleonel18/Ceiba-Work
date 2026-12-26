@@ -7,20 +7,23 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
-    Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository,
-    IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueWatcher,
-    IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewOrganization,
-    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice, PluginInfo,
-    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
-    ProjectRules, ProjectSummary, ProjectTemplate, PullState, ServerInfo, SessionId, SessionInfo,
-    SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
+    FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
+    GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
+    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice,
+    PluginInfo, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
+    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullState, SavedFilter,
+    SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
+    SprintState, Version, VersionDraft, VersionState,
 };
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
     IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement, ProjectAi,
     StatusGroup, StatusId, Workflow, WorkflowChange,
 };
+use ceiba_ui::gateway::{ChangedIssues, DeletedIssues, IssuesChange, RefusedIssue};
+use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportReport, Separator};
 use ceiba_ui::{Clipboard, Language, Storage};
 
 /// The password every account of the scenarios has unless one is given.
@@ -110,6 +113,16 @@ pub enum Call {
     CreateVersion,
     EditVersion,
     ReleaseVersion,
+    Search,
+    Filters,
+    SaveFilter,
+    EditFilter,
+    DeleteFilter,
+    ChangeIssues,
+    DeleteIssues,
+    ExportIssues,
+    PreviewImport,
+    ImportIssues,
 }
 
 /// The account of a username, as the fake API names it: `id-<username>`,
@@ -172,6 +185,8 @@ pub struct FakeProject {
     pub versions: Vec<Version>,
     /// The next sprint number, used for deterministic fake timestamps.
     pub next_sprint: u32,
+    /// Its saved filters (E8-2).
+    pub filters: Vec<SavedFilter>,
 }
 
 /// The columns of the Scrum template, named in `language` (D37).
@@ -209,6 +224,28 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
 pub struct FakeServer {
     /// Whether this fake API runs locally inside the desktop.
     pub local: Cell<bool>,
+    /// What a query finds and how it is written (E8-1): the keys of the
+    /// issues. A query with no answer here finds every issue.
+    pub search_answers: RefCell<HashMap<String, (Vec<String>, String)>>,
+    pub search_requests: RefCell<Vec<(String, Language)>>,
+    /// Every export asked for (E8-5).
+    pub export_requests: RefCell<Vec<(String, Language, Separator)>>,
+    /// Every look at a file and every import: whether to create statuses.
+    pub looks: RefCell<Vec<bool>>,
+    pub imports: RefCell<Vec<bool>>,
+    /// What a look answers, by whether statuses would be created.
+    pub previews: RefCell<HashMap<bool, ImportPreview>>,
+    /// How many issues an import creates, one by default, and the rows it
+    /// says failed.
+    pub import_creates: Cell<Option<u32>>,
+    pub import_failures: RefCell<Vec<ImportFailure>>,
+    /// Every change of many issues asked for (E8-4).
+    pub change_requests: RefCell<Vec<(Vec<IssueId>, IssuesChange)>>,
+    /// Every deletion of many issues asked for (E8-4).
+    pub bulk_deletions: RefCell<Vec<Vec<IssueId>>>,
+    /// The issues refused in a change or deletion of many, by key, with
+    /// the code.
+    pub bulk_refusals: RefCell<HashMap<String, String>>,
     /// The local account, once the workspace has been opened.
     pub local_account: RefCell<Option<String>>,
     /// What the organization chose (E11-4).
@@ -457,6 +494,7 @@ impl FakeServer {
             sprints: Vec::new(),
             versions: Vec::new(),
             next_sprint: 1,
+            filters: Vec::new(),
         });
         id
     }
@@ -536,6 +574,20 @@ impl FakeServer {
 
     fn code(code: &str) -> GatewayError {
         refusal(code)
+    }
+
+    /// The look of the scenario, else one row ready to be created.
+    fn preview_of(&self, create_statuses: bool) -> ImportPreview {
+        let previews = self.previews.borrow();
+        previews
+            .get(&create_statuses)
+            .or_else(|| previews.get(&false))
+            .cloned()
+            .unwrap_or_else(|| ImportPreview {
+                rows: 1,
+                ready: 1,
+                ..ImportPreview::default()
+            })
     }
 
     /// The account of the session, or `invalid_session`: the session of
@@ -1948,6 +2000,156 @@ impl Gateway for FakeServer {
         Ok(code)
     }
 
+    /// The interface never reads a query, so neither does the fake: the
+    /// answers are those of the scenario.
+    async fn search(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+    ) -> Result<SearchResult, GatewayError> {
+        self.search_requests
+            .borrow_mut()
+            .push((query.to_owned(), language));
+        self.enter(Call::Search)?;
+        self.project_role(organization, project)?;
+        let preset = self.search_answers.borrow().get(query).cloned();
+        Ok(self.with_project_id(project, |found| {
+            let id_of = |key: &String| {
+                found
+                    .issues
+                    .iter()
+                    .find(|issue| issue.key == *key)
+                    .map_or_else(|| IssueId(format!("issue-{key}")), |issue| issue.id.clone())
+            };
+            match preset {
+                Some((keys, written)) => SearchResult {
+                    issue_ids: keys.iter().map(id_of).collect(),
+                    query: written,
+                },
+                None => {
+                    let mut issues = found.issues.clone();
+                    issues.sort_by_key(|issue| issue.number);
+                    SearchResult {
+                        issue_ids: issues.into_iter().map(|issue| issue.id).collect(),
+                        query: query.trim().to_owned(),
+                    }
+                }
+            }
+        }))
+    }
+
+    async fn filters(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _language: Language,
+    ) -> Result<Vec<SavedFilter>, GatewayError> {
+        self.enter(Call::Filters)?;
+        let (username, _) = self.project_role(organization, project)?;
+        let me = account_of(&username);
+        Ok(self.with_project_id(project, |found| {
+            let mut filters: Vec<SavedFilter> = found
+                .filters
+                .iter()
+                .filter(|filter| filter.shared || filter.owner == me)
+                .cloned()
+                .collect();
+            filters.sort_by_key(|filter| filter.name.to_lowercase());
+            filters
+        }))
+    }
+
+    async fn save_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &FilterDraft,
+        _language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        self.enter(Call::SaveFilter)?;
+        let (username, role) = self.project_role(organization, project)?;
+        if draft.name.trim().is_empty() {
+            return Err(Self::code("filter_name_missing"));
+        }
+        if draft.shared && role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let id = self.new_id();
+        let filter = SavedFilter {
+            id,
+            name: draft.name.trim().to_owned(),
+            query: draft.query.trim().to_owned(),
+            columns: draft.columns.clone(),
+            shared: draft.shared,
+            owner: account_of(&username),
+            revision: 1,
+        };
+        self.with_project_id(project, |found| found.filters.push(filter.clone()));
+        self.answer(Call::SaveFilter)?;
+        Ok(filter)
+    }
+
+    async fn edit_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+        revision: u64,
+        draft: &FilterDraft,
+        _language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        self.enter(Call::EditFilter)?;
+        let (username, role) = self.project_role(organization, project)?;
+        let me = account_of(&username);
+        if draft.shared && role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let edited = self.with_project_id(project, |found| {
+            let stored = found
+                .filters
+                .iter_mut()
+                .find(|stored| stored.id == filter && stored.owner == me)
+                .ok_or_else(|| Self::code("filter_not_found"))?;
+            if stored.revision != revision {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            stored.name = draft.name.trim().to_owned();
+            stored.query = draft.query.trim().to_owned();
+            stored.columns = draft.columns.clone();
+            stored.shared = draft.shared;
+            stored.revision += 1;
+            Ok(stored.clone())
+        })?;
+        self.answer(Call::EditFilter)?;
+        Ok(edited)
+    }
+
+    async fn delete_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::DeleteFilter)?;
+        let (username, role) = self.project_role(organization, project)?;
+        let me = account_of(&username);
+        self.with_project_id(project, |found| {
+            let index = found
+                .filters
+                .iter()
+                .position(|stored| {
+                    stored.id == filter
+                        && (stored.owner == me || (stored.shared && role == ProjectRole::Admin))
+                })
+                .ok_or_else(|| Self::code("filter_not_found"))?;
+            found.filters.remove(index);
+            Ok::<_, GatewayError>(())
+        })?;
+        self.answer(Call::DeleteFilter)
+    }
+
     async fn list_issues(
         &self,
         organization: &OrganizationId,
@@ -2005,6 +2207,9 @@ impl Gateway for FakeServer {
                 sprint: None,
                 version: None,
                 blocked_by: Vec::new(),
+                reporter: None,
+                created_at: None,
+                updated_at: None,
                 revision: 1,
                 rank: rank_after_last(&found.issues),
             };
@@ -2265,6 +2470,222 @@ impl Gateway for FakeServer {
             Ok(())
         })?;
         self.answer(Call::DeleteIssue)
+    }
+
+    /// Changes each issue without the rules of the domain, which the
+    /// scenarios try with `bulk_refusals` (D34).
+    async fn change_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+        change: &IssuesChange,
+    ) -> Result<ChangedIssues, GatewayError> {
+        self.change_requests
+            .borrow_mut()
+            .push((issues.to_vec(), change.clone()));
+        self.enter(Call::ChangeIssues)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let refusals = self.bulk_refusals.borrow().clone();
+        let answer = self.with_project_id(project, |found| {
+            let mut answer = ChangedIssues {
+                issues: Vec::new(),
+                failed: Vec::new(),
+            };
+            for id in issues {
+                let Some(stored) = found.issues.iter_mut().find(|stored| stored.id == *id) else {
+                    answer.failed.push(refused(id, "issue_not_found"));
+                    continue;
+                };
+                if let Some(code) = refusals.get(&stored.key) {
+                    answer.failed.push(refused(id, code));
+                    continue;
+                }
+                let mut edited = stored.clone();
+                if let Some(status) = &change.status {
+                    edited.status = status.clone();
+                }
+                if let Some(assignee) = &change.assignee {
+                    edited.assignee = assignee.clone();
+                }
+                if let Some(priority) = change.priority {
+                    edited.priority = priority;
+                }
+                if let Some(sprint) = &change.sprint {
+                    edited.sprint = sprint.clone();
+                }
+                if let Some(version) = &change.version {
+                    edited.version = version.clone();
+                }
+                edited
+                    .labels
+                    .retain(|label| !change.remove_labels.contains(label));
+                for label in &change.add_labels {
+                    if !edited.labels.contains(label) {
+                        edited.labels.push(label.clone());
+                    }
+                }
+                if edited != *stored {
+                    edited.revision += 1;
+                    *stored = edited;
+                }
+                answer.issues.push(stored.clone());
+            }
+            answer
+        });
+        self.answer(Call::ChangeIssues)?;
+        Ok(answer)
+    }
+
+    /// Reads no query and writes no CSV, as the interface does not (D34).
+    async fn export_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+        separator: Separator,
+    ) -> Result<FileContent, GatewayError> {
+        self.export_requests
+            .borrow_mut()
+            .push((query.to_owned(), language, separator));
+        self.enter(Call::ExportIssues)?;
+        self.project_role(organization, project)?;
+        self.answer(Call::ExportIssues)?;
+        Ok(FileContent::new(b"Key\r\n"))
+    }
+
+    /// Answers what the scenario says of the file, which it does not read.
+    async fn preview_import(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportPreview, GatewayError> {
+        self.looks.borrow_mut().push(create_statuses);
+        self.enter(Call::PreviewImport)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        self.answer(Call::PreviewImport)?;
+        Ok(self.preview_of(create_statuses))
+    }
+
+    /// Creates as many issues as the scenario says, and the statuses the
+    /// look said were missing if asked.
+    async fn import_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        _content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportReport, GatewayError> {
+        self.imports.borrow_mut().push(create_statuses);
+        self.enter(Call::ImportIssues)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let missing = if create_statuses {
+            self.preview_of(true).missing_statuses
+        } else {
+            Vec::new()
+        };
+        let statuses: Vec<BoardStatus> = missing
+            .into_iter()
+            .map(|name| BoardStatus {
+                id: StatusId(self.new_id()),
+                name,
+                group: StatusGroup::InProgress,
+                retiring: false,
+            })
+            .collect();
+        let created = self.import_creates.get().unwrap_or(1);
+        let ids: Vec<IssueId> = (0..created).map(|_| IssueId(self.new_id())).collect();
+        self.with_project_id(project, |found| {
+            if let Some(workflow) = &mut found.workflow {
+                workflow.statuses.extend(statuses);
+            }
+            for id in ids {
+                let number = found.next_issue;
+                found.next_issue += 1;
+                let mut issue = found.issues[0].clone();
+                issue.id = id;
+                issue.number = number;
+                issue.key = format!("{}-{number}", found.key);
+                issue.parent = None;
+                issue.revision = 1;
+                issue.rank = rank_after_last(&found.issues);
+                found.issues.push(issue);
+            }
+        });
+        self.answer(Call::ImportIssues)?;
+        Ok(ImportReport {
+            created,
+            failed: self.import_failures.borrow().clone(),
+        })
+    }
+
+    /// Deletes each issue as the server does: the subtasks first, and not
+    /// one that keeps children (D88).
+    async fn delete_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+    ) -> Result<DeletedIssues, GatewayError> {
+        self.bulk_deletions.borrow_mut().push(issues.to_vec());
+        self.enter(Call::DeleteIssues)?;
+        let (_, role) = self.project_role(organization, project)?;
+        if role == ProjectRole::ReadOnly {
+            return Err(Self::code("not_allowed"));
+        }
+        let refusals = self.bulk_refusals.borrow().clone();
+        let answer = self.with_project_id(project, |found| {
+            let mut answer = DeletedIssues {
+                deleted: Vec::new(),
+                failed: Vec::new(),
+            };
+            let mut chosen = issues.to_vec();
+            chosen.sort_by_key(|id| {
+                let kind = found
+                    .issues
+                    .iter()
+                    .find(|issue| issue.id == *id)
+                    .map(|issue| issue.issue_type);
+                match kind {
+                    Some(IssueType::Subtask) => 0,
+                    Some(IssueType::Epic) => 2,
+                    _ => 1,
+                }
+            });
+            for id in &chosen {
+                let Some(index) = found.issues.iter().position(|stored| stored.id == *id) else {
+                    answer.failed.push(refused(id, "issue_not_found"));
+                    continue;
+                };
+                let has_children = found
+                    .issues
+                    .iter()
+                    .any(|child| child.parent.as_ref() == Some(id));
+                if let Some(code) = refusals.get(&found.issues[index].key) {
+                    answer.failed.push(refused(id, code));
+                } else if has_children {
+                    answer.failed.push(refused(id, "issue_has_children"));
+                } else {
+                    found.issues.remove(index);
+                    answer.deleted.push(id.clone());
+                }
+            }
+            answer
+        });
+        self.answer(Call::DeleteIssues)?;
+        Ok(answer)
     }
 
     async fn list_comments(
@@ -3053,6 +3474,13 @@ impl FakeServer {
                 .unwrap_or_default();
             release(found, &sprint, move_to.as_deref(), &done);
         });
+    }
+}
+
+fn refused(issue: &IssueId, code: &str) -> RefusedIssue {
+    RefusedIssue {
+        issue: issue.clone(),
+        code: code.to_owned(),
     }
 }
 

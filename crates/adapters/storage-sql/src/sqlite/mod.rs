@@ -16,6 +16,7 @@ mod organization;
 mod password_reset;
 mod plugins;
 mod project;
+mod saved_filter;
 mod session;
 mod sprint;
 mod version;
@@ -47,6 +48,7 @@ pub use organization::SqliteOrganizationRepository;
 pub use password_reset::SqlitePasswordResetRepository;
 pub use plugins::SqlitePluginChoiceRepository;
 pub use project::SqliteProjectRepository;
+pub use saved_filter::SqliteSavedFilterRepository;
 pub use session::SqliteSessionRepository;
 pub use sprint::SqliteSprintRepository;
 pub use version::SqliteVersionRepository;
@@ -155,6 +157,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
     (
         47,
         include_str!("../../rollbacks/sqlite/0047_project_rules.sql"),
+    ),
+    (
+        48,
+        include_str!("../../rollbacks/sqlite/0048_saved_filters.sql"),
     ),
 ];
 
@@ -441,6 +447,11 @@ impl SqliteStorage {
     /// The versions of each project and their events (E7-1).
     pub fn versions(&self) -> SqliteVersionRepository {
         SqliteVersionRepository::new(self.pool.clone())
+    }
+
+    /// The saved filters of each project and their events (E8-2).
+    pub fn saved_filters(&self) -> SqliteSavedFilterRepository {
+        SqliteSavedFilterRepository::new(self.pool.clone())
     }
 
     /// The sprints of each project and their events (E6-1).

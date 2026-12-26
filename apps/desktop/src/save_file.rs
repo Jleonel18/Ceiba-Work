@@ -1,4 +1,5 @@
-//! The dialog that keeps a file attached to an issue (E4-6, D82).
+//! The dialog that keeps a file attached to an issue (E4-6, D82) or exported
+//! from a project (E8-5, D89).
 
 use ceiba_desktop::downloads::fetch;
 use ceiba_desktop::texts::Texts;

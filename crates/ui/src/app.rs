@@ -6,11 +6,14 @@ mod assistant;
 mod attachments;
 mod bell;
 mod board;
+mod bulk;
+mod csv;
 mod details;
 mod email;
 mod entry;
 mod github;
 mod issues;
+mod list;
 mod members;
 mod organization;
 mod plugins;
@@ -20,22 +23,25 @@ mod timeline;
 mod versions;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, EmailSettings, Failure,
-    FileContent, GatewayError, GitHubRepository, IssueAttachment, IssueComment, IssueEdit,
-    IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, Me, Mode,
-    MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject, NewSprint,
-    NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
+    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, ChangedIssues, Column,
+    DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
+    GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
+    IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
+    Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
+    NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
     OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
     ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, RequestId, ServerInfo, SessionId, SessionInfo, Sprint,
-    SprintEdit, StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange,
-    WorkspaceUse,
+    ProjectSummary, ProjectTemplate, RequestId, SavedFilter, SearchResult, Separator, ServerInfo,
+    SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Version, VersionDraft,
+    Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
 use crate::screens::bell::Bell;
 use crate::screens::board::{BoardScope, IssueAttachmentNotice, IssuePanelTab};
+use crate::screens::bulk::{BulkDialog, ChangeForm};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
+use crate::screens::csv::ImportError;
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
@@ -68,6 +74,8 @@ pub enum Route {
     ProjectVersions(ProjectId),
     /// A project, on its backlog view (E6-4, D57).
     ProjectBacklog(ProjectId),
+    /// A project, on its list (E8-1, E8-3).
+    ProjectListView(ProjectId),
     /// A project, on its timeline (E7-3, D77).
     ProjectTimeline(ProjectId),
     /// A project, on its repositories of GitHub (E12-1).
@@ -104,6 +112,7 @@ impl Route {
         | Self::ProjectSprints(id)
         | Self::ProjectVersions(id)
         | Self::ProjectBacklog(id)
+        | Self::ProjectListView(id)
         | Self::ProjectTimeline(id)
         | Self::ProjectGitHub(id)
         | Self::ProjectAi(id)
@@ -553,6 +562,82 @@ pub enum Msg {
     /// sent: an empty value would clear the date (E6-1).
     SprintDateUnreadable,
     SprintDialogClosed,
+
+    // The list of a project (E8-1 to E8-3).
+    QueryTyped(String),
+    /// «Buscar», or Enter in the field.
+    QuerySubmitted,
+    /// An example of «Cómo buscar»: it runs.
+    QueryExampleChosen(String),
+    SearchRetryPressed,
+    Searched(Ticket, Result<SearchResult, GatewayError>),
+    MoreRowsPressed,
+    ColumnsPressed,
+    ColumnsClosed,
+    ColumnToggled(Column),
+    /// «Bajar» (`true`) or «Subir» (`false`) a column shown.
+    ColumnMoved(Column, bool),
+    RetryFiltersPressed,
+    FiltersLoaded(Ticket, Result<Vec<SavedFilter>, GatewayError>),
+    SavedFilterChosen(String),
+    /// «Guardar filtro» or «Guardar como nuevo».
+    NewFilterPressed,
+    /// Rename or share the filter chosen.
+    EditFilterPressed,
+    FilterNameTyped(String),
+    FilterSharedToggled,
+    FilterFormSubmitted,
+    FilterFormClosed,
+    /// «Guardar cambios» of the query and the columns.
+    SaveFilterChangesPressed,
+    DeleteFilterPressed,
+    DeleteFilterConfirmed,
+    DeleteFilterCancelled,
+    FilterSaved(Ticket, Result<SavedFilter, GatewayError>),
+    FilterDeleted(Ticket, Result<(), GatewayError>),
+
+    // Changing and deleting many issues at once (E8-4).
+    /// The checkbox of a row.
+    RowSelectionToggled(IssueId),
+    /// The checkbox of the header: the rows drawn, or none of them.
+    DrawnSelectionToggled,
+    /// «Seleccionar las N de la consulta».
+    FoundSelectionPressed,
+    SelectionCleared,
+    BulkChangePressed,
+    BulkDeletePressed,
+    BulkDialogClosed,
+    BulkStatusChosen(Option<StatusId>),
+    /// Here and below, `None` is «No cambiar» and `Some(None)` empties.
+    BulkAssigneeChosen(Option<Option<AccountId>>),
+    BulkPriorityChosen(Option<Option<Priority>>),
+    BulkSprintChosen(Option<Option<String>>),
+    BulkVersionChosen(Option<Option<String>>),
+    BulkLabelsAddedTyped(String),
+    BulkLabelsRemovedTyped(String),
+    BulkChangeSubmitted,
+    BulkDeleteConfirmed,
+    BulkChanged(Ticket, Result<ChangedIssues, GatewayError>),
+    BulkDeleted(Ticket, Result<DeletedIssues, GatewayError>),
+    /// «Exportar» in the list (E8-5).
+    ExportPressed,
+    ExportSeparatorChosen(Separator),
+    ExportConfirmed,
+    ExportClosed,
+    Exported(Ticket, Result<FileContent, GatewayError>),
+    /// «Importar» in the list (E8-5).
+    ImportPressed,
+    ImportClosed,
+    /// The file chosen, with its name.
+    ImportFileChosen(String, FileContent),
+    /// The browser did not hand the file over: too big or unreadable.
+    ImportFileRefused(ImportError),
+    ImportAnotherPressed,
+    ImportStatusesToggled,
+    ImportLookRetried,
+    ImportConfirmed,
+    ImportLooked(Ticket, Result<ImportPreview, GatewayError>),
+    Imported(Ticket, Result<ImportReport, GatewayError>),
 }
 
 impl Msg {
@@ -659,6 +744,51 @@ pub enum Command {
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
     LoadIssues(Ticket, OrganizationId, ProjectId),
     LoadVersions(Ticket, OrganizationId, ProjectId),
+    Search(Ticket, OrganizationId, ProjectId, String, Language),
+    /// The issues of a query as a CSV file (E8-5).
+    ExportIssues(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        String,
+        Language,
+        Separator,
+    ),
+    /// The shell keeps the exported file: a download of the browser, or in
+    /// the desktop the same request again, which it saves.
+    SaveExport {
+        name: String,
+        content: FileContent,
+        organization: OrganizationId,
+        project: ProjectId,
+        query: String,
+        language: Language,
+        separator: Separator,
+    },
+    /// Looks at a file without creating anything, and then creates (E8-5).
+    PreviewImport(Ticket, OrganizationId, ProjectId, FileContent, bool),
+    ImportIssues(Ticket, OrganizationId, ProjectId, FileContent, bool),
+    LoadFilters(Ticket, OrganizationId, ProjectId, Language),
+    SaveFilter(Ticket, OrganizationId, ProjectId, FilterDraft, Language),
+    /// With the filter and the revision it is edited from.
+    EditFilter(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        String,
+        u64,
+        FilterDraft,
+        Language,
+    ),
+    DeleteFilter(Ticket, OrganizationId, ProjectId, String),
+    ChangeIssues(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        Vec<IssueId>,
+        IssuesChange,
+    ),
+    DeleteIssues(Ticket, OrganizationId, ProjectId, Vec<IssueId>),
     CreateVersion(Ticket, OrganizationId, ProjectId, VersionDraft),
     /// The version, the revision it is edited from, and what it becomes.
     EditVersion(Ticket, OrganizationId, ProjectId, String, u64, VersionDraft),
@@ -818,6 +948,11 @@ pub struct App {
     sent_moves: Vec<(Ticket, ProjectId)>,
     /// The deletions of issues on their way, with their project (E4-8).
     sent_deletes: Vec<(Ticket, ProjectId)>,
+    /// The changes and deletions of many issues on their way (E8-4).
+    sent_bulk: Vec<(Ticket, ProjectId)>,
+    /// The imports on their way, their project and whether they create
+    /// statuses (E8-5).
+    sent_imports: Vec<(Ticket, ProjectId, bool)>,
     /// The sprints sent to be created or edited, with their project (E6-1).
     sent_sprints: Vec<(Ticket, ProjectId)>,
     /// The sprints sent to be started, with their project (E6-2).
@@ -869,6 +1004,8 @@ impl App {
             sent_edits: Vec::new(),
             sent_moves: Vec::new(),
             sent_deletes: Vec::new(),
+            sent_bulk: Vec::new(),
+            sent_imports: Vec::new(),
             sent_sprints: Vec::new(),
             sent_sprint_starts: Vec::new(),
             sent_sprint_closes: Vec::new(),
@@ -964,7 +1101,8 @@ impl App {
 
     /// Applies a message and answers the commands to carry out.
     pub fn update(&mut self, msg: Msg) -> Vec<Command> {
-        let commands = self.apply(msg);
+        let mut commands = self.apply(msg);
+        commands.extend(self.follow_list());
         self.note_moves_on_their_way();
         self.hold_sign_in(commands)
     }
@@ -1025,7 +1163,9 @@ impl App {
             Msg::LanguageChosen(language) if language == self.language => Vec::new(),
             Msg::LanguageChosen(language) => {
                 self.language = language;
-                vec![Command::RememberLanguage(language)]
+                let mut commands = vec![Command::RememberLanguage(language)];
+                commands.extend(self.rewrite_list());
+                commands
             }
             Msg::ServerLoaded(answer) => self.server_loaded(answer),
             Msg::EntryChanged(field, value) => self.entry_changed(field, value),
@@ -1420,6 +1560,64 @@ impl App {
             Msg::RetryIssueHistoryPressed => self.load_issue_history(),
             Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
             Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
+            Msg::QueryTyped(query) => self.type_query(query),
+            Msg::QuerySubmitted => self.submit_query(),
+            Msg::QueryExampleChosen(query) => self.choose_example(query),
+            Msg::SearchRetryPressed => self.retry_search(),
+            Msg::Searched(ticket, answer) => self.searched(ticket, answer),
+            Msg::MoreRowsPressed => self.show_more_rows(),
+            Msg::ColumnsPressed => self.choose_columns(true),
+            Msg::ColumnsClosed => self.choose_columns(false),
+            Msg::ColumnToggled(column) => self.toggle_list_column(column),
+            Msg::ColumnMoved(column, down) => self.move_list_column(column, down),
+            Msg::RetryFiltersPressed => self.load_filters(),
+            Msg::FiltersLoaded(ticket, answer) => self.filters_loaded(ticket, answer),
+            Msg::SavedFilterChosen(id) => self.choose_saved_filter(&id),
+            Msg::NewFilterPressed => self.open_new_filter(),
+            Msg::EditFilterPressed => self.open_edit_filter(),
+            Msg::FilterNameTyped(name) => self.type_filter_name(name),
+            Msg::FilterSharedToggled => self.toggle_filter_shared(),
+            Msg::FilterFormSubmitted => self.submit_filter_form(),
+            Msg::FilterFormClosed => self.close_filter_form(),
+            Msg::SaveFilterChangesPressed => self.save_filter_changes(),
+            Msg::DeleteFilterPressed => self.ask_to_delete_filter(),
+            Msg::DeleteFilterConfirmed => self.delete_filter(),
+            Msg::DeleteFilterCancelled => self.cancel_filter_deletion(),
+            Msg::FilterSaved(ticket, answer) => self.filter_saved(ticket, answer),
+            Msg::RowSelectionToggled(issue) => self.toggle_row_selection(issue),
+            Msg::DrawnSelectionToggled => self.toggle_drawn_selection(),
+            Msg::FoundSelectionPressed => self.select_found(),
+            Msg::SelectionCleared => self.clear_selection(),
+            Msg::BulkChangePressed => self.open_bulk(BulkDialog::Change(ChangeForm::default())),
+            Msg::BulkDeletePressed => self.open_bulk(BulkDialog::Delete),
+            Msg::BulkDialogClosed => self.close_bulk_dialog(),
+            Msg::BulkStatusChosen(status) => self.choose_bulk_status(status),
+            Msg::BulkAssigneeChosen(assignee) => self.choose_bulk_assignee(assignee),
+            Msg::BulkPriorityChosen(priority) => self.choose_bulk_priority(priority),
+            Msg::BulkSprintChosen(sprint) => self.choose_bulk_sprint(sprint),
+            Msg::BulkVersionChosen(version) => self.choose_bulk_version(version),
+            Msg::BulkLabelsAddedTyped(labels) => self.type_added_labels(labels),
+            Msg::BulkLabelsRemovedTyped(labels) => self.type_removed_labels(labels),
+            Msg::BulkChangeSubmitted => self.submit_bulk_change(),
+            Msg::BulkDeleteConfirmed => self.confirm_bulk_deletion(),
+            Msg::BulkChanged(ticket, answer) => self.bulk_changed(ticket, answer),
+            Msg::BulkDeleted(ticket, answer) => self.bulk_deleted(ticket, answer),
+            Msg::ExportPressed => self.open_export(),
+            Msg::ExportSeparatorChosen(separator) => self.choose_separator(separator),
+            Msg::ExportConfirmed => self.confirm_export(),
+            Msg::ExportClosed => self.close_export(),
+            Msg::Exported(ticket, answer) => self.exported(ticket, answer),
+            Msg::ImportPressed => self.open_import(),
+            Msg::ImportClosed => self.close_import(),
+            Msg::ImportFileChosen(name, content) => self.choose_import_file(name, content),
+            Msg::ImportFileRefused(error) => self.refuse_import_file(error),
+            Msg::ImportAnotherPressed => self.choose_another_file(),
+            Msg::ImportStatusesToggled => self.toggle_create_statuses(),
+            Msg::ImportLookRetried => self.retry_look(),
+            Msg::ImportConfirmed => self.confirm_import(),
+            Msg::ImportLooked(ticket, answer) => self.import_looked(ticket, answer),
+            Msg::Imported(ticket, answer) => self.imported(ticket, answer),
+            Msg::FilterDeleted(ticket, answer) => self.filter_deleted(ticket, answer),
             Msg::RetryVersionsPressed => self.load_versions(),
             Msg::NewVersionPressed => self.open_new_version(),
             Msg::EditVersionPressed(version) => self.open_edit_version(&version),
@@ -1666,6 +1864,7 @@ impl App {
             | Route::ProjectSprints(project)
             | Route::ProjectVersions(project)
             | Route::ProjectBacklog(project)
+            | Route::ProjectListView(project)
             | Route::ProjectTimeline(project)
             | Route::ProjectGitHub(project)
             | Route::ProjectAi(project)

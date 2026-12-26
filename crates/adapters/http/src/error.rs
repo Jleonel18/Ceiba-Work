@@ -31,6 +31,8 @@ pub(crate) struct ApiError {
     no_store: bool,
     /// Ask the caller to authenticate with a bearer token (RFC 6750).
     bearer_challenge: bool,
+    /// Where a query does not fit (E8-1), only for the caller's answer.
+    place: Option<ProblemPlace>,
 }
 
 impl ApiError {
@@ -42,6 +44,17 @@ impl ApiError {
             internal_detail: None,
             no_store: false,
             bearer_challenge: false,
+            place: None,
+        }
+    }
+
+    /// Says where a query does not fit (E8-1): the character, counted from
+    /// 0, and the word there. The word is what the caller typed, so it goes
+    /// back to them and never to a log.
+    pub(crate) fn pointing_at(self, position: Option<usize>, term: Option<String>) -> Self {
+        Self {
+            place: Some(ProblemPlace { position, term }),
+            ..self
         }
     }
 
@@ -63,6 +76,11 @@ impl ApiError {
             no_store: true,
             ..Self::new(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
         }
+    }
+
+    /// The stable code, for an answer that carries one per item (E8-4).
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
     }
 
     pub(crate) fn malformed_request() -> Self {
@@ -152,6 +170,10 @@ struct Problem<'a> {
     status: u16,
     code: &'static str,
     request_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    term: Option<&'a str>,
 }
 
 /// The media type of RFC 9457.
@@ -162,12 +184,15 @@ const PROBLEM_JSON: &str = "application/problem+json";
 /// [`ResponseCode`].
 pub(crate) fn problem_body(response: &mut Response, code: &'static str, request_id: &RequestId) {
     let status = response.status();
+    let place = response.extensions_mut().remove::<ProblemPlace>();
     let problem = Problem {
         kind: "about:blank",
         title: status.canonical_reason().unwrap_or(""),
         status: status.as_u16(),
         code,
         request_id: request_id.as_str(),
+        position: place.as_ref().and_then(|place| place.position),
+        term: place.as_ref().and_then(|place| place.term.as_deref()),
     };
     let body = Json(problem).into_response().into_body();
     response
@@ -175,6 +200,24 @@ pub(crate) fn problem_body(response: &mut Response, code: &'static str, request_
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
     response.headers_mut().remove(header::CONTENT_LENGTH);
     *response.body_mut() = body;
+}
+
+/// The position and the word of a query error, carried in the extensions of
+/// the response to [`problem_body`].
+#[derive(Clone)]
+struct ProblemPlace {
+    position: Option<usize>,
+    term: Option<String>,
+}
+
+/// Without the word: it is what the caller typed.
+impl std::fmt::Debug for ProblemPlace {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProblemPlace")
+            .field("position", &self.position)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The detail of a 500, carried in the extensions of the response (never
@@ -208,6 +251,9 @@ impl IntoResponse for ApiError {
             response
                 .headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Some(place) = self.place {
+            response.extensions_mut().insert(place);
         }
         if let Some(detail) = self.internal_detail {
             response

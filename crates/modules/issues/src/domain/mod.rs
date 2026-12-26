@@ -30,7 +30,7 @@ pub use dependency::{Blockers, Dependency, MAX_BLOCKERS, waits_in_circle};
 pub use events::{HISTORY_KINDS, IssueEvent};
 pub use fields::{
     DateViolation, FieldChange, IssueDate, IssueField, IssuePoints, Label, LabelViolation, Labels,
-    MAX_LABEL_CHARS, MAX_LABELS, Priority,
+    MAX_LABEL_CHARS, MAX_LABELS, Priority, relabelled,
 };
 pub use issue::{
     Creation, EditOutcome, Issue, IssueDraft, IssueEdit, IssueId, IssueKey, IssueNumber, IssueType,

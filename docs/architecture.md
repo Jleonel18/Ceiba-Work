@@ -74,11 +74,11 @@ crates/
   modules/
     identity/             accounts, organizations, sessions, team code, personal tokens
     projects/             projects, memberships, roles, templates, project rules
-    issues/               issues, comments, time, attachments, watchers, history
+    issues/               issues, comments, time, attachments, watchers, history, bulk changes
     workflow/             statuses, board columns, limits
     planning/             sprints, backlog, versions, roadmap
     plugins/              what the organization uses Ceiba for and the plugins it chose (D71)
-    search/               JQL, saved filters, list views, bulk changes, CSV
+    search/               query language, saved filters, CSV (D87)
     insights/             activity and reports
     automation/           trigger-condition-action rules
   integration/            bridges between modules: query ports and event reactions (D30)
@@ -212,7 +212,7 @@ In local mode the application itself makes that backup before migrating, and wit
 
 ### Search
 
-JQL text (in Spanish or English) is compiled into a canonical, language-independent query tree. That tree is translated into parameterized SQL for the relevant dialect. Saved filters store the tree, so a filter written in Spanish is shown in English to whoever uses the interface in English.
+JQL text (in Spanish or English) is compiled into a canonical, language-independent query tree. The domain evaluates that tree over the issues of the project, which it reads through a port (`SearchableIssues`); it is not translated to SQL, so both engines answer the same (D87). Saved filters store the tree, so a filter written in Spanish is shown in English to whoever uses the interface in English.
 
 ### Real time
 

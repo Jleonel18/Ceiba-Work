@@ -33,7 +33,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 ## D5 · SQLite en modo local, PostgreSQL en el servidor
 
 - **Decisión:** el modo local de escritorio guarda en un archivo SQLite. El servidor usa PostgreSQL, tanto autoalojado como en la nube. Ambos comparten el mismo esquema lógico.
-- **Por qué:** SQLite no necesita instalación y da transacciones e integridad referencial; PostgreSQL soporta el uso concurrente de un equipo. Dos motores SQL permiten un solo traductor de búsquedas.
+- **Por qué:** SQLite no necesita instalación y da transacciones e integridad referencial; PostgreSQL soporta el uso concurrente de un equipo. Dos motores SQL permiten un solo traductor de búsquedas (al final la búsqueda no se traduce a SQL, D87).
 - **Descartado:** archivos JSON para el modo local (la historia E13-1 original), por las dudas sobre integridad y por obligar a un segundo motor de búsqueda en memoria.
 - **Abierto:** otros motores se añadirían como adaptadores nuevos.
 
@@ -1657,7 +1657,47 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios y pruebas:** `E2-6-reglas-del-proyecto.feature` (projects e interfaz), `E2-6-reglas-de-planificacion.feature`, `E2-6-eliminar-con-subtareas.feature`, `E2-6-api-de-reglas.feature`, los contratos de los repositorios en memoria y en los dos motores, el deshacer de la migración y el recorrido de navegador `rules.js`.
 - **Fuera:** el progreso de las épicas, reglas para toda la organización y un tablero con las tareas de varios sprints juntas.
 
+## D87 · La búsqueda, los filtros guardados y la lista (E8-1 a E8-3)
+
+- **Decisión (2026-12-25):** cada proyecto tiene una lista de sus tareas en la que se busca con un lenguaje de consultas a la manera de JQL, cuyas consultas se guardan como filtros y cuyas columnas se eligen. Vive en un módulo nuevo, `search` (`ceiba-search`), y busca siempre en un solo proyecto: busca en él quien tiene `ViewProject`, también con solo lectura.
+- **El lenguaje:** condiciones `campo operador valor` unidas con `Y`, `O`, `NO` y paréntesis, y `ORDENAR POR`. Siempre se aceptan las palabras del español y del inglés, también mezcladas (`asignado = yo() ORDER BY vencimiento`), sin distinguir mayúsculas ni acentos. Tiene las funciones `yo()`, `sprintActivo()` y `hoy()`, que se puede mover por días o semanas. La gramática completa está en `docs/domain.es.md`.
+- **Dos diferencias con Jira:** `!=`, `NO EN` y `!~` son la negación exacta de su positivo, así que una tarea sin responsable sí sale en `asignado != luis`; y lo vacío va siempre al final al ordenar.
+- **Un nombre que el proyecto no tiene es un error,** no una respuesta vacía: casi siempre es un error al escribir. Se encuentra al ejecutar la consulta y no al leerla, así que un filtro no se rompe cuando se renombra un sprint; lo dice al abrirlo.
+- **La consulta la ejecuta el dominio, no el SQL.** Cambia lo que preveían D5 y la arquitectura, un traductor a SQL. El tablero ya lee todas las tareas de un proyecto; la misma consulta tiene que dar la misma respuesta en los dos motores, y SQLite no pasa `Á` a minúscula; y es una sola pieza, sin dialectos ni nada que inyectar. El coste es leer el proyecto entero en cada búsqueda: con 5000 tareas de descripciones largas y una consulta de cien condiciones, evaluarla tarda 0,3 s. Si un día un proyecto no cabe, la traducción va detrás del mismo puerto (`SearchableIssues`).
+- **Límites:** 2000 caracteres, 100 condiciones, 100 valores en las listas, 20 paréntesis anidados y 5 campos para ordenar, comprobados al leer. Ningún texto puede agotar el servidor.
+- **Lo que se guarda es el árbol,** como su texto canónico en inglés, y cada persona lo lee en su idioma. Quien escribe una consulta la ve reescrita en su forma canónica.
+- **Filtros guardados:** un nombre, una consulta, sus columnas y si está compartido. Uno privado no existe para nadie más, ni para un admin. Lo comparte quien puede escribir tareas; solo lo edita su dueño; lo borra su dueño y, si está compartido, también quien tiene `ConfigureProject`. Hasta 100 por persona y proyecto. Sus eventos (`FilterSaved`, `FilterEdited`, `FilterDeleted`) no llevan ni el nombre ni la consulta.
+- **API:** `GET …/projects/{project}/search?q=&language=` y `…/filters` (`GET`, `POST`, y `PUT` y `DELETE` con su identificador). Los errores de una consulta dicen la posición y la palabra donde están.
+- **Migración `0048_saved_filters`:** la tabla `saved_filter`. Deshacerla pierde los filtros.
+- **Escenarios:** `E8-1-*.feature`, `E8-2-*.feature` y `E8-3-vista-de-lista.feature` en `search`, `http` y `ui`.
+
+## D88 · Cambiar y eliminar muchas tareas a la vez (E8-4)
+
+- **Decisión (2026-12-25):** hasta 200 tareas de un proyecto se cambian o se eliminan en una petición. No es una operación nueva sobre las tareas, sino la de cada tarea aplicada muchas veces: `ChangeIssues` y `DeleteIssues`, en el módulo `issues`, llaman a `EditIssue`, `TransitionIssue` y `DeleteIssue`, así que sus reglas, eventos, historial y avisos son los mismos. Por eso vive ahí y no en `search`.
+- **Qué se cambia:** estado, asignado, prioridad, sprint, versión, y etiquetas que añadir o quitar. Solo lo elegido; el resto de cada tarea queda como esté en ese momento.
+- **No es todo o nada:** cada tarea acaba hecha, o rechazada con el código que tendría sola, y la respuesta dice cuáles y por qué. Una épica entre cincuenta tareas no impide darles sprint a las otras cuarenta y nueve.
+- **Si alguien cambia una tarea mientras tanto,** se lee y se intenta una vez más; no se pisa nada de la otra persona.
+- **Estado y otros campos a la vez:** lo demás se comprueba antes de mover, así que un cambio rechazado no deja la tarea movida. Son dos guardados distintos: si lo comprobado cambia entre los dos (se cierra el sprint, por ejemplo), la tarea queda movida y se dice como rechazada.
+- **Eliminar** va de las subtareas a las épicas, así que un padre elegido con todas sus hijas se elimina. El que conserva hijas que no se eligieron se rechaza, también con la regla `delete_with_subtasks` (D86): nunca se elimina nada que no se haya elegido.
+- **Permiso:** `DeleteIssues`, cuya fila de la tabla ya decía «y cambios en bloque».
+- **El límite de escrituras (D51)** no se esquiva con esto: una petición gasta una escritura por cada 10 tareas, así que 200 cuestan 20 de las 120 de cada minuto.
+- **API:** `POST /organizations/{org}/projects/{project}/issues/changes` con `issue_ids` y `change` (un campo que falta no cambia, `null` lo vacía), y `POST …/issues/deletions` con `issue_ids`. Códigos: `no_issues`, `too_many_issues` y `no_change` (422).
+- **Escenarios:** `E8-4-cambios-en-bloque.feature` (issues) y `E8-4-api-de-cambios-en-bloque.feature` (API). Sin migración.
+
+## D89 · Exportar e importar CSV (E8-5)
+
+- **Decisión (2026-12-25):** las tareas de una consulta se exportan como un archivo CSV, y un archivo CSV, nuestro o de Jira, se importa en un proyecto. El formato lo lee y lo escribe el dominio de `search`, sin una dependencia nueva.
+- **Exporta** quien tiene `ExportData`, que son todos los papeles: las tareas de la consulta, en su orden, con 18 columnas fijas, en español o inglés y separadas por comas o por punto y coma, que es lo que espera Excel donde la coma es el signo decimal.
+- **Ninguna celda se ejecuta como fórmula.** Una hoja de cálculo ejecuta lo que empieza por `=`, `+`, `-` o `@`, así que esas celdas llevan un `'` delante. Lo mismo cada trozo de una celda después de una coma, un punto y coma, un tabulador o un salto de línea: un archivo abierto con un separador que no es el suyo partiría la celda por ahí. Al importar uno de nuestros archivos las marcas se quitan, así que todo vuelve como estaba; de los demás solo se quita la primera, porque las otras pueden ser parte del texto.
+- **Importar solo crea.** Nunca cambia una tarea que existe, así que importar dos veces el mismo archivo hace copias. Hace falta `ImportData`. Cada tarea pasa por los casos de uso que la crean, la editan y la mueven (`CreateIssue`, `EditIssue`, `TransitionIssue`), así que sus reglas, permisos, eventos e historial son los mismos; quien importa es el creador.
+- **Primero se mira:** la misma petición sin `apply` no crea nada y dice cuántas filas están listas, cuáles no y por qué, qué estados faltan, y qué personas, sprints, versiones y columnas se quedarían fuera. La interfaz siempre lo enseña antes de importar.
+- **No es todo o nada:** cada fila acaba creada o rechazada con un código, y la que se creó sin todo lo que pedía lo dice. Una fila cuyo padre se rechazó también se rechaza. Si falla el almacenamiento, la importación se para ahí y lo creado se queda.
+- **Estados:** los que faltan solo se crean si se pide y quien importa tiene `ConfigureProject`; si no, esas tareas empiezan en el primer estado.
+- **Lo que se queda fuera:** las personas que no están en el proyecto, los sprints cerrados o que no existen y las versiones publicadas o que no existen. La tarea se crea sin ellos y al mirar se dice cuáles son. No se crean ni se rellenan, porque un CSV no trae historial: meter una tarea en un sprint cerrado cambiaría lo que ese sprint entregó sin que nada diga cuándo.
+- **Límites:** 5 MiB, 500 filas, 1000 columnas y 48 KiB por descripción, porque una más larga no se podría editar después: la petición para editar la lleva entera y admite 64 KiB. El límite de escrituras (D51) no se esquiva: importar gasta una por cada 10 filas, pedidas antes de crear nada.
+- **API:** `GET …/projects/{project}/export?q=&language=&separator=` y `POST …/projects/{project}/import?apply=&create_statuses=`, con el archivo como cuerpo. Códigos: `csv_empty`, `csv_unreadable`, `csv_no_title_column` y `csv_too_many_rows` (422), y `payload_too_large` (413). Nada del archivo va a los registros ni a los errores. En el escritorio, cuya ventana no tiene descargas propias, el archivo exportado se guarda como uno adjunto (D82).
+- **Escenarios:** `E8-5-exportar-csv.feature` y `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) y `E8-5-csv.feature` (interfaz), y el recorrido de navegador `search.js`. Sin migración.
+
 ## Sin decidir
 
-- Gramática del JQL y sus palabras clave en español.
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

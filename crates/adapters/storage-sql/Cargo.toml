@@ -30,6 +30,7 @@ ceiba-notifications.workspace = true
 ceiba-planning.workspace = true
 ceiba-plugins.workspace = true
 ceiba-projects.workspace = true
+ceiba-search.workspace = true
 ceiba-workflow.workspace = true
 # Reads the rows of a backup as they come (E13-4); sqlx already uses it.
 futures-util = { workspace = true, optional = true }
@@ -53,6 +54,7 @@ ceiba-notifications = { workspace = true, features = ["testing"] }
 ceiba-planning = { workspace = true, features = ["testing"] }
 ceiba-plugins = { workspace = true, features = ["testing"] }
 ceiba-projects = { workspace = true, features = ["testing"] }
+ceiba-search = { workspace = true, features = ["testing"] }
 ceiba-workflow = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio.workspace = true

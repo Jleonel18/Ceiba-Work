@@ -14,8 +14,9 @@ use crate::DESKTOP_ORIGIN;
 pub enum Navigation {
     /// A page of the interface: the window goes there.
     Stay,
-    /// A file attached to an issue (E4-6, D82): the person chooses where to
-    /// keep it, and the window stays where it is.
+    /// A file attached to an issue (E4-6, D82) or exported from a project
+    /// (E8-5, D89): the person chooses where to keep it, and the window stays
+    /// where it is.
     Download,
     /// A web or mail address: the system's browser or mail app opens it,
     /// and the window stays where it is.
@@ -32,6 +33,7 @@ pub fn navigation(url: &Url) -> Navigation {
             Some(rest) if rest.contains("/attachments/") && url.query() == Some("download=1") => {
                 Navigation::Download
             }
+            Some(rest) if is_export(rest) => Navigation::Download,
             Some(_) => Navigation::Refuse,
             None => Navigation::Stay,
         };
@@ -40,6 +42,15 @@ pub fn navigation(url: &Url) -> Navigation {
         "http" | "https" | "mailto" => Navigation::OpenOutside,
         _ => Navigation::Refuse,
     }
+}
+
+/// Whether `path` is `/organizations/{org}/projects/{project}/export`.
+fn is_export(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["", "organizations", _, "projects", _, "export"]
+    )
 }
 
 /// Whether `url` belongs to the window's own origin. The origin of a custom
@@ -83,6 +94,22 @@ mod tests {
         for other in ["/attachments/d", "/attachments", "?download=1", ""] {
             assert_eq!(
                 decide(&format!("{file}{other}")),
+                Navigation::Refuse,
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_exported_file_is_kept() {
+        let project = format!("{DESKTOP_ORIGIN}/api/v1/organizations/a/projects/b");
+        assert_eq!(
+            decide(&format!("{project}/export?q=&language=es&separator=comma")),
+            Navigation::Download
+        );
+        for other in ["/search?q=/export", "/import?apply=true", "/issues/export"] {
+            assert_eq!(
+                decide(&format!("{project}{other}")),
                 Navigation::Refuse,
                 "{other}"
             );

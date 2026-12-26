@@ -3,6 +3,7 @@ use axum::extract::{FromRequest, FromRequestParts, Path, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 
 use crate::error::ApiError;
 
@@ -35,6 +36,15 @@ where
             })?;
         Ok(Self(value))
     }
+}
+
+/// A field of a body that is there, even as `null`: `Some(None)`. One that
+/// is not there stays `None` through `#[serde(default)]`.
+pub(crate) fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// Parameters of the path. A segment that cannot be decoded is answered as

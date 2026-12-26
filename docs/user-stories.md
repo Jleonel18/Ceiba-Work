@@ -47,6 +47,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S16 · The rules of each project**: E2-6 (done, D86): several sprints at once, what happens to the subtasks of a deleted issue, and releasing with open issues.
 
+**S17 · Finding and changing in bulk**: E8-1, E8-2 and E8-3 (done, D87): searching with a query language, saved filters and the list with its columns. E8-4 (done, D88): changing or deleting many issues at once. And E8-5 (done, D89): exporting and importing CSV.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -135,11 +137,11 @@ Roles: the **server** only hosts the system and has no roles in the application;
 
 | ID   | Sprint | Story                                                                                                                                 | Done |
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| E8-1 | —      | As a **user**, I want to search with a JQL-like language, in Spanish or English, with ORDER BY.                                       |      |
-| E8-2 | —      | As a **user**, I want to save filters and share them with the team.                                                                   |      |
-| E8-3 | —      | As a **user**, I want a list view in which I can choose the columns.                                                                  |      |
-| E8-4 | —      | As a **member**, I want to change or delete many issues at once.                                                                      |      |
-| E8-5 | —      | As a **member**, I want to export and import CSV, including Jira's; statuses that don't exist can only be created by a project admin. |      |
+| E8-1 | S17    | As a **user**, I want to search with a JQL-like language, in Spanish or English, with ORDER BY.                                       | ✅   |
+| E8-2 | S17    | As a **user**, I want to save filters and share them with the team.                                                                   | ✅   |
+| E8-3 | S17    | As a **user**, I want a list view in which I can choose the columns.                                                                  | ✅   |
+| E8-4 | S17    | As a **member**, I want to change or delete many issues at once.                                                                      | ✅   |
+| E8-5 | S17    | As a **member**, I want to export and import CSV, including Jira's; statuses that don't exist can only be created by a project admin. | ✅   |
 
 ### E9 · Notifications
 

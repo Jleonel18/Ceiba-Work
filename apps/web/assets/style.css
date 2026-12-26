@@ -1696,6 +1696,15 @@ dialog .field .help {
   box-shadow: inset 0 0 0 2px var(--ink);
   background: radial-gradient(circle, var(--ink) 0 4px, transparent 4.5px);
 }
+/* one that is ticked, not chosen among others (E8-2, E8-5), looks like the
+   boxes of the plugins */
+.choice input[type="checkbox"] {
+  appearance: auto;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: var(--ink);
+}
 .choice:has(input:disabled) {
   cursor: default;
 }
@@ -4164,4 +4173,241 @@ dialog.issue-panel .dlg-body {
 }
 .file-actions a {
   text-decoration: none;
+}
+
+/* ---------- the list of a project (E8-1 to E8-3) ---------- */
+.list-search {
+  display: grid;
+  gap: 8px;
+  max-width: 1040px;
+}
+.list-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.list-search-row .input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.list-help {
+  margin: 12px 0 16px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.list-help summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.list-help ul,
+.list-filters,
+.list-columns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.list-help ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.list-example,
+.list-filter {
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--white);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.list-example:hover,
+.list-filter:hover {
+  background: var(--panel);
+}
+.list-filter[aria-pressed="true"] {
+  border-color: var(--ink);
+  font-weight: 600;
+}
+.list-tag {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.list-saved {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 24px;
+}
+.list-saved h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.list-saved .status {
+  margin: 0;
+}
+.list-saved .status:empty {
+  display: none;
+}
+.list-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 40px;
+}
+.list-groups h3 {
+  margin: 0 0 8px;
+}
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.list-tools,
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* what is done with the selection (E8-4) */
+.bulk-bar {
+  margin-bottom: 12px;
+}
+.bulk-count {
+  margin: 0 8px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.bulk-capped {
+  margin-bottom: 12px;
+}
+.bulk-said {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.bulk-said:empty {
+  display: none;
+}
+.bulk-said p,
+.bulk-refused {
+  margin: 0;
+}
+.bulk-refused {
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+/* what an import says of its file (E8-5): long lists scroll in their box */
+.csv-box {
+  max-height: 40vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.csv-box:empty {
+  display: none;
+}
+.csv-box p {
+  margin: 0;
+}
+.csv-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.csv-name {
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+#import-file {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+
+.list-table .list-select {
+  width: 1%;
+  padding-right: 0;
+}
+.list-check {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  cursor: pointer;
+}
+.list-count {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+/* the table scrolls sideways by itself, never the page */
+.list-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  background: var(--white);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.list-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.list-table th,
+.list-table td {
+  padding: 10px 12px;
+  border-top: 1px solid var(--rule-soft);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.list-table thead th {
+  border-top: 0;
+  background: var(--panel);
+  font-weight: 600;
+}
+.list-table td[data-column="title"],
+.list-table td[data-column="labels"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 220px;
+}
+.list-open {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.list-more {
+  margin-top: 16px;
+}
+.list-columns {
+  display: grid;
+  gap: 8px;
+}
+.list-columns li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.list-columns label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
 }

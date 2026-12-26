@@ -627,6 +627,7 @@ dependencies = [
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
+ "ceiba-search",
  "ceiba-workflow",
  "cucumber",
  "percent-encoding",
@@ -664,6 +665,7 @@ dependencies = [
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
+ "ceiba-search",
  "ceiba-workflow",
  "futures",
 ]
@@ -742,6 +744,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-search"
+version = "0.1.0"
+dependencies = [
+ "ceiba-kernel",
+ "ceiba-search",
+ "cucumber",
+ "futures",
+ "time",
+]
+
+[[package]]
 name = "ceiba-security"
 version = "0.1.0"
 dependencies = [
@@ -814,6 +827,7 @@ dependencies = [
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
+ "ceiba-search",
  "ceiba-storage-sql",
  "ceiba-workflow",
  "futures-util",
@@ -867,6 +881,7 @@ dependencies = [
  "ceiba-planning",
  "ceiba-plugins",
  "ceiba-projects",
+ "ceiba-search",
  "ceiba-security",
  "ceiba-storage-sql",
  "ceiba-wiring",

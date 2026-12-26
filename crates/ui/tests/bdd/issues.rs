@@ -106,6 +106,9 @@ fn project_issues(world: &mut UiWorld, key: String, step: &Step) {
                 sprint: None,
                 version: None,
                 blocked_by: Vec::new(),
+                reporter: None,
+                created_at: None,
+                updated_at: None,
                 revision: 1,
                 rank: rank_of_number(number),
             });
@@ -147,6 +150,9 @@ fn someone_creates(world: &mut UiWorld, key: String, column: String) {
             sprint: None,
             version: None,
             blocked_by: Vec::new(),
+            reporter: None,
+            created_at: None,
+            updated_at: None,
             revision: 1,
             rank: rank_after_last(&project.issues),
         });

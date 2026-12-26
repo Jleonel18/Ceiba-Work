@@ -15,6 +15,7 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_planning::domain::{SprintEvent, VersionEvent};
 use ceiba_plugins::domain::{PluginDataErased, PluginsChosen, ProjectPluginTurned};
 use ceiba_projects::domain::{ProjectDescription, ProjectEvent};
+use ceiba_search::domain::FilterEvent;
 use ceiba_workflow::domain::{Status, WorkflowEvent};
 use serde_json::json;
 
@@ -887,6 +888,72 @@ pub(crate) fn version_event_row(event: &VersionEvent) -> EventRow {
             "account_id": account_id.as_id().to_string(),
         }),
     };
+    EventRow {
+        id: event.id().to_string(),
+        kind: event.name(),
+        payload: payload.to_string(),
+        occurred_at: event.occurred_at(),
+    }
+}
+
+/// A filter's name and query stay in its row, never in the event history: a
+/// private filter is private (E8-2).
+pub(crate) fn filter_event_row(event: &FilterEvent) -> EventRow {
+    let (organization_id, project_id, filter_id, revision, shared, account_id) = match event {
+        FilterEvent::FilterSaved {
+            organization_id,
+            project_id,
+            filter_id,
+            revision,
+            shared,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        }
+        | FilterEvent::FilterEdited {
+            organization_id,
+            project_id,
+            filter_id,
+            revision,
+            shared,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => (
+            organization_id,
+            project_id,
+            filter_id,
+            Some(revision),
+            shared,
+            account_id,
+        ),
+        FilterEvent::FilterDeleted {
+            organization_id,
+            project_id,
+            filter_id,
+            shared,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => (
+            organization_id,
+            project_id,
+            filter_id,
+            None,
+            shared,
+            account_id,
+        ),
+    };
+    let mut payload = json!({
+        "organization_id": organization_id.as_id().to_string(),
+        "project_id": project_id.as_id().to_string(),
+        "filter_id": filter_id.as_id().to_string(),
+        "shared": shared,
+        "account_id": account_id.as_id().to_string(),
+    });
+    if let Some(revision) = revision {
+        payload["revision"] = json!(revision);
+    }
     EventRow {
         id: event.id().to_string(),
         kind: event.name(),

@@ -31,6 +31,7 @@ ceiba-notifications.workspace = true
 ceiba-planning.workspace = true
 ceiba-plugins.workspace = true
 ceiba-projects.workspace = true
+ceiba-search.workspace = true
 ceiba-security.workspace = true
 ceiba-storage-sql.workspace = true
 ceiba-workflow.workspace = true

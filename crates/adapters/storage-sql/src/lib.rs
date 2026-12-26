@@ -36,6 +36,8 @@ mod project_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod rollback;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod saved_filter_row;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod sprint_row;
 mod version_row;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]

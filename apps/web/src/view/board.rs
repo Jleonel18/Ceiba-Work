@@ -231,7 +231,7 @@ fn history_value(
 /// The text for a sprint an issue is in (E6-2, D55): its name, «Sprint
 /// cerrado» when the list read does not have it, or nothing while the list
 /// is unknown, so an open sprint is never called closed.
-fn sprint_text(label: SprintLabel<'_>, text: &BoardTexts) -> Option<String> {
+pub(super) fn sprint_text(label: SprintLabel<'_>, text: &BoardTexts) -> Option<String> {
     match label {
         SprintLabel::Listed(name) => Some(name.to_owned()),
         SprintLabel::Closed => Some(text.closed_sprint.to_owned()),
@@ -241,7 +241,7 @@ fn sprint_text(label: SprintLabel<'_>, text: &BoardTexts) -> Option<String> {
 
 /// The name of a version an issue is in (E7-1, D84), or an ellipsis while
 /// the list read does not have it.
-fn version_text(page: &ProjectPage, id: &str) -> String {
+pub(super) fn version_text(page: &ProjectPage, id: &str) -> String {
     page.versions()
         .find(id)
         .map_or_else(|| "…".to_owned(), |version| version.name.clone())
@@ -2015,7 +2015,7 @@ fn NewIssueDialog() -> impl IntoView {
 }
 
 /// The text of the error of an edited issue (E4-2).
-fn edit_error_text(error: IssueEditError) -> &'static str {
+pub(super) fn edit_error_text(error: IssueEditError) -> &'static str {
     match error {
         IssueEditError::TitleMissing => bt().title_missing,
         IssueEditError::TitleTooLong => bt().title_too_long,
@@ -2042,7 +2042,7 @@ fn edit_error_text(error: IssueEditError) -> &'static str {
 }
 
 /// The name of a priority as the interface writes it (E4-2).
-fn priority_text(priority: Priority) -> &'static str {
+pub(super) fn priority_text(priority: Priority) -> &'static str {
     let index = Priority::ALL
         .iter()
         .position(|candidate| *candidate == priority)
@@ -3089,7 +3089,11 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
 
 /// The name of an account in the project: a member's, or one that says the
 /// account is no longer visible (D49), never its identifier.
-fn account_name(members: &[ProjectMember], account: &AccountId, unknown: &str) -> String {
+pub(super) fn account_name(
+    members: &[ProjectMember],
+    account: &AccountId,
+    unknown: &str,
+) -> String {
     members
         .iter()
         .find(|member| member.account_id == *account)

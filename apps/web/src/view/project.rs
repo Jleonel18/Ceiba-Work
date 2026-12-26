@@ -22,6 +22,7 @@ use super::backlog::BacklogTab;
 use super::board::BoardTab;
 use super::dialogs::{CloseButton, Modal};
 use super::github::GitHubTab;
+use super::list::ListTabView;
 use super::organization::{CodeBox, ConfirmFoot};
 use super::project_plugins::ProjectPluginsTab;
 use super::sprints::SprintsTab;
@@ -122,6 +123,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::List) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <ListTabView/>
+            </main>
+        }
+        .into_any(),
         Some(ProjectTab::Timeline) => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -206,6 +214,7 @@ fn ProjectHead() -> impl IntoView {
         match which {
             ProjectTab::Board => Route::Project(id),
             ProjectTab::Backlog => Route::ProjectBacklog(id),
+            ProjectTab::List => Route::ProjectListView(id),
             ProjectTab::Timeline => Route::ProjectTimeline(id),
             ProjectTab::Sprints => Route::ProjectSprints(id),
             ProjectTab::Versions => Route::ProjectVersions(id),
@@ -252,6 +261,7 @@ fn ProjectHead() -> impl IntoView {
             <nav class="ptabs" aria-label=move || t().board.tabs_label>
                 {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
                 {tab_link(ProjectTab::Backlog, |t| t.backlog.tab)}
+                {tab_link(ProjectTab::List, |t| t.list.tab)}
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
                 {tab_link(ProjectTab::Versions, |t| t.versions.tab)}
                 {tab_link(ProjectTab::Timeline, |t| t.timeline.tab)}

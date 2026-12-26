@@ -1,7 +1,10 @@
-//! What the interface takes from the browser itself: the clipboard and a
-//! name for the device (D36).
+//! What the interface takes from the browser itself: the clipboard, a name
+//! for the device (D36) and keeping a file (E8-5).
 
 use ceiba_ui::Clipboard;
+use ceiba_ui::gateway::FileContent;
+use leptos::prelude::{document, set_timeout};
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 /// The `Clipboard` adapter: `navigator.clipboard`. A browser without it,
@@ -25,6 +28,50 @@ impl Clipboard for BrowserClipboard {
         let promise = navigator.clipboard().write_text(text);
         JsFuture::from(promise).await.is_ok()
     }
+}
+
+/// Keeps `content` as `name`. The desktop window saves no downloads of its
+/// own: as with an attached file, it is sent to the address `again` and the
+/// app saves what that answers.
+pub fn save_file(name: &str, content: &FileContent, again: impl FnOnce() -> String) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let location = window.location();
+    let desktop = is_desktop(
+        &location.protocol().unwrap_or_default(),
+        &location.hostname().unwrap_or_default(),
+    );
+    if desktop {
+        let _ = location.assign(&again());
+    } else {
+        let _ = download(name, content);
+    }
+}
+
+/// The origins of the desktop window: `ceiba://localhost`, and on Windows
+/// `http://ceiba.localhost`.
+fn is_desktop(protocol: &str, host: &str) -> bool {
+    protocol == "ceiba:" || host == "ceiba.localhost"
+}
+
+/// Saves what was already read, through a link to it in memory.
+fn download(name: &str, content: &FileContent) -> Result<(), wasm_bindgen::JsValue> {
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(content.bytes()));
+    let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
+    let address = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let link: web_sys::HtmlElement = document().create_element("a")?.dyn_into()?;
+    link.set_attribute("href", &address)?;
+    link.set_attribute("download", name)?;
+    link.click();
+    // Some browsers read it after the click returns.
+    set_timeout(
+        move || {
+            let _ = web_sys::Url::revoke_object_url(&address);
+        },
+        std::time::Duration::from_secs(60),
+    );
+    Ok(())
 }
 
 /// What this browser is called in «Mi cuenta»: «Firefox · Linux».
@@ -72,7 +119,15 @@ fn name_of(agent: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::name_of;
+    use super::{is_desktop, name_of};
+
+    #[test]
+    fn knows_the_window_of_the_desktop() {
+        assert!(is_desktop("ceiba:", "localhost"));
+        assert!(is_desktop("http:", "ceiba.localhost"));
+        assert!(!is_desktop("http:", "localhost"));
+        assert!(!is_desktop("https:", "ceiba.example.com"));
+    }
 
     #[test]
     fn names_the_common_browsers_and_systems() {

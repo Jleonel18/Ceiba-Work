@@ -54,6 +54,6 @@ pub use config::{
 };
 pub use ports::{
     AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
-    PlanningPorts, PluginPorts, ProjectPorts, WorkflowPorts,
+    PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
 };
 pub use routes::{API_PREFIX, router};

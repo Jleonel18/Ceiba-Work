@@ -12,8 +12,10 @@ use crate::gateway::{
 use crate::screens::account::Loadable;
 use crate::screens::ai::AiTab;
 use crate::screens::board::Board;
+use crate::screens::bulk::DrawnSelection;
 use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
+use crate::screens::list::ListTab;
 use crate::screens::organization::CopyTarget;
 use crate::screens::project_plugins::ProjectPluginsTab;
 use crate::screens::release_notes::{NotesView, ReleaseNotes};
@@ -281,6 +283,8 @@ pub enum ProjectTab {
     Board,
     /// The backlog view (E6-4, D57).
     Backlog,
+    /// The list of its issues, searched with queries (E8-1, E8-3).
+    List,
     /// The issues in time (E7-3, D77).
     Timeline,
     Sprints,
@@ -329,6 +333,7 @@ pub struct ProjectPage {
     pub(crate) ai: AiTab,
     pub(crate) plugins: ProjectPluginsTab,
     pub(crate) timeline: Timeline,
+    pub(crate) list: ListTab,
 }
 
 impl ProjectPage {
@@ -359,6 +364,7 @@ impl ProjectPage {
             ai: AiTab::default(),
             plugins: ProjectPluginsTab::default(),
             timeline: Timeline::default(),
+            list: ListTab::default(),
         }
     }
 
@@ -568,6 +574,16 @@ impl ProjectPage {
         self.project.role != ProjectRole::ReadOnly
     }
 
+    /// Every member takes the issues out to a file (`ProjectAction::ExportData`).
+    pub fn exports_data(&self) -> bool {
+        true
+    }
+
+    /// Whoever writes brings issues from a file (`ProjectAction::ImportData`).
+    pub fn imports_data(&self) -> bool {
+        self.project.role != ProjectRole::ReadOnly
+    }
+
     /// Whether a card of the board may be dragged (E5-4, D54): whoever may
     /// write in the project, one move at a time.
     pub fn can_drag_cards(&self) -> bool {
@@ -659,6 +675,43 @@ impl ProjectPage {
     /// board, not in the backlog view (E6-4, D57) nor in the timeline.
     pub fn panel_orders_in_column(&self) -> bool {
         self.tab == ProjectTab::Board
+    }
+
+    pub fn list(&self) -> &ListTab {
+        &self.list
+    }
+
+    /// The rows of the list: the issues of the page the search found, in its
+    /// order, up to the rows drawn. An identifier the page does not have is
+    /// left out: no row is made up.
+    pub fn list_rows(&self) -> Vec<&BoardIssue> {
+        let Some(found) = self.list.result() else {
+            return Vec::new();
+        };
+        found
+            .iter()
+            .filter_map(|id| self.board.issue(id))
+            .take(self.list.row_limit())
+            .collect()
+    }
+
+    /// What the checkbox of the header of the list shows (E8-4).
+    pub fn drawn_selection(&self) -> DrawnSelection {
+        let drawn = self.list_rows();
+        DrawnSelection::of(
+            drawn.iter().map(|issue| &issue.id),
+            self.list.bulk().selected(),
+        )
+    }
+
+    /// Who issues may be assigned to: whoever may write in the project.
+    pub fn assignable(&self) -> Vec<&ProjectMember> {
+        self.members
+            .loaded()
+            .into_iter()
+            .flatten()
+            .filter(|member| member.role != ProjectRole::ReadOnly)
+            .collect()
     }
 
     pub fn timeline(&self) -> &Timeline {

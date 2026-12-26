@@ -37,6 +37,8 @@
 //!   modules, and [`IssueNotificationsReaction`] the subscriber
 //!   [`ISSUE_NOTIFICATIONS`]: it tells the plugin what happens to the
 //!   issues (D72).
+//! - [`ProjectImportTarget`] is where a CSV import writes (E8-5): issues and
+//!   statuses, through the use cases of issues and workflow.
 //! - [`McpCore`] is all that the MCP plugin asks of the modules (D73),
 //!   [`GitHubCore`] all that the GitHub plugin does (D74), and
 //!   [`EmailCore`] all that the email plugin does, which includes what the
@@ -46,17 +48,20 @@
 mod ai;
 mod email;
 mod github;
+mod import;
 mod issues;
 mod mcp;
 mod notifications;
 mod planning;
 mod plugins;
 mod rules;
+mod search;
 mod workflow;
 
 pub use ai::AiCore;
 pub use email::EmailCore;
 pub use github::GitHubCore;
+pub use import::ProjectImportTarget;
 pub use issues::{
     IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
     WorkflowInitialStatus, WorkflowStatuses,
@@ -69,6 +74,7 @@ pub use planning::{
 };
 pub use plugins::ProjectsPluginAccess;
 pub use rules::{OpenIssuesOfVersions, RulesOfProjects};
+pub use search::{ProjectSearchableIssues, ProjectsSearchAccess};
 pub use workflow::{
     ProjectTemplateReaction, ProjectsWorkflowAccess, STATUS_REMOVAL, StatusRemovalReaction,
     WORKFLOW_FROM_TEMPLATE,

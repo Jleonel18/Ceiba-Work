@@ -38,9 +38,9 @@ use ceiba_identity::domain::{
 };
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
-    AddCommentError, AttachmentError, CreateIssueError, DeleteIssueError, EditIssueError,
-    ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
-    RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
+    AddCommentError, AttachmentError, BulkError, BulkFailure, CreateIssueError, DeleteIssueError,
+    EditIssueError, ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError,
+    ListIssuesError, RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     AttachmentViolation, CommentViolation, DateViolation, IssueViolation, LabelViolation,
@@ -72,6 +72,10 @@ use ceiba_projects::application::{
 };
 use ceiba_projects::domain::{
     ProjectDescriptionViolation, ProjectKeyViolation, ProjectNameViolation,
+};
+use ceiba_search::application::{ExportIssuesError, FilterError, ImportError, SearchIssuesError};
+use ceiba_search::domain::{
+    FileError, FilterViolation, QueryError, QueryProblem, RowProblem, UnknownValue,
 };
 use ceiba_workflow::application::ports::StorageError as WorkflowStorageError;
 use ceiba_workflow::application::{ConfigureWorkflowError, ViewWorkflowError};
@@ -973,6 +977,30 @@ pub(crate) fn unknown_priority() -> ApiError {
     unprocessable("unknown_priority")
 }
 
+impl From<BulkError> for ApiError {
+    fn from(error: BulkError) -> Self {
+        match error {
+            BulkError::NotAllowed => Self::not_allowed(),
+            BulkError::NotFound => project_not_found(),
+            BulkError::NoIssues => unprocessable("no_issues"),
+            BulkError::TooMany => unprocessable("too_many_issues"),
+            BulkError::NoChange => unprocessable("no_change"),
+            BulkError::Storage(error) => error.into(),
+        }
+    }
+}
+
+/// Why one issue of many was refused: the same answer as on its own.
+impl From<BulkFailure> for ApiError {
+    fn from(failure: BulkFailure) -> Self {
+        match failure {
+            BulkFailure::Edit(error) => error.into(),
+            BulkFailure::Move(error) => error.into(),
+            BulkFailure::Delete(error) => error.into(),
+        }
+    }
+}
+
 impl From<EditIssueError> for ApiError {
     fn from(error: EditIssueError) -> Self {
         match error {
@@ -1389,4 +1417,128 @@ impl From<AskError> for ApiError {
             AskError::Storage(error) => error.into(),
         }
     }
+}
+
+impl From<QueryError> for ApiError {
+    fn from(error: QueryError) -> Self {
+        unprocessable(match error.problem {
+            QueryProblem::TooLong => "query_too_long",
+            QueryProblem::Unexpected => "query_unexpected",
+            QueryProblem::UnclosedText => "query_unclosed_text",
+            QueryProblem::UnknownField => "query_unknown_field",
+            QueryProblem::UnknownFunction => "query_unknown_function",
+            QueryProblem::UnknownWord => "query_unknown_word",
+            QueryProblem::OperatorNotAllowed => "query_operator_not_allowed",
+            QueryProblem::InvalidValue => "query_invalid_value",
+            QueryProblem::TooComplex => "query_too_complex",
+        })
+        .pointing_at(Some(error.at), error.term)
+    }
+}
+
+impl From<UnknownValue> for ApiError {
+    fn from(unknown: UnknownValue) -> Self {
+        unprocessable("query_unknown_value").pointing_at(None, Some(unknown.term))
+    }
+}
+
+impl From<SearchIssuesError> for ApiError {
+    fn from(error: SearchIssuesError) -> Self {
+        match error {
+            SearchIssuesError::NotAllowed => Self::not_allowed(),
+            SearchIssuesError::NotFound => project_not_found(),
+            SearchIssuesError::Query(error) => error.into(),
+            SearchIssuesError::UnknownValue(unknown) => unknown.into(),
+            SearchIssuesError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
+    }
+}
+
+impl From<ExportIssuesError> for ApiError {
+    fn from(error: ExportIssuesError) -> Self {
+        match error {
+            ExportIssuesError::NotAllowed => Self::not_allowed(),
+            ExportIssuesError::NotFound => project_not_found(),
+            ExportIssuesError::Query(error) => error.into(),
+            ExportIssuesError::UnknownValue(unknown) => unknown.into(),
+            ExportIssuesError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
+    }
+}
+
+impl From<ImportError> for ApiError {
+    fn from(error: ImportError) -> Self {
+        match error {
+            ImportError::NotAllowed => Self::not_allowed(),
+            ImportError::NotFound => project_not_found(),
+            ImportError::File(FileError::TooLarge) => Self::payload_too_large(),
+            ImportError::File(FileError::Empty) => unprocessable("csv_empty"),
+            ImportError::File(FileError::Unreadable) => unprocessable("csv_unreadable"),
+            ImportError::File(FileError::NoTitleColumn) => unprocessable("csv_no_title_column"),
+            ImportError::File(FileError::TooManyRows) => unprocessable("csv_too_many_rows"),
+            ImportError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+/// The code of why a row of a file was not created (E8-5): that of the
+/// error of the issues that says the same, when there is one.
+pub(crate) fn row_problem_code(problem: RowProblem) -> &'static str {
+    match problem {
+        RowProblem::TitleMissing => "issue_title_missing",
+        RowProblem::TitleTooLong => "issue_title_too_long",
+        RowProblem::DescriptionTooLong => "issue_description_too_long",
+        RowProblem::InvalidCharacter => "invalid_character",
+        RowProblem::InvalidPoints => "invalid_points",
+        RowProblem::PointsNotAllowed => "epic_with_points",
+        RowProblem::InvalidDate => "invalid_date",
+        RowProblem::StartAfterDue => "start_after_due",
+        RowProblem::InvalidLabels => "invalid_labels",
+        RowProblem::ParentMissing => "subtask_without_parent",
+        RowProblem::ParentNotFound => "parent_not_found",
+        RowProblem::ParentNotAllowed => "parent_not_allowed",
+        RowProblem::ParentCycle => "parent_cycle",
+        RowProblem::ParentFailed => "parent_failed",
+        RowProblem::InvalidStatus => "invalid_status",
+        RowProblem::AssigneeNotAllowed => "assignee_not_allowed",
+        RowProblem::NotAllowed => "not_allowed",
+        RowProblem::ChangedMeanwhile => "changed_meanwhile",
+        RowProblem::Refused => "refused",
+    }
+}
+
+impl From<FilterViolation> for ApiError {
+    fn from(violation: FilterViolation) -> Self {
+        unprocessable(match violation {
+            FilterViolation::NameMissing => "filter_name_missing",
+            FilterViolation::NameTooLong => "filter_name_too_long",
+            FilterViolation::NameInvalidCharacter => "filter_name_invalid_character",
+            FilterViolation::ColumnsInvalid => "filter_columns_invalid",
+        })
+    }
+}
+
+impl From<FilterError> for ApiError {
+    fn from(error: FilterError) -> Self {
+        match error {
+            FilterError::NotAllowed => Self::not_allowed(),
+            FilterError::NotFound => project_not_found(),
+            FilterError::FilterNotFound => filter_not_found(),
+            FilterError::Violation(violation) => violation.into(),
+            FilterError::Query(error) => error.into(),
+            FilterError::TooMany => conflict("too_many_filters"),
+            FilterError::ChangedMeanwhile => changed_meanwhile(),
+            FilterError::Storage(error) => Self::internal(format!("storage: {}", error.message)),
+        }
+    }
+}
+
+/// No filter of the project the account may see has that identifier, or the
+/// identifier is not even a UUID.
+pub(crate) fn filter_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "filter_not_found")
 }

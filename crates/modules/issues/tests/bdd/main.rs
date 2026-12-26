@@ -7,6 +7,7 @@
 
 mod attachments;
 mod backlog;
+mod bulk;
 mod comments;
 mod dependencies;
 mod sprints;
@@ -19,9 +20,9 @@ use std::collections::HashMap;
 
 use ceiba_issues::application::ports::StorageError;
 use ceiba_issues::application::{
-    AddCommentError, CreateIssueError, DeleteIssueError, EditIssueError, HistoryPage, KeyedIssue,
-    ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError, ListIssuesError,
-    RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
+    AddCommentError, BulkError, BulkOutcome, CreateIssueError, DeleteIssueError, EditIssueError,
+    HistoryPage, KeyedIssue, ListIssueCommentsError, ListIssueHistoryError, ListIssueWatchersError,
+    ListIssuesError, RankIssueError, TransitionIssueError, UnwatchIssueError, WatchIssueError,
 };
 use ceiba_issues::domain::{
     AccountId, AttachmentId, AttachmentViolation, Comment, CommentViolation, DateViolation,
@@ -81,6 +82,10 @@ pub struct IssuesWorld {
     pub rank_before_move: Option<Rank>,
     /// What the last deletion answered (E4-8).
     pub deleted: Option<Result<(), Rejection>>,
+    /// What the last change or deletion of many issues answered (E8-4).
+    pub bulk: Option<Result<BulkOutcome, Rejection>>,
+    /// How many events there were at some point of the scenario (E8-4).
+    pub events_noted: usize,
     /// Which of the two answers above came last, so «la operación se
     /// rechaza…» checks the most recent operation.
     pub last: Option<LastOperation>,
@@ -139,6 +144,8 @@ impl Default for IssuesWorld {
             moved: None,
             rank_before_move: None,
             deleted: None,
+            bulk: None,
+            events_noted: 0,
             last: None,
             simultaneous: Vec::new(),
             retired: None,
@@ -164,6 +171,7 @@ pub enum LastOperation {
     Edited,
     Moved,
     Deleted,
+    Bulk,
     Commented,
     ListedComments,
     Attached,
@@ -190,6 +198,9 @@ pub enum Rejection {
     StatusNotFound,
     StatusRetiring,
     HasChildren,
+    NoIssues,
+    TooManyIssues,
+    NoChange,
     SprintClosed,
     VersionReleased,
     Violation(IssueViolation),
@@ -230,6 +241,9 @@ impl Rejection {
             "el estado no se encuentra" => Self::StatusNotFound,
             "el estado se está retirando" => Self::StatusRetiring,
             "la tarea tiene hijas" => Self::HasChildren,
+            "no se ha elegido ninguna tarea" => Self::NoIssues,
+            "hay más de 200 tareas" => Self::TooManyIssues,
+            "no se pide ningún cambio" => Self::NoChange,
             "una épica no lleva sprint" => Self::Violation(V::EpicWithSprint),
             "una subtarea está en el sprint de su padre" => Self::Violation(V::SubtaskWithSprint),
             "el sprint no se encuentra" => Self::Violation(V::SprintNotFound),
@@ -311,6 +325,19 @@ impl From<DeleteIssueError> for Rejection {
             DeleteIssueError::IssueNotFound => Self::IssueNotFound,
             DeleteIssueError::HasChildren => Self::HasChildren,
             DeleteIssueError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
+}
+
+impl From<BulkError> for Rejection {
+    fn from(error: BulkError) -> Self {
+        match error {
+            BulkError::NotAllowed => Self::NotAllowed,
+            BulkError::NotFound => Self::NotFound,
+            BulkError::NoIssues => Self::NoIssues,
+            BulkError::TooMany => Self::TooManyIssues,
+            BulkError::NoChange => Self::NoChange,
+            BulkError::Storage(error) => panic!("storage failed: {error:?}"),
         }
     }
 }

@@ -705,6 +705,213 @@ impl Priority {
     }
 }
 
+/// A column of the list of a project (E8-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Column {
+    Type,
+    Key,
+    Title,
+    Status,
+    Assignee,
+    Reporter,
+    Priority,
+    Points,
+    Labels,
+    Sprint,
+    Version,
+    Parent,
+    Start,
+    Due,
+    Created,
+    Updated,
+}
+
+impl Column {
+    /// Every column, in the order the chooser offers them.
+    pub const ALL: [Self; 16] = [
+        Self::Type,
+        Self::Key,
+        Self::Title,
+        Self::Status,
+        Self::Assignee,
+        Self::Reporter,
+        Self::Priority,
+        Self::Points,
+        Self::Labels,
+        Self::Sprint,
+        Self::Version,
+        Self::Parent,
+        Self::Start,
+        Self::Due,
+        Self::Created,
+        Self::Updated,
+    ];
+
+    /// What the list shows until another choice is made.
+    pub const DEFAULT: [Self; 7] = [
+        Self::Key,
+        Self::Type,
+        Self::Title,
+        Self::Status,
+        Self::Assignee,
+        Self::Priority,
+        Self::Due,
+    ];
+
+    /// The name the API gives it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Type => "type",
+            Self::Key => "key",
+            Self::Title => "title",
+            Self::Status => "status",
+            Self::Assignee => "assignee",
+            Self::Reporter => "reporter",
+            Self::Priority => "priority",
+            Self::Points => "points",
+            Self::Labels => "labels",
+            Self::Sprint => "sprint",
+            Self::Version => "version",
+            Self::Parent => "parent",
+            Self::Start => "start",
+            Self::Due => "due",
+            Self::Created => "created",
+            Self::Updated => "updated",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|column| column.as_str() == text)
+    }
+}
+
+/// What a query of a project found (E8-1): the issues it names, in order,
+/// and the query as the system writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchResult {
+    pub issue_ids: Vec<IssueId>,
+    pub query: String,
+}
+
+/// The largest file an import takes (E8-5): the server refuses more, so one
+/// that does not fit is refused without reading or sending it.
+pub const MAX_IMPORT_BYTES: u64 = 5 * 1024 * 1024;
+
+/// What separates the cells of an export (E8-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Separator {
+    Comma,
+    /// What Excel expects in Spanish and other languages.
+    Semicolon,
+}
+
+impl Separator {
+    /// How the API writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Comma => "comma",
+            Self::Semicolon => "semicolon",
+        }
+    }
+}
+
+/// A row of the file that would not be created, by its number there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportProblem {
+    pub row: u32,
+    pub code: String,
+}
+
+/// What looking at a file answers, without creating anything (E8-5).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportPreview {
+    pub rows: u32,
+    pub ready: u32,
+    pub missing_statuses: Vec<String>,
+    pub can_create_statuses: bool,
+    pub unknown_people: Vec<String>,
+    pub unknown_sprints: Vec<String>,
+    pub unknown_versions: Vec<String>,
+    pub ignored_columns: Vec<String>,
+    pub problems: Vec<ImportProblem>,
+}
+
+/// A row that was not created, or with `created` one that was, but a later
+/// step of it was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportFailure {
+    pub row: u32,
+    pub code: String,
+    pub created: bool,
+}
+
+/// What an import answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    pub created: u32,
+    pub failed: Vec<ImportFailure>,
+}
+
+/// A saved filter of a project (E8-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFilter {
+    pub id: String,
+    pub name: String,
+    /// Written in the language asked for.
+    pub query: String,
+    pub columns: Vec<Column>,
+    pub shared: bool,
+    pub owner: AccountId,
+    /// The revision the filter is at (E8-2).
+    pub revision: u64,
+}
+
+/// What a saved filter is to be (E8-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterDraft {
+    pub name: String,
+    pub query: String,
+    pub columns: Vec<Column>,
+    pub shared: bool,
+}
+
+/// What a change of many issues at once asks for (E8-4, D88): a field that
+/// is `None` is not changed, and `Some(None)` empties it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IssuesChange {
+    pub status: Option<StatusId>,
+    pub assignee: Option<Option<AccountId>>,
+    pub priority: Option<Option<Priority>>,
+    /// Emptied, the issue goes to the backlog.
+    pub sprint: Option<Option<String>>,
+    pub version: Option<Option<String>>,
+    pub add_labels: Vec<String>,
+    pub remove_labels: Vec<String>,
+}
+
+/// An issue the system did not change or delete, with the code it would
+/// have answered for it alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedIssue {
+    pub issue: IssueId,
+    pub code: String,
+}
+
+/// What `POST /issues/changes` answers (E8-4): the issues as they are
+/// stored now, and those refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedIssues {
+    pub issues: Vec<BoardIssue>,
+    pub failed: Vec<RefusedIssue>,
+}
+
+/// What `POST /issues/deletions` answers (E8-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedIssues {
+    pub deleted: Vec<IssueId>,
+    pub failed: Vec<RefusedIssue>,
+}
+
 /// An issue of the project, as the board shows it (E4-1, E4-2, D43, D44).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardIssue {
@@ -735,6 +942,12 @@ pub struct BoardIssue {
     /// The issues that must be done before it (E4-9, D78), by identifier
     /// and in its order.
     pub blocked_by: Vec<IssueId>,
+    /// Who created it, if the system says (E8-3).
+    pub reporter: Option<AccountId>,
+    /// RFC 3339, if the system says (E8-3).
+    pub created_at: Option<String>,
+    /// RFC 3339, if the system says (E8-3).
+    pub updated_at: Option<String>,
     /// The revision the issue is at (E4-2).
     pub revision: u64,
     /// The position of the issue in its project (E5-4, D54): opaque text,
@@ -1015,6 +1228,11 @@ pub enum GatewayError {
         code: String,
         status: u16,
         request_id: Option<RequestId>,
+        /// Where a query is wrong: the index in characters of its text,
+        /// from 0 (E8-1).
+        position: Option<u32>,
+        /// The word of a query that is wrong (E8-1).
+        term: Option<String>,
     },
     /// No answer: the connection failed.
     Unreachable,
@@ -1030,16 +1248,35 @@ impl GatewayError {
             code: code.into(),
             status,
             request_id: None,
+            position: None,
+            term: None,
         }
+    }
+
+    /// The same error, saying where a query is wrong (E8-1).
+    pub fn at(mut self, at: Option<u32>, word: Option<String>) -> Self {
+        if let Self::Code { position, term, .. } = &mut self {
+            *position = at;
+            *term = word;
+        }
+        self
     }
 
     /// The same error, with the identifier of its request.
     pub fn with_request_id(self, id: Option<RequestId>) -> Self {
         match self {
-            Self::Code { code, status, .. } => Self::Code {
+            Self::Code {
+                code,
+                status,
+                position,
+                term,
+                ..
+            } => Self::Code {
                 code,
                 status,
                 request_id: id,
+                position,
+                term,
             },
             Self::Unreachable => Self::Unreachable,
         }
@@ -1089,6 +1326,7 @@ impl GatewayError {
             code,
             status,
             request_id,
+            ..
         } = self
         else {
             return Failure::Unreachable;
@@ -1471,6 +1709,52 @@ pub trait Gateway {
         move_to: Option<&str>,
     ) -> Result<Version, GatewayError>;
 
+    /// `GET …/search?q=&language=` (E8-1): the issues a query finds, in its
+    /// order, and the query as written in `language`.
+    async fn search(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+    ) -> Result<SearchResult, GatewayError>;
+
+    /// `GET …/filters?language=` (E8-2): the person's and the shared ones.
+    async fn filters(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        language: Language,
+    ) -> Result<Vec<SavedFilter>, GatewayError>;
+
+    /// `POST …/filters?language=` (E8-2).
+    async fn save_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &FilterDraft,
+        language: Language,
+    ) -> Result<SavedFilter, GatewayError>;
+
+    /// `PUT …/filters/{filter}?language=` (E8-2), over the revision seen.
+    async fn edit_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+        revision: u64,
+        draft: &FilterDraft,
+        language: Language,
+    ) -> Result<SavedFilter, GatewayError>;
+
+    /// `DELETE …/filters/{filter}` (E8-2).
+    async fn delete_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+    ) -> Result<(), GatewayError>;
+
     /// `GET /organizations/{org}/projects/{project}/issues` (E4-1, D43):
     /// every issue of the project, by number.
     async fn list_issues(
@@ -1533,6 +1817,52 @@ pub trait Gateway {
         issue: &IssueId,
         subtasks: usize,
     ) -> Result<(), GatewayError>;
+
+    /// `POST …/issues/changes` (E8-4): the same change for many issues,
+    /// each answered on its own.
+    async fn change_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+        change: &IssuesChange,
+    ) -> Result<ChangedIssues, GatewayError>;
+
+    /// `GET …/export?q=&language=&separator=` (E8-5): the file as it is.
+    async fn export_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+        separator: Separator,
+    ) -> Result<FileContent, GatewayError>;
+
+    /// `POST …/import?apply=false&create_statuses=` (E8-5): creates nothing.
+    async fn preview_import(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportPreview, GatewayError>;
+
+    /// `POST …/import?apply=true&create_statuses=` (E8-5).
+    async fn import_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportReport, GatewayError>;
+
+    /// `POST …/issues/deletions` (E8-4).
+    async fn delete_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+    ) -> Result<DeletedIssues, GatewayError>;
 
     /// `GET /organizations/{org}/projects/{project}/issues/{issue}/comments`
     /// (E4-4, D49): the comments of the issue, from the oldest to the newest.

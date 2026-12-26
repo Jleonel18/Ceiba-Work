@@ -858,7 +858,7 @@ impl Board {
     }
 
     /// Whether the issues of the project were read.
-    pub(crate) fn has_issues_read(&self) -> bool {
+    pub fn has_issues_read(&self) -> bool {
         self.issues.loaded().is_some()
     }
 
@@ -1549,18 +1549,22 @@ impl IssueEditForm {
 
     /// The labels split by commas, without empty pieces.
     pub(crate) fn labels_value(&self) -> Vec<String> {
-        self.labels
-            .split(',')
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(str::to_owned)
-            .collect()
+        labels_of(&self.labels)
     }
 
     /// A date of the form, or none when the field is empty.
     pub(crate) fn date_value(text: &str) -> Option<String> {
         (!text.trim().is_empty()).then(|| text.trim().to_owned())
     }
+}
+
+/// The labels typed in a field, separated by commas.
+pub(crate) fn labels_of(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether `other` is a subtask of `issue`. What an epic has under it are

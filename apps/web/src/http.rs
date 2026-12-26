@@ -8,13 +8,14 @@
 use ceiba_ui::Language;
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
-    AiProvider, AiReply, AiTurn, EmailSettings, Gateway, GatewayError, GitHubItem, GitHubItemKind,
-    GitHubProblem, GitHubRepository, IssueGitHub, IssuedResetCode, Me, Mode, MyOrganization,
-    NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
-    NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
-    OrganizationRole, PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate,
-    PullChecks, PullReview, PullState, RequestId, ServerInfo, SessionId, SessionInfo,
+    AiProvider, AiReply, AiTurn, ChangedIssues, DeletedIssues, EmailSettings, Gateway,
+    GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
+    IssuedResetCode, IssuesChange, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole,
+    PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership,
+    ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullChecks,
+    PullReview, PullState, RefusedIssue, RequestId, ServerInfo, SessionId, SessionInfo,
     SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
     WorkspaceUse,
 };
@@ -23,6 +24,8 @@ use ceiba_ui::gateway::{
     IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
     NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
+use ceiba_ui::gateway::{Column, FilterDraft, SavedFilter, SearchResult};
+use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportProblem, ImportReport, Separator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
@@ -87,21 +90,28 @@ fn credentials(origin: &str) -> RequestCredentials {
 pub struct HttpGateway;
 
 /// An error of the API, in the format of RFC 9457 (D64). The interface
-/// reads only its stable code; the other members are ignored.
+/// reads its stable code and, for a query that is wrong, where (E8-1); the
+/// other members are ignored.
 #[derive(Deserialize)]
 struct ErrorBody {
     code: String,
+    #[serde(default)]
+    position: Option<u32>,
+    #[serde(default)]
+    term: Option<String>,
 }
 
 /// The error an answer that is not a success says, with its HTTP status
 /// and the identifier of its request (E19-3): the status of the answer, not
 /// the advisory `status` member of the body (RFC 9457).
 fn error_of(text: &str, status: u16, request_id: Option<RequestId>) -> GatewayError {
-    let code = match serde_json::from_str::<ErrorBody>(text) {
-        Ok(body) => body.code,
-        Err(_) => GatewayError::UNREADABLE.to_owned(),
+    let (code, position, term) = match serde_json::from_str::<ErrorBody>(text) {
+        Ok(body) => (body.code, body.position, body.term),
+        Err(_) => (GatewayError::UNREADABLE.to_owned(), None, None),
     };
-    GatewayError::refused(status, code).with_request_id(request_id)
+    GatewayError::refused(status, code)
+        .at(position, term)
+        .with_request_id(request_id)
 }
 
 #[derive(Serialize)]
@@ -917,6 +927,49 @@ async fn send_body(
     path: &str,
     body: Option<(&str, JsValue)>,
 ) -> Result<(String, Option<RequestId>), GatewayError> {
+    let (response, request_id) = respond(method, path, body).await?;
+    let text = text_of(&response).await;
+    if response.ok() {
+        return Ok((text, request_id));
+    }
+    Err(error_of(&text, response.status(), request_id))
+}
+
+/// Sends one `GET` and answers the bytes of a successful response as they
+/// are: reading them as text would drop the byte order mark of a CSV file.
+async fn download(path: &str) -> Result<FileContent, GatewayError> {
+    let (response, request_id) = respond("GET", path, None).await?;
+    if !response.ok() {
+        let text = text_of(&response).await;
+        return Err(error_of(&text, response.status(), request_id));
+    }
+    // Cut off on its way: as an answer that cannot be read.
+    let cut = || unreadable().with_request_id(request_id);
+    let promise = response.array_buffer().map_err(|_| cut())?;
+    let content = JsFuture::from(promise).await.map_err(|_| cut())?;
+    Ok(FileContent::new(
+        &js_sys::Uint8Array::new(&content).to_vec(),
+    ))
+}
+
+async fn text_of(response: &Response) -> String {
+    match response.text() {
+        Ok(promise) => JsFuture::from(promise)
+            .await
+            .ok()
+            .and_then(|text| text.as_string())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
+/// Sends one request and answers its response, whatever its status, with the
+/// identifier of its request.
+async fn respond(
+    method: &str,
+    path: &str,
+    body: Option<(&str, JsValue)>,
+) -> Result<(Response, Option<RequestId>), GatewayError> {
     let window = web_sys::window().ok_or(GatewayError::Unreachable)?;
     let init = RequestInit::new();
     init.set_method(method);
@@ -936,24 +989,13 @@ async fn send_body(
         .await
         .map_err(|_| GatewayError::Unreachable)?;
     let response: Response = response.dyn_into().map_err(|_| GatewayError::Unreachable)?;
-    let text = match response.text() {
-        Ok(promise) => JsFuture::from(promise)
-            .await
-            .ok()
-            .and_then(|text| text.as_string())
-            .unwrap_or_default(),
-        Err(_) => String::new(),
-    };
     let request_id = response
         .headers()
         .get("x-request-id")
         .ok()
         .flatten()
         .and_then(|id| RequestId::parse(&id));
-    if response.ok() {
-        return Ok((text, request_id));
-    }
-    Err(error_of(&text, response.status(), request_id))
+    Ok((response, request_id))
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, GatewayError> {
@@ -1909,6 +1951,87 @@ impl Gateway for HttpGateway {
         .await
     }
 
+    async fn search(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+    ) -> Result<SearchResult, GatewayError> {
+        let path = search_path(organization, project, query, language);
+        fetch("GET", &path, None, |text| {
+            Ok(read::<SearchBody>(&text)?.result())
+        })
+        .await
+    }
+
+    async fn filters(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        language: Language,
+    ) -> Result<Vec<SavedFilter>, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/filters?language={}", language.tag()),
+        );
+        fetch("GET", &path, None, |text| {
+            let body: FiltersBody = read(&text)?;
+            body.filters.into_iter().map(FilterBody::filter).collect()
+        })
+        .await
+    }
+
+    async fn save_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        draft: &FilterDraft,
+        language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/filters?language={}", language.tag()),
+        );
+        fetch("POST", &path, Some(filter_body(draft, None)), |text| {
+            read::<FilterBody>(&text)?.filter()
+        })
+        .await
+    }
+
+    async fn edit_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+        revision: u64,
+        draft: &FilterDraft,
+        language: Language,
+    ) -> Result<SavedFilter, GatewayError> {
+        let path = project_path(
+            organization,
+            project,
+            &format!("/filters/{filter}?language={}", language.tag()),
+        );
+        let body = filter_body(draft, Some(revision));
+        fetch("PUT", &path, Some(body), |text| {
+            read::<FilterBody>(&text)?.filter()
+        })
+        .await
+    }
+
+    async fn delete_filter(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        filter: &str,
+    ) -> Result<(), GatewayError> {
+        let path = project_path(organization, project, &format!("/filters/{filter}"));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
     async fn list_issues(
         &self,
         organization: &OrganizationId,
@@ -2048,6 +2171,80 @@ impl Gateway for HttpGateway {
             issue.0
         );
         send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn change_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+        change: &IssuesChange,
+    ) -> Result<ChangedIssues, GatewayError> {
+        let path = project_path(organization, project, "/issues/changes");
+        fetch("POST", &path, Some(changes_body(issues, change)), |text| {
+            read::<ChangedBody>(&text)?.changed()
+        })
+        .await
+    }
+
+    async fn export_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        query: &str,
+        language: Language,
+        separator: Separator,
+    ) -> Result<FileContent, GatewayError> {
+        download(&export_path(
+            organization,
+            project,
+            query,
+            language,
+            separator,
+        ))
+        .await
+    }
+
+    async fn preview_import(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportPreview, GatewayError> {
+        let path = import_path(organization, project, false, create_statuses);
+        post_csv(&path, content, |text| {
+            read::<PreviewBody>(&text).map(PreviewBody::preview)
+        })
+        .await
+    }
+
+    async fn import_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        content: &FileContent,
+        create_statuses: bool,
+    ) -> Result<ImportReport, GatewayError> {
+        let path = import_path(organization, project, true, create_statuses);
+        post_csv(&path, content, |text| {
+            read::<ReportBody>(&text).map(ReportBody::report)
+        })
+        .await
+    }
+
+    async fn delete_issues(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        issues: &[IssueId],
+    ) -> Result<DeletedIssues, GatewayError> {
+        let path = project_path(organization, project, "/issues/deletions");
+        let body = serde_json::json!({ "issue_ids": identifiers(issues) }).to_string();
+        fetch("POST", &path, Some(body), |text| {
+            Ok(read::<DeletedBody>(&text)?.deleted())
+        })
+        .await
     }
 
     async fn list_comments(
@@ -2719,6 +2916,13 @@ struct IssueBody {
     /// E4-9, D78: absent from an older server is none.
     #[serde(default)]
     blocked_by: Vec<String>,
+    /// E8-3: absent from an older server.
+    #[serde(default)]
+    reporter_id: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
     revision: u64,
     rank: String,
 }
@@ -2759,6 +2963,9 @@ impl IssueBody {
             sprint: self.sprint_id,
             version: self.version_id,
             blocked_by,
+            reporter: self.reporter_id.map(AccountId),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
             revision: self.revision,
             rank: self.rank,
         })
@@ -2767,6 +2974,313 @@ impl IssueBody {
 
 fn priority_text(priority: Priority) -> &'static str {
     priority.as_str()
+}
+
+#[derive(Deserialize)]
+struct SearchBody {
+    issue_ids: Vec<String>,
+    query: String,
+}
+
+impl SearchBody {
+    fn result(self) -> SearchResult {
+        SearchResult {
+            issue_ids: self.issue_ids.into_iter().map(IssueId).collect(),
+            query: self.query,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct FiltersBody {
+    filters: Vec<FilterBody>,
+}
+
+#[derive(Deserialize)]
+struct FilterBody {
+    filter_id: String,
+    name: String,
+    query: String,
+    columns: Vec<String>,
+    shared: bool,
+    owner_id: String,
+    revision: u64,
+}
+
+impl FilterBody {
+    fn filter(self) -> Result<SavedFilter, GatewayError> {
+        Ok(SavedFilter {
+            id: self.filter_id,
+            name: self.name,
+            query: self.query,
+            columns: self
+                .columns
+                .iter()
+                .map(|column| Column::parse(column).ok_or_else(unreadable))
+                .collect::<Result<_, _>>()?,
+            shared: self.shared,
+            owner: AccountId(self.owner_id),
+            revision: self.revision,
+        })
+    }
+}
+
+/// The body that saves a filter; with `revision`, over that one.
+fn filter_body(draft: &FilterDraft, revision: Option<u64>) -> String {
+    let columns: Vec<&str> = draft.columns.iter().map(|column| column.as_str()).collect();
+    let mut body = serde_json::json!({
+        "name": draft.name,
+        "query": draft.query,
+        "columns": columns,
+        "shared": draft.shared,
+    });
+    if let Some(revision) = revision {
+        body["revision"] = revision.into();
+    }
+    body.to_string()
+}
+
+fn identifiers(issues: &[IssueId]) -> Vec<&str> {
+    issues.iter().map(|issue| issue.0.as_str()).collect()
+}
+
+/// The body of a change of many issues (E8-4): what is not chosen is left
+/// out, and `null` empties a field.
+fn changes_body(issues: &[IssueId], change: &IssuesChange) -> String {
+    let mut fields = serde_json::Map::new();
+    if let Some(status) = &change.status {
+        fields.insert("status_id".to_owned(), status.0.as_str().into());
+    }
+    if let Some(assignee) = &change.assignee {
+        let assignee = assignee.as_ref().map(|account| account.0.as_str());
+        fields.insert("assignee_id".to_owned(), assignee.into());
+    }
+    if let Some(priority) = change.priority {
+        fields.insert("priority".to_owned(), priority.map(priority_text).into());
+    }
+    if let Some(sprint) = &change.sprint {
+        fields.insert("sprint_id".to_owned(), sprint.as_deref().into());
+    }
+    if let Some(version) = &change.version {
+        fields.insert("version_id".to_owned(), version.as_deref().into());
+    }
+    if !change.add_labels.is_empty() {
+        fields.insert("add_labels".to_owned(), change.add_labels.clone().into());
+    }
+    if !change.remove_labels.is_empty() {
+        let removed = change.remove_labels.clone();
+        fields.insert("remove_labels".to_owned(), removed.into());
+    }
+    serde_json::json!({ "issue_ids": identifiers(issues), "change": fields }).to_string()
+}
+
+#[derive(Deserialize)]
+struct RefusedBody {
+    issue_id: String,
+    code: String,
+}
+
+fn refused(failed: Vec<RefusedBody>) -> Vec<RefusedIssue> {
+    failed
+        .into_iter()
+        .map(|refused| RefusedIssue {
+            issue: IssueId(refused.issue_id),
+            code: refused.code,
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct ChangedBody {
+    issues: Vec<IssueBody>,
+    failed: Vec<RefusedBody>,
+}
+
+impl ChangedBody {
+    fn changed(self) -> Result<ChangedIssues, GatewayError> {
+        Ok(ChangedIssues {
+            issues: self
+                .issues
+                .into_iter()
+                .map(IssueBody::issue)
+                .collect::<Result<_, _>>()?,
+            failed: refused(self.failed),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct DeletedBody {
+    deleted: Vec<String>,
+    failed: Vec<RefusedBody>,
+}
+
+impl DeletedBody {
+    fn deleted(self) -> DeletedIssues {
+        DeletedIssues {
+            deleted: self.deleted.into_iter().map(IssueId).collect(),
+            failed: refused(self.failed),
+        }
+    }
+}
+
+/// A text written in the query of an address: every byte that is not
+/// unreserved (RFC 3986) is percent-encoded.
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn search_path(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    query: &str,
+    language: Language,
+) -> String {
+    project_path(
+        organization,
+        project,
+        &format!(
+            "/search?q={}&language={}",
+            percent_encoded(query),
+            language.tag()
+        ),
+    )
+}
+
+/// The address of the file of a query (E8-5), also for the desktop, which
+/// asks for it again to save it.
+pub(crate) fn export_url(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    query: &str,
+    language: Language,
+    separator: Separator,
+) -> String {
+    let path = export_path(organization, project, query, language, separator);
+    api_url(API_ORIGIN, &path)
+}
+
+fn export_path(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    query: &str,
+    language: Language,
+    separator: Separator,
+) -> String {
+    project_path(
+        organization,
+        project,
+        &format!(
+            "/export?q={}&language={}&separator={}",
+            percent_encoded(query),
+            language.tag(),
+            separator.as_str()
+        ),
+    )
+}
+
+fn import_path(
+    organization: &OrganizationId,
+    project: &ProjectId,
+    apply: bool,
+    create_statuses: bool,
+) -> String {
+    project_path(
+        organization,
+        project,
+        &format!("/import?apply={apply}&create_statuses={create_statuses}"),
+    )
+}
+
+/// Sends the file as it is and reads the answer with `decode`.
+async fn post_csv<T>(
+    path: &str,
+    content: &FileContent,
+    decode: impl FnOnce(String) -> Result<T, GatewayError>,
+) -> Result<T, GatewayError> {
+    let body = js_sys::Uint8Array::from(content.bytes());
+    let (text, request_id) = send_body("POST", path, Some(("text/csv", body.into()))).await?;
+    decode_answer(text, request_id, decode)
+}
+
+#[derive(Deserialize)]
+struct PreviewBody {
+    rows: u32,
+    ready: u32,
+    missing_statuses: Vec<String>,
+    can_create_statuses: bool,
+    unknown_people: Vec<String>,
+    unknown_sprints: Vec<String>,
+    unknown_versions: Vec<String>,
+    ignored_columns: Vec<String>,
+    problems: Vec<ProblemBody>,
+}
+
+#[derive(Deserialize)]
+struct ProblemBody {
+    row: u32,
+    code: String,
+}
+
+impl PreviewBody {
+    fn preview(self) -> ImportPreview {
+        ImportPreview {
+            rows: self.rows,
+            ready: self.ready,
+            missing_statuses: self.missing_statuses,
+            can_create_statuses: self.can_create_statuses,
+            unknown_people: self.unknown_people,
+            unknown_sprints: self.unknown_sprints,
+            unknown_versions: self.unknown_versions,
+            ignored_columns: self.ignored_columns,
+            problems: self
+                .problems
+                .into_iter()
+                .map(|problem| ImportProblem {
+                    row: problem.row,
+                    code: problem.code,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ReportBody {
+    created: u32,
+    failed: Vec<FailedRowBody>,
+}
+
+#[derive(Deserialize)]
+struct FailedRowBody {
+    row: u32,
+    code: String,
+    created: bool,
+}
+
+impl ReportBody {
+    fn report(self) -> ImportReport {
+        ImportReport {
+            created: self.created,
+            failed: self
+                .failed
+                .into_iter()
+                .map(|failed| ImportFailure {
+                    row: failed.row,
+                    code: failed.code,
+                    created: failed.created,
+                })
+                .collect(),
+        }
+    }
 }
 
 fn issue_type_text(issue_type: IssueType) -> &'static str {
@@ -2847,6 +3361,207 @@ mod tests {
         assert_eq!(
             error_of(r#"{"error":{"code":"username_taken"}}"#, 409, None).code(),
             Some("unreadable_response")
+        );
+    }
+
+    #[test]
+    fn a_query_error_says_where_it_is() {
+        let body = r#"{"status":422,"code":"query_unknown_field","position":4,"term":"prio"}"#;
+        assert_eq!(
+            error_of(body, 422, None),
+            GatewayError::refused(422, "query_unknown_field").at(Some(4), Some("prio".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_query_of_a_search_is_percent_encoded() {
+        assert_eq!(percent_encoded("a b&c=d#é~"), "a%20b%26c%3Dd%23%C3%A9~");
+        let organization = OrganizationId("o".to_owned());
+        let project = ProjectId("p".to_owned());
+        assert_eq!(
+            search_path(&organization, &project, "tipo = error", Language::English),
+            "/organizations/o/projects/p/search?q=tipo%20%3D%20error&language=en"
+        );
+    }
+
+    #[test]
+    fn an_export_asks_for_the_query_its_words_and_its_separator() {
+        let organization = OrganizationId("o".to_owned());
+        let project = ProjectId("p".to_owned());
+        assert_eq!(
+            export_path(
+                &organization,
+                &project,
+                "tipo = error",
+                Language::Spanish,
+                Separator::Semicolon
+            ),
+            "/organizations/o/projects/p/export?q=tipo%20%3D%20error&language=es&separator=semicolon"
+        );
+        assert_eq!(
+            export_url(
+                &organization,
+                &project,
+                "",
+                Language::English,
+                Separator::Comma
+            ),
+            "/api/v1/organizations/o/projects/p/export?q=&language=en&separator=comma"
+        );
+    }
+
+    #[test]
+    fn an_import_says_whether_it_applies_and_creates_statuses() {
+        let organization = OrganizationId("o".to_owned());
+        let project = ProjectId("p".to_owned());
+        assert_eq!(
+            import_path(&organization, &project, false, true),
+            "/organizations/o/projects/p/import?apply=false&create_statuses=true"
+        );
+        assert_eq!(
+            import_path(&organization, &project, true, false),
+            "/organizations/o/projects/p/import?apply=true&create_statuses=false"
+        );
+    }
+
+    #[test]
+    fn a_look_at_a_file_is_read() {
+        let body = r#"{"rows":3,"ready":2,"missing_statuses":["Revisión"],
+            "can_create_statuses":true,"unknown_people":["ana"],
+            "unknown_sprints":["Sprint 0"],"unknown_versions":["0.9"],
+            "ignored_columns":["Watchers"],
+            "problems":[{"row":4,"code":"issue_title_missing"}]}"#;
+        let text = |text: &str| vec![text.to_owned()];
+        assert_eq!(
+            read::<PreviewBody>(body).map(PreviewBody::preview),
+            Ok(ImportPreview {
+                rows: 3,
+                ready: 2,
+                missing_statuses: text("Revisión"),
+                can_create_statuses: true,
+                unknown_people: text("ana"),
+                unknown_sprints: text("Sprint 0"),
+                unknown_versions: text("0.9"),
+                ignored_columns: text("Watchers"),
+                problems: vec![ImportProblem {
+                    row: 4,
+                    code: "issue_title_missing".to_owned(),
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn an_import_says_which_rows_failed_and_which_were_created_in_part() {
+        let body = r#"{"created":2,"failed":[{"row":4,"code":"refused","created":true}]}"#;
+        assert_eq!(
+            read::<ReportBody>(body).map(ReportBody::report),
+            Ok(ImportReport {
+                created: 2,
+                failed: vec![ImportFailure {
+                    row: 4,
+                    code: "refused".to_owned(),
+                    created: true,
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn a_search_and_the_filters_are_read() {
+        let found = read::<SearchBody>(r#"{"issue_ids":["b","a"],"query":"tipo = error"}"#)
+            .map(SearchBody::result);
+        assert_eq!(
+            found,
+            Ok(SearchResult {
+                issue_ids: vec![IssueId("b".to_owned()), IssueId("a".to_owned())],
+                query: "tipo = error".to_owned(),
+            })
+        );
+        let body = r#"{"filter_id":"f","name":"Errores","query":"tipo = error",
+            "columns":["key","updated"],"shared":true,"owner_id":"u","revision":3}"#;
+        let filter = read::<FilterBody>(body).and_then(FilterBody::filter);
+        assert_eq!(
+            filter,
+            Ok(SavedFilter {
+                id: "f".to_owned(),
+                name: "Errores".to_owned(),
+                query: "tipo = error".to_owned(),
+                columns: vec![Column::Key, Column::Updated],
+                shared: true,
+                owner: AccountId("u".to_owned()),
+                revision: 3,
+            })
+        );
+        let unknown = body.replace("updated", "colour");
+        assert_eq!(
+            read::<FilterBody>(&unknown).and_then(FilterBody::filter),
+            Err(unreadable())
+        );
+    }
+
+    #[test]
+    fn a_change_of_many_sends_only_what_is_chosen_and_null_to_empty() {
+        let issues = [IssueId("a".to_owned()), IssueId("b".to_owned())];
+        let change = IssuesChange {
+            assignee: Some(None),
+            priority: Some(Some(Priority::High)),
+            remove_labels: vec!["vieja".to_owned()],
+            ..IssuesChange::default()
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&changes_body(&issues, &change)).ok(),
+            Some(serde_json::json!({
+                "issue_ids": ["a", "b"],
+                "change": {
+                    "assignee_id": null,
+                    "priority": "high",
+                    "remove_labels": ["vieja"],
+                },
+            }))
+        );
+    }
+
+    #[test]
+    fn a_filter_is_sent_with_its_revision_only_when_saved_over() {
+        let draft = FilterDraft {
+            name: "Errores".to_owned(),
+            query: "tipo = error".to_owned(),
+            columns: vec![Column::Key],
+            shared: false,
+        };
+        let sent = |revision| {
+            serde_json::from_str::<serde_json::Value>(&filter_body(&draft, revision)).ok()
+        };
+        let new = serde_json::json!({
+            "name": "Errores",
+            "query": "tipo = error",
+            "columns": ["key"],
+            "shared": false,
+        });
+        let mut over = new.clone();
+        over["revision"] = 2.into();
+        assert_eq!(sent(None), Some(new));
+        assert_eq!(sent(Some(2)), Some(over));
+    }
+
+    #[test]
+    fn an_issue_says_who_reported_it_and_when_if_the_server_does() {
+        let body = r#"{"issue_id":"i","key":"PC-1","number":1,"type":"task","title":"T",
+            "status_id":"s","parent_id":null,"assignee_id":null,"priority":null,"points":null,
+            "start_date":null,"due_date":null,"revision":1,"rank":"i",
+            "reporter_id":"u","created_at":"2026-12-24T10:00:00Z",
+            "updated_at":"2026-12-25T10:00:00Z"}"#;
+        let said = read::<IssueBody>(body)
+            .and_then(IssueBody::issue)
+            .map(|issue| (issue.reporter, issue.created_at, issue.updated_at));
+        assert_eq!(
+            said,
+            Ok((
+                Some(AccountId("u".to_owned())),
+                Some("2026-12-24T10:00:00Z".to_owned()),
+                Some("2026-12-25T10:00:00Z".to_owned()),
+            ))
         );
     }
 

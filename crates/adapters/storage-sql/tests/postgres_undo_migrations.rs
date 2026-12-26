@@ -1,5 +1,5 @@
 //! Undoing migrations on PostgreSQL: each one with a script
-//! (`0047_project_rules`, `0046_versions`, `0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
+//! (`0048_saved_filters`, `0047_project_rules`, `0046_versions`, `0045_project_template`, `0044_attachment`, `0043_ai_provider`, `0042_project_plugin_off`, `0041_issue_dependency`, `0040_ai`, `0039_email`, `0038_github`, `0037_access_token`, `0036_notification`, `0035_plugin_choice`, `0034_project_keys`,
 //! `0033_ordered_dates`, `0032_local_account`, `0031_issue_closed_sprint`,
 //! `0030_issue_sprint`,
 //! `0029_issue_rank`, `0028_one_active_sprint`, `0027_sprints`,
@@ -49,8 +49,10 @@ const ATTACHMENT: i64 = 44;
 const PROJECT_TEMPLATE: i64 = 45;
 const VERSIONS: i64 = 46;
 const PROJECT_RULES: i64 = 47;
+const SAVED_FILTERS: i64 = 48;
 /// The migrations with a script that undoes them, the latest first.
-const UNDOABLE: [i64; 27] = [
+const UNDOABLE: [i64; 28] = [
+    SAVED_FILTERS,
     PROJECT_RULES,
     VERSIONS,
     PROJECT_TEMPLATE,
@@ -302,7 +304,7 @@ async fn the_release_before_opens_it_and_the_issues_stay() {
 
     // The current release migrates it again: the fields come back empty.
     PostgresStorage::connect(&url).await.unwrap().close().await;
-    assert_eq!(latest(&pool).await, PROJECT_RULES);
+    assert_eq!(latest(&pool).await, SAVED_FILTERS);
     let priority: Option<String> =
         sqlx::query_scalar("SELECT priority FROM issue WHERE id = $1::uuid")
             .bind(ISSUE)
@@ -332,9 +334,12 @@ async fn only_the_latest_migration_with_a_script_is_undone() {
         PostgresStorage::undo_migration(&url, ISSUE_FIELDS).await,
         Err(UndoMigrationError::NotTheLatest {
             version: ISSUE_FIELDS,
-            latest: PROJECT_RULES
+            latest: SAVED_FILTERS
         })
     );
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();
@@ -413,18 +418,21 @@ async fn nothing_is_undone_while_anything_uses_the_database() {
     // Any other connection, not only a server: here, a plain pool, as an
     // older server or a console would have.
     sqlx::query("SELECT 1").execute(&other).await.unwrap();
-    match PostgresStorage::undo_migration(&url, PROJECT_RULES).await {
+    match PostgresStorage::undo_migration(&url, SAVED_FILTERS).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     other.close().await;
     // A server connected to the database, as `ceiba-server` connects.
     let server = PostgresStorage::connect(&url).await.unwrap();
-    match PostgresStorage::undo_migration(&url, PROJECT_RULES).await {
+    match PostgresStorage::undo_migration(&url, SAVED_FILTERS).await {
         Err(UndoMigrationError::InUse { connections }) => assert!(connections > 0),
         result => panic!("expected the database in use, got {result:?}"),
     }
     server.close().await;
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();
@@ -527,6 +535,9 @@ async fn undoing_the_deletions_drops_the_deleted_issues() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();
@@ -663,6 +674,9 @@ async fn undoing_the_watchers_and_migrating_again_brings_them_back() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();
@@ -833,6 +847,9 @@ async fn undoing_the_dependencies_and_the_versions_puts_their_history_aside() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();
@@ -903,6 +920,9 @@ async fn undoing_the_providers_keeps_only_the_keys_of_claude() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();
@@ -957,6 +977,9 @@ async fn undoing_the_templates_keeps_the_projects() {
     }
     pool.close().await;
 
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();
@@ -1041,6 +1064,9 @@ async fn undoing_the_rules_leaves_one_active_sprint() {
     }
     before.close().await;
 
+    PostgresStorage::undo_migration(&url, SAVED_FILTERS)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, PROJECT_RULES)
         .await
         .unwrap();

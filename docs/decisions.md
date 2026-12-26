@@ -33,7 +33,7 @@ Date of this round: November 10, 2026.
 ## D5 · SQLite in local mode, PostgreSQL on the server
 
 - **Decision:** desktop local mode stores data in a SQLite file. The server uses PostgreSQL, both self-hosted and in the cloud. Both share the same logical schema.
-- **Why:** SQLite needs no installation and provides transactions and referential integrity; PostgreSQL supports a team's concurrent use. Two SQL engines allow a single search translator.
+- **Why:** SQLite needs no installation and provides transactions and referential integrity; PostgreSQL supports a team's concurrent use. Two SQL engines allow a single search translator (in the end the search is not translated to SQL, D87).
 - **Discarded:** JSON files for local mode (the original story E13-1), because of doubts about integrity and because it would force a second, in-memory search engine.
 - **Open:** other engines would be added as new adapters.
 
@@ -1658,7 +1658,47 @@ Date of this round: November 10, 2026.
 - **Scenarios and tests:** `E2-6-reglas-del-proyecto.feature` (projects and interface), `E2-6-reglas-de-planificacion.feature`, `E2-6-eliminar-con-subtareas.feature`, `E2-6-api-de-reglas.feature`, the contracts of the repositories in memory and in both engines, the undoing of the migration, and the browser walk `rules.js`.
 - **Out:** the progress of the epics, rules for the whole organization, and a board with the issues of several sprints together.
 
+## D87 · Search, saved filters and the list (E8-1 to E8-3)
+
+- **Decision (2026-12-25):** each project has a list of its issues that is searched with a query language in the manner of JQL, with its queries saved as filters and its columns chosen. It lives in a new module, `search` (`ceiba-search`), and always looks in one project: whoever has `ViewProject` searches in it, also with read-only access.
+- **The language:** conditions `field operator value` joined with `AND`, `OR`, `NOT` and parentheses, and `ORDER BY`. The words of Spanish and English are always accepted, mixed too (`asignado = yo() ORDER BY vencimiento`), without telling apart capitals or accents. It has the functions `currentUser()`, `activeSprint()` and `today()`, which can be moved by days or weeks. The whole grammar is in `docs/domain.md`.
+- **Two differences with Jira:** `!=`, `NOT IN` and `!~` are the exact negation of their positive, so an issue with nobody assigned does come out in `assignee != luis`; and what is empty always goes last when sorting.
+- **A name the project does not have is an error,** not an empty answer: it is nearly always a typing mistake. It is found when running the query and not when reading it, so a filter does not break when a sprint is renamed; it says so when it is opened.
+- **The query is run by the domain, not by SQL.** It changes what D5 and the architecture foresaw, a translator to SQL. The board already reads every issue of a project; the same query has to give the same answer in both engines, and SQLite does not turn `Á` into lower case; and it is a single piece without a dialect or anything to inject. The cost is reading the whole project in each search: with 5000 issues of long descriptions and a query of a hundred conditions, the evaluation takes 0.3 s. If one day a project does not fit, the translation goes behind the same port (`SearchableIssues`).
+- **Limits:** 2000 characters, 100 conditions, 100 values in the lists, 20 nested parentheses and 5 fields to sort by, checked while reading. No text can exhaust the server.
+- **What is stored is the tree,** as its canonical text in English, and each person reads it in their language. Whoever types a query sees it rewritten in its canonical form.
+- **Saved filters:** a name, a query, its columns, and whether it is shared. A private one does not exist for anyone else, not even an admin. Whoever may write issues shares it; only its owner edits it; its owner deletes it and, if it is shared, also whoever has `ConfigureProject`. Up to 100 for each person and project. Its events (`FilterSaved`, `FilterEdited`, `FilterDeleted`) carry neither the name nor the query.
+- **API:** `GET …/projects/{project}/search?q=&language=` and `…/filters` (`GET`, `POST`, and `PUT` and `DELETE` with its identifier). The errors of a query say the position and the word where they are.
+- **Migration `0048_saved_filters`:** the table `saved_filter`. Undoing it loses the filters.
+- **Scenarios:** `E8-1-*.feature`, `E8-2-*.feature` and `E8-3-vista-de-lista.feature` in `search`, `http` and `ui`.
+
+## D88 · Changing and deleting many issues at once (E8-4)
+
+- **Decision (2026-12-25):** up to 200 issues of a project are changed or deleted in one request. It is not a new operation on the issues but the one of each issue applied many times: `ChangeIssues` and `DeleteIssues`, in the `issues` module, call `EditIssue`, `TransitionIssue` and `DeleteIssue`, so their rules, events, history and notices are the same. That is why it lives there and not in `search`.
+- **What is changed:** status, assignee, priority, sprint, version, and labels to add or remove. Only what was chosen; the rest of each issue is kept as it is at that moment.
+- **Not all or nothing:** each issue ends done, or refused with the code it would have on its own, and the answer says which ones and why. An epic among fifty tasks does not prevent giving a sprint to the other forty-nine.
+- **If someone changes an issue meanwhile,** it is read and tried once more; nothing of the other person is overwritten.
+- **Status and other fields at once:** the rest is checked before moving, so a refused change does not leave the issue moved. They are two separate saves: if what was checked changes between them (the sprint is closed, for example), the issue is left moved and is told as refused.
+- **Deleting** goes from the subtasks to the epics, so a parent chosen with all its children is deleted. One that keeps children that were not chosen is refused, also with the rule `delete_with_subtasks` (D86): nothing that was not chosen is ever deleted.
+- **Permission:** `DeleteIssues`, whose row in the table already said «and bulk changes».
+- **The limit of writes (D51)** is not avoided with it: a request spends one write for every 10 issues, so 200 cost 20 of the 120 of each minute.
+- **API:** `POST /organizations/{org}/projects/{project}/issues/changes` with `issue_ids` and `change` (a missing field is not changed, `null` empties it), and `POST …/issues/deletions` with `issue_ids`. Codes: `no_issues`, `too_many_issues` and `no_change` (422).
+- **Scenarios:** `E8-4-cambios-en-bloque.feature` (issues) and `E8-4-api-de-cambios-en-bloque.feature` (API). No migration.
+
+## D89 · Exporting and importing CSV (E8-5)
+
+- **Decision (2026-12-25):** the issues of a query are exported as a CSV file, and a CSV file, ours or Jira's, is imported into a project. The format is read and written by the domain of `search`, without a new dependency.
+- **Exporting** is for whoever has `ExportData`, which is every role: the issues of the query, in its order, with 18 fixed columns, in Spanish or English and separated by commas or by semicolons, which is what Excel expects where the comma is the decimal sign.
+- **No cell runs as a formula.** A spreadsheet runs what starts with `=`, `+`, `-` or `@`, so those cells get a `'` in front. The same goes for each piece of a cell after a comma, a semicolon, a tab or a line break: a file opened with another separator than its own would split the cell there. When importing one of our files the marks are taken off, so everything comes back as it was; from other files only the first one is, as the others may be part of the text.
+- **An import only creates.** It never changes an issue that exists, so importing the same file twice makes copies. It needs `ImportData`. Each issue goes through the use cases that create, edit and move it (`CreateIssue`, `EditIssue`, `TransitionIssue`), so its rules, permissions, events and history are the same; whoever imports is the reporter.
+- **Looking first:** the same request without `apply` creates nothing and says how many rows are ready, which ones are not and why, which statuses are missing, and which people, sprints, versions and columns would be left out. The interface always shows it before importing.
+- **Not all or nothing:** each row ends created or refused with a code, and one created without all it asked for says so. A row whose parent was refused is refused too. If the storage fails, the import stops there and what was created stays.
+- **Statuses:** those that are missing are only created if it is asked for and whoever imports has `ConfigureProject`; otherwise, those issues start in the first status.
+- **What is left out:** people who are not in the project, sprints that are closed or do not exist, and versions that are released or do not exist. The issue is created without them and looking says which ones. They are not created nor filled in, because a CSV has no history: putting an issue in a closed sprint would change what that sprint delivered without anything saying when.
+- **Limits:** 5 MiB, 500 rows, 1000 columns and 48 KiB for each description, since a longer one could not be edited later: a request to edit carries it whole and admits 64 KiB. The limit of writes (D51) is not avoided: importing spends one for every 10 rows, asked for before creating anything.
+- **API:** `GET …/projects/{project}/export?q=&language=&separator=` and `POST …/projects/{project}/import?apply=&create_statuses=`, with the file as the body. Codes: `csv_empty`, `csv_unreadable`, `csv_no_title_column` and `csv_too_many_rows` (422), and `payload_too_large` (413). Nothing of the file goes into the logs or into the errors. In the desktop, whose window has no downloads of its own, the exported file is kept as an attached one is (D82).
+- **Scenarios:** `E8-5-exportar-csv.feature` and `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) and `E8-5-csv.feature` (interface), and the browser walk `search.js`. No migration.
+
 ## Undecided
 
-- JQL grammar and its keywords in Spanish.
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

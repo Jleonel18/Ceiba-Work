@@ -47,6 +47,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S16 · Las reglas de cada proyecto**: E2-6 (hecha, D86): varios sprints a la vez, qué pasa con las subtareas de una tarea borrada y si se publica con tareas abiertas.
 
+**S17 · Encontrar y cambiar en bloque**: E8-1, E8-2 y E8-3 (hechas, D87): buscar con un lenguaje de consultas, los filtros guardados y la lista con sus columnas. E8-4 (hecha, D88): cambiar o borrar muchas tareas a la vez. Y E8-5 (hecha, D89): exportar e importar CSV.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -135,11 +137,11 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 
 | ID   | Sprint | Historia                                                                                                                                      | Hecha |
 | ---- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E8-1 | —      | Como **usuario**, quiero buscar con un lenguaje tipo JQL, en español o en inglés, con ORDER BY.                                               |       |
-| E8-2 | —      | Como **usuario**, quiero guardar filtros y compartirlos con el equipo.                                                                        |       |
-| E8-3 | —      | Como **usuario**, quiero una vista de lista en la que pueda elegir las columnas.                                                              |       |
-| E8-4 | —      | Como **miembro**, quiero cambiar o borrar muchas tareas a la vez.                                                                             |       |
-| E8-5 | —      | Como **miembro**, quiero exportar e importar CSV, también los de Jira; los estados que no existan solo los puede crear un admin del proyecto. |       |
+| E8-1 | S17    | Como **usuario**, quiero buscar con un lenguaje tipo JQL, en español o en inglés, con ORDER BY.                                               | ✅    |
+| E8-2 | S17    | Como **usuario**, quiero guardar filtros y compartirlos con el equipo.                                                                        | ✅    |
+| E8-3 | S17    | Como **usuario**, quiero una vista de lista en la que pueda elegir las columnas.                                                              | ✅    |
+| E8-4 | S17    | Como **miembro**, quiero cambiar o borrar muchas tareas a la vez.                                                                             | ✅    |
+| E8-5 | S17    | Como **miembro**, quiero exportar e importar CSV, también los de Jira; los estados que no existan solo los puede crear un admin del proyecto. | ✅    |
 
 ### E9 · Avisos
 

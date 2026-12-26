@@ -11,11 +11,11 @@ use crate::application::ports::{
     SavedUnwatch, SavedWatch, StorageError,
 };
 use crate::domain::{
-    AccountId, Attachment, AttachmentId, Blockers, Comment, Dependency, Issue, IssueDeletion,
-    IssueDraft, IssueEvent, IssueId, IssueNumber, IssueTransition, MAX_ATTACHMENTS, NeighbourFacts,
-    Placement, ProjectId, Rank, RankViolation, RetireAnswer, RetirementMark, SprintId,
-    SprintRelease, StatusId, StatusRetirement, VersionId, VersionRelease, Watcher, rank_for,
-    waits_in_circle,
+    AccountId, Attachment, AttachmentId, Blockers, Comment, Creation, Dependency, Issue,
+    IssueDeletion, IssueDraft, IssueEdit, IssueEvent, IssueId, IssueNumber, IssueTransition,
+    MAX_ATTACHMENTS, NeighbourFacts, Placement, ProjectId, Rank, RankViolation, RetireAnswer,
+    RetirementMark, SprintId, SprintRelease, Status, StatusId, StatusRetirement, VersionId,
+    VersionRelease, Watcher, rank_for, waits_in_circle,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -57,6 +57,12 @@ struct State {
     closed_sprints: HashSet<SprintId>,
     /// The versions recorded as released (E7-1, D84).
     released_versions: HashSet<VersionId>,
+    /// The titles someone else gives to an issue while an edit of it is
+    /// being saved, one per save (E8-4).
+    retitles: Vec<(IssueId, String)>,
+    /// The statuses someone else moves an issue to while a move of it is
+    /// being saved, one per save (E8-4).
+    moves: Vec<(IssueId, StatusId)>,
 }
 
 impl State {
@@ -83,6 +89,77 @@ impl State {
     }
 
     /// Whether `parent` is an issue of the project that is seen (D48).
+    /// Applies the next title someone else gives to `issue`, if any.
+    fn apply_retitle(&mut self, issue: IssueId) -> Result<(), StorageError> {
+        let Some(next) = self.retitles.iter().position(|(id, _)| *id == issue) else {
+            return Ok(());
+        };
+        let (_, title) = self.retitles.remove(next);
+        let Some(index) = self.issues.iter().position(|stored| stored.id() == issue) else {
+            return Ok(());
+        };
+        let stored = &self.issues[index];
+        let parent = stored.parent_id().and_then(|parent| self.seen(parent));
+        let labels: Vec<String> = stored.labels().iter().map(ToString::to_string).collect();
+        let start_date = stored.start_date().map(|date| date.to_string());
+        let due_date = stored.due_date().map(|date| date.to_string());
+        let edited = stored
+            .edit(
+                IssueEdit {
+                    title: &title,
+                    description: stored.description(),
+                    assignee: stored.assignee_id(),
+                    priority: stored.priority(),
+                    points: stored.points().map(|points| points.get()),
+                    parent,
+                    labels: &labels,
+                    start_date: start_date.as_deref(),
+                    due_date: due_date.as_deref(),
+                    sprint: stored.sprint_id(),
+                    version: stored.version_id(),
+                    blockers: None,
+                },
+                stored.updated_at(),
+            )
+            .map_err(|violation| StorageError {
+                message: format!("could not retitle an issue: {violation:?}"),
+            })?;
+        self.issues[index] = edited.issue;
+        Ok(())
+    }
+
+    /// Applies the next move someone else makes of `issue`, if any.
+    fn apply_move(&mut self, issue: IssueId) {
+        let Some(next) = self.moves.iter().position(|(id, _)| *id == issue) else {
+            return;
+        };
+        let (_, to) = self.moves.remove(next);
+        let Some(index) = self.issues.iter().position(|stored| stored.id() == issue) else {
+            return;
+        };
+        let stored = &self.issues[index];
+        let status = |id| Status {
+            id,
+            name: String::new(),
+        };
+        let moved = stored
+            .transition(
+                &status(stored.status_id()),
+                &status(to),
+                Placement::Keep,
+                Creation {
+                    event_id: Id::NIL,
+                    actor: stored.reporter_id(),
+                    now: stored.updated_at(),
+                },
+                Id::NIL,
+            )
+            .and_then(|transition| transition.applied_to(stored, None));
+        if let Some((moved, _)) = moved {
+            self.issues[index] = moved;
+        }
+    }
+
     /// Every issue that waits for another.
     fn dependencies(&self) -> Vec<Dependency> {
         self.issues
@@ -153,6 +230,18 @@ impl InMemoryIssueRepository {
         }
         state.issues.push(issue);
         Ok(())
+    }
+
+    /// Someone else gives the issue this title while its next edit is being
+    /// saved, after it was read: that edit finds it changed.
+    pub fn retitle_before_next_edit(&self, issue: IssueId, title: &str) {
+        self.state().retitles.push((issue, title.to_owned()));
+    }
+
+    /// Someone else moves the issue to this status while its next move is
+    /// being saved, after it was read.
+    pub fn move_before_next_move(&self, issue: IssueId, status: StatusId) {
+        self.state().moves.push((issue, status));
     }
 
     /// Whether the issue was deleted (D48).
@@ -360,6 +449,7 @@ impl IssueRepository for InMemoryIssueRepository {
         // One lock for the revision, the issue and its events: one
         // transaction (E4-2).
         let mut state = self.state();
+        state.apply_retitle(issue.id())?;
         let Some(stored) = state.seen(issue.id()) else {
             return Ok(SavedEdit::Stale);
         };
@@ -426,6 +516,7 @@ impl IssueRepository for InMemoryIssueRepository {
         // its event: one transaction, never at the same time as a
         // retirement (D47).
         let mut state = self.state();
+        state.apply_move(transition.issue_id());
         let project = transition.project_id();
         let refused = transition.changes_status()
             && state

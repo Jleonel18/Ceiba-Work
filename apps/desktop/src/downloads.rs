@@ -1,4 +1,5 @@
-//! Keeping a file attached to an issue (E4-6, D82). A browser would save
+//! Keeping a file attached to an issue (E4-6, D82) or exported from a
+//! project (E8-5, D89). A browser would save
 //! what the server says is to be downloaded; the window has no downloads of
 //! its own, so the desktop asks the local API for the file and the person
 //! chooses where it goes.
