@@ -1,3 +1,7 @@
+// On Windows, a program with a window and no console besides it (E13-6). While
+// developing, the console shows the logs.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod backup_menu;
 mod save_file;
 

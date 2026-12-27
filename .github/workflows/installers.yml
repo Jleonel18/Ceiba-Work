@@ -173,7 +173,8 @@ jobs:
       - name: The .rpm installs on Fedora, with everything it needs
         if: runner.os == 'Linux'
         run: |
-          docker run --rm -v "$PWD/installers:/installers:ro" fedora:latest sh -c             'dnf install -y -q /installers/*.rpm && ldd /usr/bin/ceiba-desktop > /tmp/needs && ! grep "not found" /tmp/needs'
+          docker run --rm -v "$PWD/installers:/installers:ro" fedora:latest sh -c \
+            'dnf install -y -q /installers/*.rpm && ldd /usr/bin/ceiba-desktop > /tmp/needs && ! grep "not found" /tmp/needs'
 
       # The scenarios of E13-6 against what was installed.
       - name: It opens and works
