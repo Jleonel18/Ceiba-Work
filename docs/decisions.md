@@ -1724,6 +1724,25 @@ Date of this round: November 10, 2026.
 - **Rules to build it:** the token goes through the input, never in the arguments or the environment; each question has a time limit and an answer of limited size; and a program only runs if its signature is Ceiba's and matches the version of the application (E11-6, E11-8).
 - **What it needs first:** a place to download them from, with one program for each operating system, and a key to sign them. Today no version of the desktop is published (E13-6). To be checked: that the window does the download, since it already has the HTTPS of the system, so that the application does not carry another.
 
+## D92 · The installers of the desktop (E13-6)
+
+- **Decision (2026-12-27):** GitHub Actions builds the installers on each system, installs them right there and tests the installed application, not the one just compiled ([`installers.yml`](../.github/workflows/installers.yml)). With a `v<version>` tag, and only if all of them pass, it leaves them in a draft of the release on GitHub, with their SHA-256 checksums. A person publishes it.
+- **What is installed:**
+
+  | System                | Installer      | Weight  |
+  | --------------------- | -------------- | ------- |
+  | macOS (Apple Silicon) | `.dmg`         | 10.5 MB |
+  | macOS (Intel)         | `.dmg`         | 11.1 MB |
+  | Windows               | `-setup.exe`   | 6.9 MB  |
+  | Linux                 | `.deb`, `.rpm` | 9.7 MB  |
+
+- **Discarded:** AppImage, which carries the browser of the system inside and goes over 70 MB, far above the 15 of D4. On Windows, the installer does not ask for administrator rights, speaks Spanish or English depending on the system, and downloads WebView2 only if it is missing: Windows 10 and 11 already bring it.
+- **Not signed yet,** so macOS and Windows warn that they do not know who made it. On macOS it carries a signature that is nobody's, because without any a computer with Apple Silicon says that the application is damaged. The signing of macOS is already prepared in the workflow, untested, and is turned on by saving the secrets it lists; they are read only with a tag. The one of Windows depends on which service it is done with.
+- **On Windows,** the application opened a console as well: now it is a program with a window. Its logs still reach whoever starts it with the error output redirected.
+- **Scenarios:** `E13-6-instalar-el-escritorio.feature`, in `apps/desktop`. They need the application installed (`CEIBA_TEST_INSTALLED_APP` and `CEIBA_TEST_INSTALLERS`); without it they are skipped with a warning, like the PostgreSQL tests.
+- **Closes from D63** the packaging in CI.
+- **Missing to close E13-6:** the signatures, which need an Apple developer account and a certificate for Windows; the final icon; and walking through the application by hand on Windows and Linux (CONTRIBUTING, «The desktop, by hand»).
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

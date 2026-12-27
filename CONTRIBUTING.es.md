@@ -202,17 +202,25 @@ La aplicación de escritorio (`apps/desktop`, D63) lee la interfaz del disco al 
 cargo run -p ceiba-desktop
 ```
 
-El instalador lleva la interfaz como recurso, que se añade solo al empaquetar (`apps/desktop/tauri.bundle.conf.json`), así que compilar el workspace nunca necesita `apps/web/dist`. En macOS, genera el DMG sin firmar con la [CLI de Tauri](https://v2.tauri.app/reference/cli/):
+El instalador lleva la interfaz como recurso, que se añade solo al empaquetar (`apps/desktop/tauri.bundle.conf.json`), así que compilar el workspace nunca necesita `apps/web/dist`. Se genera con la [CLI de Tauri](https://v2.tauri.app/reference/cli/), cada uno en su sistema: `dmg` en macOS, `nsis` en Windows y `deb,rpm` en Linux:
 
 ```bash
 (cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)
 ```
 
+GitHub Actions los genera, los instala y los prueba en los tres sistemas en cada push que cambia `apps/desktop` ([`installers.yml`](.github/workflows/installers.yml), D92), y los deja en los artefactos de la ejecución. Para probar uno ya instalado en tu equipo, en Linux:
+
+```bash
+CEIBA_TEST_INSTALLED_APP=/usr/bin/ceiba-desktop CEIBA_TEST_INSTALLERS=target/release/bundle/deb cargo test -p ceiba-desktop --test installed
+```
+
+Para publicar una versión, sube antes la `version` del `Cargo.toml` raíz y crea en `main` la etiqueta `v<versión>`: los instaladores quedan en un borrador de la versión en GitHub, que publica una persona.
+
 ## El escritorio, a mano
 
-Instala el DMG de macOS generado (o el instalador de tu sistema) y comprueba lo siguiente:
+Instala el instalador de tu sistema y comprueba lo siguiente:
 
-1. **Instalación y apertura.** Copia la aplicación del instalador a la carpeta habitual de aplicaciones y ábrela. En macOS la aplicación no está firmada, así que la primera vez Gatekeeper la rechaza: ábrela con clic derecho → Abrir, o permítela en Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente. Resultado esperado: aparece la ventana del escritorio sin pedir la dirección de un servidor ni iniciar sesión.
+1. **Instalación y apertura.** Copia la aplicación del instalador a la carpeta habitual de aplicaciones y ábrela. En macOS la aplicación no está firmada, así que la primera vez Gatekeeper la rechaza: ábrela con clic derecho → Abrir, o permítela en Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente. En Windows, SmartScreen avisa: Más información → Ejecutar de todas formas. Resultado esperado: aparece la ventana del escritorio sin pedir la dirección de un servidor ni iniciar sesión.
 2. **Primer arranque.** Escribe un nombre de organización y un nombre de usuario. Resultado esperado: se abre el espacio local y aparece la lista vacía de proyectos; no se piden correo, contraseña ni configuración de cuenta.
 3. **Trabajo en un proyecto.** Crea un proyecto Scrum, dos tareas y un sprint; planifica una tarea, inicia el sprint y arrastra su tarjeta a «En curso». Resultado esperado: aparecen el proyecto, las tareas y el sprint, y la tarjeta queda en la columna de destino.
 4. **Idioma.** Cambia el idioma de la interfaz. Resultado esperado: cambian los textos sin perder el proyecto abierto ni sus datos.

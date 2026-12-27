@@ -25,7 +25,7 @@ The MVP includes the team's full journey on the server from the browser (S1–S6
 | S6     | Board and backlog         | E5-4, E6-4, E13-3 (closing) (done)                                            | E6-4 includes ordering the backlog. The epics panel comes after the MVP. When this sprint closes, the server MVP is complete. E13-3 closes with the MVP journey tested end to end, in the API and in the browser (D58).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | S7     | Local mode                | E13-1 (done)                                                                        | Desktop with Tauri 2 on SQLite, with the same screens. The desktop runs the server's API inside, reached through a Tauri custom protocol, with a local account that does not sign in (D63). Six parts: the local account, the local mode of the HTTP adapter, the shared wiring, `apps/desktop`, the interface in local mode, and the closing journey and measurements. It closes with the walk-through by hand on macOS; those on Linux and Windows are pending before distribution, together with measuring the cold start after restarting the system (D63). The protocol diagnostic page (`apps/desktop/probe`) was removed when E13-1 closed. The connected desktop (E13-2) and uploading a local project (E2-5) stay out of the MVP.                              |
 
-The complete MVP (S1–S7) was released as version [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) on December 15, 2026, deployed on the server from `main`. The desktop has no installers yet: before distributing it, the walk-throughs by hand on Linux and Windows, signing and notarizing the macOS app, packaging in CI, the final icon and measuring the cold start after a restart are still pending (D63).
+The complete MVP (S1–S7) was released as version [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) on December 15, 2026, deployed on the server from `main`. The desktop has no published installers yet: GitHub Actions already builds and tests them on the three systems (E13-6, D92). Before distributing it, the walk-throughs by hand on Linux and Windows, signing the macOS and Windows apps, the final icon and measuring the cold start after a restart are still pending (D63).
 
 After the MVP: the stories marked “—”, the parts left out, and epic E19 (logs and errors).
 
@@ -49,7 +49,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S17 · Finding and changing in bulk**: E8-1, E8-2 and E8-3 (done, D87): searching with a query language, saved filters and the list with its columns. E8-4 (done, D88): changing or deleting many issues at once. And E8-5 (done, D89): exporting and importing CSV.
 
-**S18 · Plugins that are downloaded**: E11-5 to E11-9. The desktop application stops carrying the plugins that are not used: they are downloaded from the "Plugins" page. It starts with a prototype with GitHub that measures whether it is worth it. The server stays the same, and other people's plugins are left for later.
+**S18 · Installing the desktop and downloading its plugins**: first E13-6 (started, D92), which creates the place everything is downloaded from, and then E11-5 to E11-9. The desktop application stops carrying the plugins that are not used: they are downloaded from the "Plugins" page. The prototype with GitHub already measured that it is worth it (D91). The server stays the same, and other people's plugins are left for later.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -170,7 +170,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E13-3 | S3–S6  | As a **user**, I want to use the system from the browser, connected to the server.                                                         | ✅   |
 | E13-4 | S9     | As **whoever runs the server**, I want HTTPS, automatic daily backups and the ability to trigger a manual backup.                          | ✅   |
 | E13-5 | S3     | As a **user**, I want the interface in Spanish or English.                                                                                 | ✅   |
-| E13-6 | —      | As a **user without a server**, I want to install the desktop application on macOS, Windows or Linux with a signed installer, to use it without compiling it. |      |
+| E13-6 | S18    | As a **user without a server**, I want to install the desktop application on macOS, Windows or Linux with a signed installer, to use it without compiling it. |      |
 
 ### E17 · Automation
 

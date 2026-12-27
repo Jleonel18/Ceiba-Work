@@ -202,17 +202,25 @@ The desktop app (`apps/desktop`, D63) reads the interface from disk when it star
 cargo run -p ceiba-desktop
 ```
 
-The installer carries the interface as a resource, added only when packaging (`apps/desktop/tauri.bundle.conf.json`), so compiling the workspace never needs `apps/web/dist`. On macOS, generate the unsigned DMG with the [Tauri CLI](https://v2.tauri.app/reference/cli/):
+The installer carries the interface as a resource, added only when packaging (`apps/desktop/tauri.bundle.conf.json`), so compiling the workspace never needs `apps/web/dist`. It is generated with the [Tauri CLI](https://v2.tauri.app/reference/cli/), each one on its system: `dmg` on macOS, `nsis` on Windows and `deb,rpm` on Linux:
 
 ```bash
 (cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)
 ```
 
+GitHub Actions builds, installs and tests them on the three systems on each push that changes `apps/desktop` ([`installers.yml`](.github/workflows/installers.yml), D92), and leaves them in the artifacts of the run. To test one already installed on your computer, on Linux:
+
+```bash
+CEIBA_TEST_INSTALLED_APP=/usr/bin/ceiba-desktop CEIBA_TEST_INSTALLERS=target/release/bundle/deb cargo test -p ceiba-desktop --test installed
+```
+
+To release a version, first raise the `version` of the root `Cargo.toml` and create the tag `v<version>` on `main`: the installers stay in a draft of the release on GitHub, which a person publishes.
+
 ## The desktop, by hand
 
-Install the generated macOS DMG (or the installer for your platform), then check:
+Install the installer for your platform, then check:
 
-1. **Install and launch.** Copy the app from the installer to the usual applications folder and open it. On macOS the app is not signed, so the first time Gatekeeper refuses it: open it with right click → Open, or allow it in System Settings → Privacy & Security → Open Anyway. Expected: the desktop window opens without a server address or sign-in.
+1. **Install and launch.** Copy the app from the installer to the usual applications folder and open it. On macOS the app is not signed, so the first time Gatekeeper refuses it: open it with right click → Open, or allow it in System Settings → Privacy & Security → Open Anyway. On Windows, SmartScreen warns: More info → Run anyway. Expected: the desktop window opens without a server address or sign-in.
 2. **First launch.** Enter an organization name and a username. Expected: the workspace opens and shows the empty project list; no email, password or account setup is requested.
 3. **Project work.** Create a Scrum project, two issues and a sprint; plan one issue, start the sprint and drag its card to “In progress”. Expected: the project, issues and sprint appear, and the moved card is in the destination column.
 4. **Language.** Switch the interface language. Expected: the labels change language without losing the open project or its data.

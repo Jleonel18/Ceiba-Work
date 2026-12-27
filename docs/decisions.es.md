@@ -1723,6 +1723,25 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Reglas para construirlo:** el token va por la entrada, nunca en los argumentos ni en el entorno; cada pregunta tiene un tiempo máximo y una respuesta de tamaño limitado; y un programa solo se ejecuta si su firma es de Ceiba y corresponde a la versión de la aplicación (E11-6, E11-8).
 - **Lo que necesita antes:** un sitio desde el que descargarlos, con un programa por sistema operativo, y una clave para firmarlos. Hoy no se publica ninguna versión del escritorio (E13-6). Por comprobar: que la descarga la haga la ventana, que ya tiene el HTTPS del sistema, para no llevar otro en la aplicación.
 
+## D92 · Los instaladores del escritorio (E13-6)
+
+- **Decisión (2026-12-27):** GitHub Actions genera los instaladores en cada sistema, los instala allí mismo y prueba la aplicación instalada, no la recién compilada ([`installers.yml`](../.github/workflows/installers.yml)). Con una etiqueta `v<versión>`, y solo si todos pasan, los deja en un borrador de la versión en GitHub, con sus sumas SHA-256. Publicarlo lo hace una persona.
+- **Qué se instala:**
+
+  | Sistema               | Instalador     | Peso    |
+  | --------------------- | -------------- | ------- |
+  | macOS (Apple Silicon) | `.dmg`         | 10,5 MB |
+  | macOS (Intel)         | `.dmg`         | 11,1 MB |
+  | Windows               | `-setup.exe`   | 6,9 MB  |
+  | Linux                 | `.deb`, `.rpm` | 9,7 MB  |
+
+- **Descartado:** AppImage, que lleva dentro el navegador del sistema y pasa de 70 MB, muy por encima de los 15 de D4. En Windows, el instalador no pide permisos de administrador, habla español o inglés según el sistema, y descarga WebView2 solo si falta: Windows 10 y 11 ya lo traen.
+- **Sin firmar todavía,** así que macOS y Windows avisan de que no conocen a quien la hizo. En macOS lleva una firma que no es de nadie, porque sin ninguna un equipo con Apple Silicon dice que la aplicación está dañada. La firma de macOS ya está preparada en el flujo, sin probar, y se activa al guardar los secretos que enumera; se leen solo con una etiqueta. La de Windows depende de con qué servicio se haga.
+- **En Windows,** la aplicación abría además una consola: ahora es un programa de ventana. Sus registros siguen llegando a quien la arranca con la salida de errores redirigida.
+- **Escenarios:** `E13-6-instalar-el-escritorio.feature`, en `apps/desktop`. Necesitan la aplicación instalada (`CEIBA_TEST_INSTALLED_APP` y `CEIBA_TEST_INSTALLERS`); sin ella se saltan con un aviso, como las pruebas de PostgreSQL.
+- **Cierra de D63** el empaquetado en CI.
+- **Falta para cerrar E13-6:** las firmas, que necesitan una cuenta de desarrollador de Apple y un certificado para Windows; el icono definitivo; y recorrer la aplicación a mano en Windows y Linux (CONTRIBUTING, «El escritorio, a mano»).
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.
