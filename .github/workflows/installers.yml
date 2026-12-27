@@ -1,0 +1,217 @@
+# The installers of the desktop application (E13-6, D92): builds them on each
+# system, installs them there and runs the scenarios of apps/desktop against
+# what was installed.
+#
+# When it runs:
+#
+#   A push that changes the desktop or this file   The installers are in the
+#                   artifacts of the run, to try them. Nothing is published.
+#   A tag v<version>  The same and, if all of them pass, a draft release with
+#                   them and their checksums. A person publishes it.
+#
+# Without the secrets below, macOS and Windows warn that they do not know who
+# made the application. They are only read for a tag, so that no other push
+# signs anything.
+#
+#   Secrets of the repository (Settings → Secrets and variables → Actions)
+#     APPLE_CERTIFICATE           The «Developer ID Application» certificate,
+#                                 its .p12 file in base64.
+#     APPLE_CERTIFICATE_PASSWORD  The password of that file.
+#     APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+#                                 To notarize it: the account, a password of
+#                                 the application and the team.
+name: Installers
+
+on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "v*"
+    # Not looked at for a tag.
+    paths:
+      - .github/workflows/installers.yml
+      - apps/desktop/**
+  # To run it by hand from the Actions tab, on any branch.
+  workflow_dispatch:
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # The one of the Dockerfile, with its checksum.
+  TRUNK_VERSION: 0.22.2
+  TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+  TAURI_CLI_VERSION: 2.13.1
+
+jobs:
+  # The same on every system, so it is built once.
+  interface:
+    name: Web interface
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version of the application
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          [ "$TAG" = "v$version" ] || { echo "the tag is $TAG and the version is $version" >&2; exit 1; }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Trunk
+        run: |
+          curl -fsSL -o /tmp/trunk.tar.gz "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${TRUNK_SHA256}  /tmp/trunk.tar.gz" | sha256sum -c -
+          sudo tar -xz -C /usr/local/bin -f /tmp/trunk.tar.gz trunk
+      - run: trunk build --release --locked
+        working-directory: apps/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interface
+          path: apps/web/dist
+          if-no-files-found: error
+
+  installers:
+    name: ${{ matrix.name }}
+    needs: interface
+    strategy:
+      # What fails on one system says nothing of the others.
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon)
+            runner: macos-15
+            bundles: dmg
+          - name: macOS (Intel)
+            runner: macos-15-intel
+            bundles: dmg
+          - name: Windows
+            runner: windows-latest
+            bundles: nsis
+          # The oldest one with WebKitGTK 4.1: what is built on it also runs
+          # on newer systems, not the other way round.
+          - name: Linux
+            runner: ubuntu-22.04
+            bundles: deb,rpm
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb
+      - uses: actions/download-artifact@v4
+        with:
+          name: interface
+          path: apps/web/dist
+
+      - name: Build the installers
+        working-directory: apps/desktop
+        env:
+          CERTIFICATE: ${{ startsWith(github.ref, 'refs/tags/') && secrets.APPLE_CERTIFICATE || '' }}
+          CERTIFICATE_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          NOTARY_ID: ${{ startsWith(github.ref, 'refs/tags/') && secrets.APPLE_ID || '' }}
+          NOTARY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.APPLE_PASSWORD || '' }}
+          NOTARY_TEAM: ${{ startsWith(github.ref, 'refs/tags/') && secrets.APPLE_TEAM_ID || '' }}
+          BUNDLES: ${{ matrix.bundles }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ -n "$CERTIFICATE" ]; then
+              export APPLE_CERTIFICATE="$CERTIFICATE" APPLE_CERTIFICATE_PASSWORD="$CERTIFICATE_PASSWORD"
+              export APPLE_ID="$NOTARY_ID" APPLE_PASSWORD="$NOTARY_PASSWORD" APPLE_TEAM_ID="$NOTARY_TEAM"
+            else
+              # Signed by nobody in particular: without any signature, a Mac
+              # with Apple Silicon says that the application is damaged.
+              export APPLE_SIGNING_IDENTITY=-
+            fi
+          fi
+          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci --config tauri.bundle.conf.json --bundles "$BUNDLES" -- --locked
+
+      - name: Gather them, without spaces in their names
+        run: |
+          mkdir installers
+          find target/release/bundle -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.deb' -o -name '*.rpm' \) | while read -r file; do
+            name="$(basename "$file")"
+            cp "$file" "installers/${name// /-}"
+          done
+          ls -l installers
+
+      - name: Install it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach installers/*.dmg -nobrowse -mountpoint /tmp/ceiba
+          cp -R "/tmp/ceiba/Ceiba Work.app" /Applications/
+          hdiutil detach /tmp/ceiba
+          codesign --verify --deep --strict "/Applications/Ceiba Work.app"
+          echo "CEIBA_TEST_INSTALLED_APP=/Applications/Ceiba Work.app/Contents/MacOS/ceiba-desktop" >> "$GITHUB_ENV"
+      - name: Install it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item installers/*-setup.exe
+          $run = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "the installer ended with $($run.ExitCode)" }
+          "CEIBA_TEST_INSTALLED_APP=$env:LOCALAPPDATA\Ceiba Work\ceiba-desktop.exe" >> $env:GITHUB_ENV
+      - name: Install it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./installers/*.deb
+          echo "CEIBA_TEST_INSTALLED_APP=/usr/bin/ceiba-desktop" >> "$GITHUB_ENV"
+      - name: The .rpm installs on Fedora, with everything it needs
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD/installers:/installers:ro" fedora:latest sh -c             'dnf install -y -q /installers/*.rpm && ldd /usr/bin/ceiba-desktop > /tmp/needs && ! grep "not found" /tmp/needs'
+
+      # The scenarios of E13-6 against what was installed.
+      - name: It opens and works
+        env:
+          SCREEN: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+        run: |
+          export CEIBA_TEST_INSTALLERS="$PWD/installers"
+          $SCREEN cargo test --locked -p ceiba-desktop --test installed
+
+      # Also when a scenario fails, to try it by hand.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installers-${{ matrix.runner }}
+          path: installers
+
+  release:
+    name: Draft release
+    needs: installers
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      # To create the release.
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+      - run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+        working-directory: installers
+      # The release may have been written before: then only the files are
+      # added to it.
+      - run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --generate-notes
+          gh release upload "$TAG" installers/* --clobber

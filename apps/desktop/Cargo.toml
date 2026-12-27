@@ -31,9 +31,16 @@ tracing.workspace = true
 tauri-build.workspace = true
 
 [dev-dependencies]
+cucumber.workspace = true
 sqlx = { workspace = true, features = ["sqlite"] }
 futures.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 # The test of a 500 reads what the bridge logged.
 tracing-subscriber.workspace = true
+
+# Acceptance tests (BDD) of the application an installer leaves (E13-6).
+[[test]]
+name = "installed"
+path = "tests/installed/main.rs"
+harness = false

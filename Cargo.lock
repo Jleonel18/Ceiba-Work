@@ -562,6 +562,7 @@ dependencies = [
  "ceiba-kernel",
  "ceiba-storage-sql",
  "ceiba-wiring",
+ "cucumber",
  "futures",
  "http",
  "percent-encoding",
