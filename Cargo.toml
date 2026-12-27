@@ -144,3 +144,19 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# What is released weighs as little as it can (D90): the whole program is
+# optimized at once and goes without the names of its functions, which only
+# a debugger reads. It takes longer to build.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# The web interface (`apps/web/index.html`): `wasm-bindgen` and `wasm-opt`
+# read sections of the file that `strip` takes out, and shrink it later. It
+# is downloaded, so its size goes before its speed.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+strip = false

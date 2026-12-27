@@ -1699,6 +1699,31 @@ Date of this round: November 10, 2026.
 - **API:** `GET …/projects/{project}/export?q=&language=&separator=` and `POST …/projects/{project}/import?apply=&create_statuses=`, with the file as the body. Codes: `csv_empty`, `csv_unreadable`, `csv_no_title_column` and `csv_too_many_rows` (422), and `payload_too_large` (413). Nothing of the file goes into the logs or into the errors. In the desktop, whose window has no downloads of its own, the exported file is kept as an attached one is (D82).
 - **Scenarios:** `E8-5-exportar-csv.feature` and `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) and `E8-5-csv.feature` (interface), and the browser walk `search.js`. No migration.
 
+## D90 · What is released weighs as little as possible
+
+- **Decision (2026-12-27):** what is released is built by optimizing the whole program at once (`lto = "fat"`, `codegen-units = 1`) and without the names of its functions (`strip = true`). It came up while measuring the plugins of the desktop (D91), and it saves more than taking them out.
+- **Weight (Linux x86-64, 2026-12-27):** `ceiba-desktop` goes from 35,095,760 to 18,415,544 bytes, and `ceiba-server` from 24,120,648 to 11,954,976. No feature and no dependency changes.
+- **In exchange:** building for a release takes longer: 6 minutes the desktop and 5 the server, with 4 cores. Building for development and the tests do not change. An internal failure still says its message, its file and its line, but its backtrace no longer has names.
+- **The web interface has its own profile,** `web`, which `apps/web/index.html` asks Trunk for: the same, but without taking the names out, because `wasm-bindgen` and `wasm-opt` read parts of the file that `strip` erases. It is also optimized for size, because it is downloaded: from 6,450,171 to 3,668,150 bytes, and compressed with gzip, from 2,034,851 to 1,266,146.
+- **Checked with what is already built for a release:** the server and the interface, with the browser walks `mvp.js`, `search.js`, `board.js`, `plugins.js`, `github.js` and `timeline.js`; and the window of the desktop on Linux, which starts and loads the interface. It has not been measured on macOS or Windows.
+
+## D91 · The plugins that are downloaded will be separate programs (E11-5)
+
+- **Decision (2026-12-27), after a prototype that is not in the code:** in the desktop, a plugin that is downloaded is a separate program, which the application starts only when it needs it. It writes a question to its standard input and reads an answer from its output, both in JSON. It replaces only what talks to the outside, the `GitHub` and `AiProvider` ports: the use cases, the permissions and the data stay in the application, so nothing gets around its rules.
+- **What is gained (Linux x86-64, with D90):**
+
+  | Desktop                   | Bytes      | Compressed with xz |
+  | ------------------------- | ---------- | ------------------ |
+  | With GitHub and AI        | 18,415,544 | 5,578,684          |
+  | Without either of them    | 15,451,160 | 4,527,916          |
+  | The GitHub program alone  | 2,491,560  | 1,025,048          |
+
+  That is 3 MB less, 16%. Almost all of it is the HTTPS connection, which the two plugins share: whoever uses both will carry somewhat more in total than today, because each one brings its own.
+- **Tried with a simulated GitHub:** the two questions of the port, a refused token, one that takes too long and is cut off, a program that is not there, and a connection with a certificate that is not to be trusted, which is refused. Starting the program takes about 3 ms, and it takes 13 MB of memory only while it asks.
+- **Discarded:** WASM components. What weighs in these plugins is the HTTPS connection, which a component would ask the application for: it would stay there, with 1.1 MB more of engine, and almost nothing would be gained. They are still the plan for other people's plugins, which need to be isolated. Also, using the HTTPS of the operating system without separating anything, which only takes 1.3 MB off.
+- **Rules to build it:** the token goes through the input, never in the arguments or the environment; each question has a time limit and an answer of limited size; and a program only runs if its signature is Ceiba's and matches the version of the application (E11-6, E11-8).
+- **What it needs first:** a place to download them from, with one program for each operating system, and a key to sign them. Today no version of the desktop is published (E13-6). To be checked: that the window does the download, since it already has the HTTPS of the system, so that the application does not carry another.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

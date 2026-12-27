@@ -1698,6 +1698,31 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **API:** `GET …/projects/{project}/export?q=&language=&separator=` y `POST …/projects/{project}/import?apply=&create_statuses=`, con el archivo como cuerpo. Códigos: `csv_empty`, `csv_unreadable`, `csv_no_title_column` y `csv_too_many_rows` (422), y `payload_too_large` (413). Nada del archivo va a los registros ni a los errores. En el escritorio, cuya ventana no tiene descargas propias, el archivo exportado se guarda como uno adjunto (D82).
 - **Escenarios:** `E8-5-exportar-csv.feature` y `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) y `E8-5-csv.feature` (interfaz), y el recorrido de navegador `search.js`. Sin migración.
 
+## D90 · Lo que se publica pesa lo menos posible
+
+- **Decisión (2026-12-27):** lo que se publica se compila optimizando el programa entero de una vez (`lto = "fat"`, `codegen-units = 1`) y sin los nombres de sus funciones (`strip = true`). Salió al medir los plugins del escritorio (D91), y ahorra más que quitarlos.
+- **Peso (Linux x86-64, 2026-12-27):** `ceiba-desktop` pasa de 35.095.760 a 18.415.544 bytes, y `ceiba-server`, de 24.120.648 a 11.954.976. No cambia ninguna función ni ninguna dependencia.
+- **A cambio:** compilar para publicar tarda más: 6 minutos el escritorio y 5 el servidor, con 4 núcleos. Compilar para desarrollar y las pruebas no cambian. Un fallo interno sigue diciendo su mensaje, su archivo y su línea, pero su traza ya no lleva nombres.
+- **La interfaz web tiene su perfil,** `web`, que `apps/web/index.html` pide a Trunk: igual, pero sin quitar los nombres, porque `wasm-bindgen` y `wasm-opt` leen partes del archivo que `strip` borra. Además se optimiza por tamaño, porque se descarga: de 6.450.171 a 3.668.150 bytes, y comprimida con gzip, de 2.034.851 a 1.266.146.
+- **Comprobado con lo ya compilado para publicar:** el servidor y la interfaz, con los recorridos en navegador `mvp.js`, `search.js`, `board.js`, `plugins.js`, `github.js` y `timeline.js`; y la ventana del escritorio en Linux, que arranca y carga la interfaz. No se ha medido en macOS ni en Windows.
+
+## D91 · Los plugins que se descargan serán programas aparte (E11-5)
+
+- **Decisión (2026-12-27), después de un prototipo que no está en el código:** en el escritorio, un plugin que se descarga es un programa aparte, que la aplicación arranca solo cuando lo necesita. Le escribe una pregunta por la entrada estándar y lee una respuesta por la salida, las dos en JSON. Sustituye solo a lo que habla con el exterior, los puertos `GitHub` y `AiProvider`: los casos de uso, los permisos y los datos siguen en la aplicación, así que nada se salta sus reglas.
+- **Qué se gana (Linux x86-64, con D90):**
+
+  | Escritorio                 | Bytes      | Comprimido con xz |
+  | -------------------------- | ---------- | ----------------- |
+  | Con GitHub e IA            | 18.415.544 | 5.578.684         |
+  | Sin ninguno de los dos     | 15.451.160 | 4.527.916         |
+  | El programa de GitHub solo | 2.491.560  | 1.025.048         |
+
+  Son 3 MB menos, un 16 %. Casi todo es la conexión HTTPS, que los dos plugins comparten: quien use los dos llevará en total algo más que hoy, porque cada uno trae la suya.
+- **Probado con un GitHub simulado:** las dos preguntas del puerto, un token rechazado, uno que tarda demasiado y se corta, un programa que no está, y una conexión con un certificado que no es de fiar, que se rechaza. Arrancar el programa tarda unos 3 ms, y ocupa 13 MB de memoria solo mientras pregunta.
+- **Descartado:** los componentes WASM. Lo que pesa de estos plugins es la conexión HTTPS, que un componente pediría a la aplicación: se quedaría en ella, con 1,1 MB más de motor, y no se ganaría casi nada. Siguen siendo el plan para los plugins de otras personas, que necesitan estar aislados. También, usar el HTTPS del sistema operativo sin separar nada, que solo quita 1,3 MB.
+- **Reglas para construirlo:** el token va por la entrada, nunca en los argumentos ni en el entorno; cada pregunta tiene un tiempo máximo y una respuesta de tamaño limitado; y un programa solo se ejecuta si su firma es de Ceiba y corresponde a la versión de la aplicación (E11-6, E11-8).
+- **Lo que necesita antes:** un sitio desde el que descargarlos, con un programa por sistema operativo, y una clave para firmarlos. Hoy no se publica ninguna versión del escritorio (E13-6). Por comprobar: que la descarga la haga la ventana, que ya tiene el HTTPS del sistema, para no llevar otro en la aplicación.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.
