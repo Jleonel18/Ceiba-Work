@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Body;
 use axum::routing::get;
-use ceiba_desktop::{app::desktop_router, bridge};
+use ceiba_desktop::{app::desktop_router, bridge, plugins::Programs};
+use ceiba_plugin_programs::Source;
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{DeliveryWaker, LogFilter, LogFormat, WebInterface, log_subscriber};
 use http::header::{CONTENT_TYPE, HOST, ORIGIN};
@@ -38,6 +39,7 @@ impl TestApp {
         let router = desktop_router(
             &storage,
             DeliveryWaker::new(),
+            Programs::new(&directory.path().join("plugins"), Source::release("0.0.0")),
             Default::default(),
             interface,
         );

@@ -79,6 +79,17 @@ impl PluginChoiceRepository for InMemoryPluginChoiceRepository {
         Ok(choice.map(|choice| choice.on(&self.installed)))
     }
 
+    async fn chosen_by_someone(&self) -> Result<Vec<Plugin>, StorageError> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let chosen: BTreeSet<_> = state
+            .choices
+            .values()
+            .flat_map(|choice| choice.selection().plugins())
+            .filter(|plugin| self.installed.has(*plugin))
+            .collect();
+        Ok(chosen.into_iter().collect())
+    }
+
     async fn save(
         &self,
         choice: &PluginChoice,

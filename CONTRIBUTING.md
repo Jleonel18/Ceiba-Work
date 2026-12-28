@@ -124,6 +124,7 @@ node apps/web/smoke/local.js <folder for the screenshots>
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mvp.js`     | The MVP through the interface only, in Spanish and English, on desktop and phone; the questions to begin (E11-4), founding and the second person, only in Spanish and on desktop (E13-3). |
 | `local.js`   | Local desktop mode: the questions to begin and the first launch, project, issues, sprint, drag, server-only routes, persistence through process restart, every response's `X-Request-Id` and a forced failure followed from the screen to the logs, in Spanish and English (E13-1, D64). |
+| `downloads.js` | The plugins that the desktop downloads, on the page «Plugins» of the local mode: downloading, a download that fails, one that is not from Ceiba and one missing after an update, on desktop and phone (E11-5, D93). It is started like `local.js`, and pretends the programs of the plugins. |
 | `cuentas.js` | Accounts, organization, members and project code (E1, E3, E13-5).                                                                                         |
 | `issues.js`  | Creating, moving, commenting on, watching and deleting issues (E4).                                                                                       |
 | `board.js`   | The board: columns, dragged cards, sprints (E5-1, E5-4, E6-1).                                                                                            |
@@ -202,17 +203,44 @@ The desktop app (`apps/desktop`, D63) reads the interface from disk when it star
 cargo run -p ceiba-desktop
 ```
 
-The installer carries the interface as a resource, added only when packaging (`apps/desktop/tauri.bundle.conf.json`), so compiling the workspace never needs `apps/web/dist`. On macOS, generate the unsigned DMG with the [Tauri CLI](https://v2.tauri.app/reference/cli/):
+The installer carries the interface as a resource, added only when packaging (`apps/desktop/tauri.bundle.conf.json`), so compiling the workspace never needs `apps/web/dist`. It is generated with the [Tauri CLI](https://v2.tauri.app/reference/cli/), each one on its system: `dmg` on macOS, `nsis` on Windows and `deb,rpm` on Linux:
 
 ```bash
 (cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)
 ```
 
+GitHub Actions builds, installs and tests them on the three systems on each push that changes `apps/desktop` or the plugins it downloads ([`installers.yml`](.github/workflows/installers.yml), D92), and leaves them in the artifacts of the run. To test one already installed on your computer, on Linux:
+
+```bash
+CEIBA_TEST_INSTALLED_APP=/usr/bin/ceiba-desktop CEIBA_TEST_INSTALLERS=target/release/bundle/deb cargo test -p ceiba-desktop --test installed
+```
+
+To release a version, first raise the `version` of the root `Cargo.toml` and create the tag `v<version>` on `main`: the installers and the programs of the plugins stay in a draft of the release on GitHub, which a person publishes. The tag does not pass without the key of the plugins.
+
+### The key of the plugins
+
+The desktop downloads GitHub and the AI as separate programs, and only runs those signed with the key of Ceiba (D93). Whoever publishes creates it once, on their own computer:
+
+```bash
+cargo run -p ceiba-plugin-programs --example sign_programs -- new-key ceiba-plugins.key
+```
+
+It prints the public key, which goes in `crates/adapters/plugin-programs/ceiba-plugins.pub` with a pull request. The content of `ceiba-plugins.key` is the private one: save it in GitHub as the secret `CEIBA_PLUGIN_SIGNING_KEY` and keep a copy in a safe place, outside the repository. Whoever has it can make the application run any program. If it is lost, or somebody else gets it, create another: only the versions of the application published from then on will use it.
+
+To try them without publishing, build the application with a key of your own and tell it where the programs are:
+
+```bash
+export CEIBA_PLUGIN_KEY="$(cargo run -q -p ceiba-plugin-programs --example sign_programs -- new-key /tmp/plugins.key)"
+export CEIBA_PLUGIN_SIGNING_KEY="$(cat /tmp/plugins.key)"
+```
+
+Then compile them with `cargo build --release -p ceiba-plugin-apps`, copy each one with the name of its system and sign it, as [`installers.yml`](.github/workflows/installers.yml) does, and open the application with `CEIBA_PLUGINS_URL=file:///the/folder/`.
+
 ## The desktop, by hand
 
-Install the generated macOS DMG (or the installer for your platform), then check:
+Install the installer for your platform, then check:
 
-1. **Install and launch.** Copy the app from the installer to the usual applications folder and open it. On macOS the app is not signed, so the first time Gatekeeper refuses it: open it with right click → Open, or allow it in System Settings → Privacy & Security → Open Anyway. Expected: the desktop window opens without a server address or sign-in.
+1. **Install and launch.** Copy the app from the installer to the usual applications folder and open it. On macOS the app is not signed, so the first time Gatekeeper refuses it: open it with right click → Open, or allow it in System Settings → Privacy & Security → Open Anyway. On Windows, SmartScreen warns: More info → Run anyway. Expected: the desktop window opens without a server address or sign-in.
 2. **First launch.** Enter an organization name and a username. Expected: the workspace opens and shows the empty project list; no email, password or account setup is requested.
 3. **Project work.** Create a Scrum project, two issues and a sprint; plan one issue, start the sprint and drag its card to “In progress”. Expected: the project, issues and sprint appear, and the moved card is in the destination column.
 4. **Language.** Switch the interface language. Expected: the labels change language without losing the open project or its data.
@@ -220,7 +248,8 @@ Install the generated macOS DMG (or the installer for your platform), then check
 6. **SQLite file.** Open the app's data directory, named after its identifier `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` on macOS, `~/.local/share/org.ceibawork.desktop` on Linux and `%APPDATA%\org.ceibawork.desktop` on Windows. Check `ceiba.db` there (its layout is in [the data model](docs/data-model.md)). Expected: the workspace database is stored as that file, not in a server database.
 7. **Offline use.** Turn Wi-Fi off and open the project; create or move an issue. Expected: the local workspace remains usable without a network connection.
 8. **Single-person mode.** Look for account, organization, sign-in, project-member and join-code screens. Expected: none are offered; the workspace is local to its owner.
-9. **Backups.** From the menu “Backups”, save a backup, change something and restore it. Then close the app, replace the contents of `ceiba.db` with any text (in a trial workspace) and open it. Expected: after restoring, the app restarts with what the backup had, and what was there stays in `backups` as `ceiba-before-restore-…`; with the damaged file, it offers to restore a backup and recovers it. On macOS, copy and paste still work with the keyboard.
+9. **Plugins.** In the page «Plugins», choose GitHub and save. Expected: it says that it is downloading and, when it ends, the tab «GitHub» of a project connects a repository. Without a connection, it says that it could not be downloaded and offers to try again. When you take it out and save, its program disappears from the folder `plugins` of the data.
+10. **Backups.** From the menu “Backups”, save a backup, change something and restore it. Then close the app, replace the contents of `ceiba.db` with any text (in a trial workspace) and open it. Expected: after restoring, the app restarts with what the backup had, and what was there stays in `backups` as `ceiba-before-restore-…`; with the damaged file, it offers to restore a backup and recovers it. On macOS, copy and paste still work with the keyboard.
 
 ## Pending agreement
 

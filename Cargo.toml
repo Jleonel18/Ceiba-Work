@@ -19,11 +19,13 @@ members = [
     "crates/adapters/ai-providers",
     "crates/adapters/github-api",
     "crates/adapters/http",
+    "crates/adapters/plugin-programs",
     "crates/adapters/security",
     "crates/adapters/smtp",
     "crates/adapters/storage-sql",
     "crates/ui",
     "apps/desktop",
+    "apps/plugins",
     "apps/server",
     "apps/web",
 ]
@@ -64,7 +66,8 @@ tauri-build = "2.8.0"
 tauri-plugin-dialog = "2.9.0"
 sys-locale = "0.3"
 ceiba-ai = { path = "crates/plugins/ai" }
-ceiba-ai-providers = { path = "crates/adapters/ai-providers" }
+# Without the default: a member that asks over HTTPS says `ask` (D91).
+ceiba-ai-providers = { path = "crates/adapters/ai-providers", default-features = false }
 ceiba-email = { path = "crates/plugins/email" }
 ceiba-github = { path = "crates/plugins/github" }
 ceiba-github-api = { path = "crates/adapters/github-api" }
@@ -79,6 +82,8 @@ ceiba-projects = { path = "crates/modules/projects" }
 ceiba-planning = { path = "crates/modules/planning" }
 ceiba-search = { path = "crates/modules/search" }
 ceiba-plugins = { path = "crates/modules/plugins" }
+# The programs of the plugins that are downloaded (D91).
+ceiba-plugin-programs = { path = "crates/adapters/plugin-programs" }
 ceiba-security = { path = "crates/adapters/security" }
 # No engine here: each crate that uses it picks its own (D5).
 ceiba-smtp = { path = "crates/adapters/smtp" }
@@ -144,3 +149,19 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# What is released weighs as little as it can (D90): the whole program is
+# optimized at once and goes without the names of its functions, which only
+# a debugger reads. It takes longer to build.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# The web interface (`apps/web/index.html`): `wasm-bindgen` and `wasm-opt`
+# read sections of the file that `strip` takes out, and shrink it later. It
+# is downloaded, so its size goes before its speed.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+strip = false

@@ -272,6 +272,10 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
             delete(plugins::erase_data::<P>),
         )
         .route(
+            "/organizations/{org}/plugins/{plugin}/download",
+            post(plugins::download::<P>),
+        )
+        .route(
             "/organizations/{org}/projects/{project}/plugins",
             get(plugins::show_in_project::<P>),
         )

@@ -25,7 +25,7 @@ El MVP incluye el recorrido completo de un equipo en el servidor desde el navega
 | S6     | Tablero y backlog      | E5-4, E6-4, E13-3 (cierre) (hechas)                                                | En E6-4 entra ordenar el backlog. El panel de épicas llega después del MVP. Al cerrar este sprint, el MVP del servidor está completo. E13-3 se cierra con el recorrido del MVP probado de punta a punta, en la API y en el navegador (D58).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | S7     | Modo local             | E13-1 (hecha)                                                                        | Escritorio con Tauri 2 sobre SQLite, con las mismas pantallas. El escritorio ejecuta dentro la API del servidor, alcanzada por un protocolo propio de Tauri, con una cuenta local que no inicia sesión (D63). Seis partes: la cuenta local, el modo local del adaptador HTTP, el cableado compartido, `apps/desktop`, la interfaz en modo local y el cierre con el recorrido y las mediciones. Se cierra con el recorrido a mano en macOS; los de Linux y Windows quedan pendientes antes de distribuir, junto con medir el arranque en frío después de reiniciar el sistema (D63). La página de diagnóstico del protocolo (`apps/desktop/probe`) se quitó al cerrar E13-1. El escritorio conectado (E13-2) y subir un proyecto local (E2-5) quedan fuera del MVP.                          |
 
-El MVP completo (S1–S7) se publicó como la versión [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) el 15 de diciembre de 2026, desplegada en el servidor desde `main`. El escritorio todavía no tiene instaladores: antes de distribuirlo faltan los recorridos a mano en Linux y Windows, firmar y notarizar la aplicación de macOS, el empaquetado en CI, el icono definitivo y medir el arranque en frío después de reiniciar (D63).
+El MVP completo (S1–S7) se publicó como la versión [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) el 15 de diciembre de 2026, desplegada en el servidor desde `main`. El escritorio todavía no tiene instaladores publicados: GitHub Actions ya los genera y los prueba en los tres sistemas (E13-6, D92). Antes de distribuirlo faltan los recorridos a mano en Linux y Windows, firmar las aplicaciones de macOS y Windows, el icono definitivo y medir el arranque en frío después de reiniciar (D63).
 
 Después del MVP: las historias marcadas «—», las partes que quedan fuera y la épica E19 (registros y errores).
 
@@ -48,6 +48,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 **S16 · Las reglas de cada proyecto**: E2-6 (hecha, D86): varios sprints a la vez, qué pasa con las subtareas de una tarea borrada y si se publica con tareas abiertas.
 
 **S17 · Encontrar y cambiar en bloque**: E8-1, E8-2 y E8-3 (hechas, D87): buscar con un lenguaje de consultas, los filtros guardados y la lista con sus columnas. E8-4 (hecha, D88): cambiar o borrar muchas tareas a la vez. Y E8-5 (hecha, D89): exportar e importar CSV.
+
+**S18 · Instalar el escritorio y descargar sus plugins**: primero E13-6 (empezada, D92), que crea el sitio desde el que se descarga todo, y después E11-5 a E11-9 (hechas, D93). La aplicación de escritorio deja de llevar dentro los plugins que no se usan: se descargan desde la página «Plugins». Antes de publicarlo falta crear la clave que firma los plugins («La clave de los plugins», en [CONTRIBUTING.es.md](../CONTRIBUTING.es.md)). El servidor sigue igual, y los plugins de otras personas quedan para más adelante.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -168,7 +170,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E13-3 | S3–S6  | Como **usuario**, quiero usar el sistema desde el navegador, conectado al servidor.                                                                          | ✅    |
 | E13-4 | S9     | Como **quien opera el servidor**, quiero HTTPS, copias diarias automáticas y poder lanzar una copia manual.                                                  | ✅    |
 | E13-5 | S3     | Como **usuario**, quiero la interfaz en español o en inglés.                                                                                                 | ✅    |
-| E13-6 | —      | Como **usuario sin servidor**, quiero instalar la aplicación de escritorio en macOS, Windows o Linux con un instalador firmado, para usarla sin compilarla. |       |
+| E13-6 | S18    | Como **usuario sin servidor**, quiero instalar la aplicación de escritorio en macOS, Windows o Linux con un instalador firmado, para usarla sin compilarla. |       |
 
 ### E17 · Automatización
 
@@ -202,12 +204,17 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 ### E11 · Plug-ins
 
-| ID    | Sprint | Historia                                                                                                                                                                              | Hecha |
-| ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| E11-1 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero administrar qué plug-ins tendré instalados en mi sistema para no instalar plug-ins que no necesito y que no usaré. | ✅     |
-| E11-2 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.     | ✅     |
-| E11-3 | S12    | Como **admin del proyecto**, quiero activar y configurar en mi proyecto los plug-ins instalados.                                                                                      | ✅     |
-| E11-4 | S10    | Como **quien instala o despliega Ceiba**, quiero que al empezar me pregunte si es para mí o para mi equipo y qué plug-ins quiero, y poder cambiarlo después, para llevar solo lo que voy a usar. | ✅     |
+| ID    | Sprint | Historia                                                                                                                                                                                         | Hecha |
+| ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
+| E11-1 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero administrar qué plug-ins tendré instalados en mi sistema para no instalar plug-ins que no necesito y que no usaré.            | ✅    |
+| E11-2 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.                | ✅    |
+| E11-3 | S12    | Como **admin del proyecto**, quiero activar y configurar en mi proyecto los plug-ins instalados.                                                                                                 | ✅    |
+| E11-4 | S10    | Como **quien instala o despliega Ceiba**, quiero que al empezar me pregunte si es para mí o para mi equipo y qué plug-ins quiero, y poder cambiarlo después, para llevar solo lo que voy a usar. | ✅    |
+| E11-5 | S18    | Como **usuario del escritorio**, quiero descargar desde la página «Plugins» solo los plug-ins que voy a usar, para que la aplicación no lleve dentro los demás.                                  | ✅    |
+| E11-6 | S18    | Como **usuario del escritorio**, quiero que solo se instalen plug-ins publicados por Ceiba y sin alterar, para que nadie meta otro programa en mi equipo.                                        | ✅    |
+| E11-7 | S18    | Como **usuario del escritorio**, quiero quitar de mi equipo un plug-in descargado y decidir si conservo sus datos, para recuperar el espacio.                                                    | ✅    |
+| E11-8 | S18    | Como **usuario del escritorio**, quiero que mis plug-ins sigan funcionando cuando actualizo la aplicación y que sin conexión todo lo demás funcione, para no quedarme a medias.                  | ✅    |
+| E11-9 | S18    | Como **usuario del escritorio**, quiero que el asistente de IA también se descargue aparte, para no llevarlo si no lo uso.                                                                       | ✅    |
 
 ### E12 · Integración con GitHub
 

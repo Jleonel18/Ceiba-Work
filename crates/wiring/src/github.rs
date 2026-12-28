@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use ceiba_github::application::SyncDue;
-use ceiba_github_api::GitHubApi;
+use ceiba_github::application::ports::GitHub;
 use ceiba_kernel::SystemClock;
 use ceiba_security::{SecretVault, new_secret_key};
 use tokio::task::JoinHandle;
@@ -26,7 +26,6 @@ const LOOK_EVERY: Duration = Duration::from_secs(15);
 /// What the operator decides about GitHub.
 #[derive(Debug, Clone)]
 pub struct GitHubSettings {
-    pub api: GitHubApi,
     /// Seals the tokens. Without a key no repository can be connected.
     pub vault: SecretVault,
     /// How often GitHub is asked for each repository.
@@ -36,24 +35,27 @@ pub struct GitHubSettings {
 impl Default for GitHubSettings {
     fn default() -> Self {
         Self {
-            api: GitHubApi::default(),
             vault: SecretVault::default(),
             every: DEFAULT_GITHUB_SYNC,
         }
     }
 }
 
-/// Asks GitHub for the repositories of every project when their time comes,
+/// Asks `github` for the repositories of every project when their time comes,
 /// one at a time. What fails goes to the logs, never with a token, and is
 /// tried again the next time.
-pub fn spawn_github_sync<E: Engine>(storage: &E, settings: GitHubSettings) -> JoinHandle<()> {
+pub fn spawn_github_sync<E: Engine>(
+    storage: &E,
+    settings: GitHubSettings,
+    github: impl GitHub + Send + Sync + 'static,
+) -> JoinHandle<()> {
     let repositories = storage.github();
     let core = github_core(storage);
     tokio::spawn(async move {
         let due = SyncDue {
             repositories: &repositories,
             core: &core,
-            github: &settings.api,
+            github: &github,
             vault: &settings.vault,
             clock: &SystemClock,
             every: settings.every,

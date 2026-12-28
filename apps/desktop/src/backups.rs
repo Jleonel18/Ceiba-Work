@@ -97,6 +97,12 @@ impl Workspace {
         }
     }
 
+    /// The programs of the plugins (E11-5, D93). No backup carries them: they
+    /// are downloaded again.
+    pub fn plugins(&self) -> PathBuf {
+        self.folder.join("plugins")
+    }
+
     pub fn backups(&self) -> PathBuf {
         self.folder.join("backups")
     }

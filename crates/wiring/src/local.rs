@@ -7,17 +7,18 @@ use axum::middleware::map_request;
 use ceiba_http::HttpConfig;
 use ceiba_storage_sql::sqlite::SqliteStorage;
 
-use crate::{DeliveryWaker, GitHubSettings, Ports, WebInterface, serve_interface};
+use crate::{DeliveryWaker, GitHubSettings, Outside, Ports, WebInterface, serve_interface};
 
 pub fn local_router(
     storage: &SqliteStorage,
     waker: DeliveryWaker,
+    outside: impl Outside,
     github: GitHubSettings,
     interface: WebInterface,
     allowed_origins: Vec<String>,
 ) -> Router {
     let api = ceiba_http::router(
-        Arc::new(Ports::<SqliteStorage>::with_github(storage, waker, github)),
+        Arc::new(Ports::with_github(storage, waker, outside, github)),
         HttpConfig {
             allowed_origins,
             attachment_bytes_per_organization: None,

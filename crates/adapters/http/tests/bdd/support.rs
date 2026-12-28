@@ -43,7 +43,7 @@ use ceiba_kernel::{Clock, Id, IdGenerator, Timestamp};
 use ceiba_notifications::testing::InMemoryNotificationRepository;
 use ceiba_planning::testing::{InMemorySprintRepository, InMemoryVersionRepository};
 use ceiba_plugins::domain::InstalledPlugins;
-use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
+use ceiba_plugins::testing::{InMemoryPluginChoiceRepository, InMemoryPrograms};
 use ceiba_projects::application::ports::{
     CodeGenerationError, EventPublisher as ProjectEventPublisher, ProjectCodeGenerator,
     StorageError as ProjectStorageError,
@@ -623,6 +623,7 @@ pub struct TestPorts {
     pub searchable_issues: TestSearchableIssues,
     pub import_target: TestImportTarget,
     pub plugin_choices: InMemoryPluginChoiceRepository,
+    pub plugin_programs: InMemoryPrograms,
     pub write_budget: InMemoryWriteBudget,
     pub health: InMemoryStorageHealth,
 }
@@ -826,6 +827,7 @@ impl TestPorts {
             search_access,
             searchable_issues,
             plugin_choices,
+            plugin_programs: InMemoryPrograms::default(),
             write_budget: InMemoryWriteBudget::new(),
             health: InMemoryStorageHealth::default(),
         }
@@ -1032,6 +1034,7 @@ impl PluginPorts for TestPorts {
     type PluginChoices = InMemoryPluginChoiceRepository;
     type PluginAccess = TestAccess;
     type ProjectPluginAccess = TestProjectPluginAccess;
+    type PluginPrograms = InMemoryPrograms;
 
     fn plugin_choices(&self) -> &Self::PluginChoices {
         &self.plugin_choices
@@ -1041,6 +1044,9 @@ impl PluginPorts for TestPorts {
     }
     fn project_plugin_access(&self) -> &Self::ProjectPluginAccess {
         &self.project_plugin_access
+    }
+    fn plugin_programs(&self) -> &Self::PluginPrograms {
+        &self.plugin_programs
     }
 }
 

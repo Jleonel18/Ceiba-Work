@@ -9,15 +9,20 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["ask"]
+# Asks over HTTPS. Without it, only the names of the models (D91).
+ask = ["dep:anthropic", "dep:serde", "dep:serde_json", "dep:tokio", "dep:ureq"]
+
 [dependencies]
-anthropic.workspace = true
+anthropic = { workspace = true, optional = true }
 ceiba-ai.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 # `spawn_blocking`: the HTTP client waits for its answers on a thread of its
 # own.
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
-ureq.workspace = true
+tokio = { workspace = true, optional = true, features = ["rt", "sync", "time"] }
+ureq = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

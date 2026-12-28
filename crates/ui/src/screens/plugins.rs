@@ -139,6 +139,28 @@ impl Questions {
     }
 }
 
+/// A download of the program of a plugin that has not succeeded (E11-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Download {
+    Running(Ticket),
+    Failed,
+    /// What came was not signed by Ceiba.
+    NotTrusted,
+}
+
+/// What the page says of the program of a plugin that is downloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginProgram {
+    /// Not in the saved choice: saving it downloads it.
+    OnSave,
+    /// Chosen, and nothing has tried yet: as after an update of the
+    /// application.
+    Missing,
+    Running,
+    Failed,
+    NotTrusted,
+}
+
 /// A notice of the page «Plugins».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginsNotice {
@@ -154,6 +176,8 @@ pub enum PluginsNotice {
 pub struct PluginsPage {
     pub(crate) picker: PluginPicker,
     pub(crate) saved: PluginChoice,
+    /// The plugins of the saved choice without their program (E11-5).
+    pub(crate) missing: Vec<String>,
     pub(crate) loading: Option<Ticket>,
     pub(crate) pending: Option<Ticket>,
     pub(crate) notice: Option<PluginsNotice>,
@@ -184,6 +208,27 @@ impl PluginsPage {
     /// Whether assistants can already be connected, in «Mi cuenta» (E14-7).
     pub fn connects_assistants(&self) -> bool {
         self.picker.is_chosen("mcp") && self.saved.chosen.iter().any(|id| id == "mcp")
+    }
+
+    /// What to say of the program of a plugin, with what is known of its
+    /// download; nothing of one that is inside or already here.
+    pub(crate) fn program(&self, id: &str, download: Option<Download>) -> Option<PluginProgram> {
+        let mut plugins = self.picker.plugins().iter();
+        if !plugins.any(|plugin| plugin.id == id && plugin.apart) {
+            return None;
+        }
+        if !self.saved.chosen.iter().any(|chosen| chosen == id) {
+            return Some(PluginProgram::OnSave);
+        }
+        if !self.missing.iter().any(|missing| missing == id) {
+            return None;
+        }
+        Some(match download {
+            None => PluginProgram::Missing,
+            Some(Download::Running(_)) => PluginProgram::Running,
+            Some(Download::Failed) => PluginProgram::Failed,
+            Some(Download::NotTrusted) => PluginProgram::NotTrusted,
+        })
     }
 
     pub fn notice(&self) -> Option<PluginsNotice> {

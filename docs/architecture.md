@@ -89,6 +89,7 @@ crates/
     http/                 REST API + WebSocket
     github-api/           GitHub GraphQL API client (D74)
     ai-providers/         clients of the APIs of the AI providers, for the AI plugin (D76, D81)
+    plugin-programs/      the desktop's downloaded plugins: download, signature and conversation (D93)
     smtp/                 SMTP client for the emails (D75)
   plugins/
     notifications/  mcp/  github/  ai/  email/
@@ -96,6 +97,7 @@ crates/
 apps/
   server/                 server binary
   desktop/                desktop app
+  plugins/                the plugins the desktop downloads, one program each (D93)
   web/                    web packaging
 ```
 
@@ -134,7 +136,7 @@ Plugins act through the same use cases as the interface, with their own **actor*
 ### Installation
 
 - **Phase 1 (now):** first-party plugins are crates compiled into the binary. "Installing" means enabling them and running `install`; "uninstalling" means `uninstall` (data purge) and disabling them. They are installed per server (by the server operator, or by the user in local mode) and enabled per project (by the project admin). Today the organization chooses the plugins it wants, in the first launch or in the page «Plugins» (E11-4, D71), among those the server carries (`CEIBA_PLUGINS`, E11-1), and can erase what one it turned off had stored (E11-2, D79); the admin of each project turns off there those it does not need (E11-3, D80); the first one, notifications, lives in `crates/plugins/notifications` and asks everything through its `Core` port, which `ceiba-integration` answers with use cases (D72). The second, `crates/plugins/mcp`, connects an AI assistant over MCP and is built the same way; it has no data or events of its own (D73). The third, `crates/plugins/github`, asks GitHub every few minutes and keeps its own copy of what names each issue (D74). The fourth, `crates/plugins/email`, sends by SMTP what was not read in the bell, which `notifications` offers to any channel (D75). The fifth, `crates/plugins/ai`, asks a model about a project as the person sees it, and can change nothing (D76). The registry, the common `Plugin` contract and `install` wait until two plugins repeat something.
-- **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one.
+- **Phase 2 (future):** dynamic loading of third-party plugins as WASM components, with the same contract. That is why the contract is serializable from day one. Before that, in the desktop, the first-party plugins that talk to the outside (GitHub and AI) are separate programs, signed by Ceiba, which are downloaded when they are chosen and removed when they no longer are (D91, D93). They only replace the `GitHub` and `AiProvider` adapters: `ceiba-wiring` receives them through `Outside`, which on the server is everything built in.
 
 ## Automation (how it works and why it lives in the core)
 

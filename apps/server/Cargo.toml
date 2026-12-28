@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 axum.workspace = true
 ceiba-email.workspace = true
-ceiba-ai-providers.workspace = true
+ceiba-ai-providers = { workspace = true, features = ["ask"] }
 ceiba-github-api.workspace = true
 ceiba-http.workspace = true
 ceiba-identity.workspace = true
@@ -28,7 +28,7 @@ ceiba-workflow.workspace = true
 # The server's public API and housekeeping use PostgreSQL types directly;
 # never enable SQLite here (D5).
 ceiba-storage-sql = { workspace = true, features = ["postgres"] }
-ceiba-wiring = { workspace = true, features = ["postgres"] }
+ceiba-wiring = { workspace = true, features = ["built-in", "postgres"] }
 # Compresses the backups (E13-4); `ceiba-wiring` already links it.
 flate2.workspace = true
 # `net`: the listener; `time`: the housekeeping and delivery intervals;

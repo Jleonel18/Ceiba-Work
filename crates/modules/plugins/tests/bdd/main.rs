@@ -1,4 +1,4 @@
-//! Scenarios of the plugins module (E11-1, E11-2, E11-3, E11-4).
+//! Scenarios of the plugins module (E11-1 to E11-9).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -6,18 +6,19 @@ use std::collections::HashMap;
 
 use ceiba_kernel::{IdGenerator, SystemClock, UuidV7Generator};
 use ceiba_plugins::application::ports::{
-    PluginAccess, PluginChoiceRepository as _, ProjectPermission, ProjectPluginAccess, StorageError,
+    DownloadError, PluginAccess, PluginChoiceRepository as _, ProjectPermission,
+    ProjectPluginAccess, StorageError,
 };
 use ceiba_plugins::application::{
-    ChoosePlugins, ChoosePluginsCommand, ChoosePluginsError, ErasePluginData, ErasePluginDataError,
-    IsPluginChosen, IsPluginOn, TurnProjectPlugin, TurnProjectPluginError, ViewPlugins,
-    ViewPluginsError, ViewProjectPlugins,
+    ChoosePlugins, ChoosePluginsCommand, ChoosePluginsError, DownloadPlugin, DownloadPluginError,
+    ErasePluginData, ErasePluginDataError, IsPluginChosen, IsPluginOn, KeepPrograms, PluginsView,
+    TurnProjectPlugin, TurnProjectPluginError, ViewPlugins, ViewPluginsError, ViewProjectPlugins,
 };
 use ceiba_plugins::domain::{
     AccountId, InstalledPlugins, MissingPlugin, OrganizationId, Plugin, PluginChoice,
     PluginsChosen, ProjectId, ProjectPlugin, Selection, SelectionViolation, WorkspaceUse,
 };
-use ceiba_plugins::testing::InMemoryPluginChoiceRepository;
+use ceiba_plugins::testing::{InMemoryPluginChoiceRepository, InMemoryPrograms};
 use cucumber::{World, given, then, when};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,8 @@ enum Refusal {
     ProjectNotFound,
     NotPerProject(Plugin),
     NotChosen,
+    NotTrusted,
+    NotDownloaded,
 }
 
 /// Only the owner manages the plugins.
@@ -65,6 +68,7 @@ impl ProjectPluginAccess for Members {
 #[derive(Debug, Default, World)]
 struct PluginsWorld {
     choices: InMemoryPluginChoiceRepository,
+    programs: InMemoryPrograms,
     access: OnlyOwner,
     accounts: HashMap<String, AccountId>,
     seen: u32,
@@ -107,17 +111,24 @@ impl PluginsWorld {
             }
         };
         let ids = UuidV7Generator::new(SystemClock);
-        let answer = ChoosePlugins::new(&self.choices, &self.access, &SystemClock, &ids)
-            .execute(ChoosePluginsCommand {
-                actor,
-                organization: self.organization(),
-                selection,
-                seen_revision: self.seen,
-            })
-            .await;
+        let answer = ChoosePlugins::new(
+            &self.choices,
+            &self.access,
+            &self.programs,
+            &SystemClock,
+            &ids,
+        )
+        .execute(ChoosePluginsCommand {
+            actor,
+            organization: self.organization(),
+            selection,
+            seen_revision: self.seen,
+        })
+        .await;
         self.refused = match answer {
-            Ok(choice) => {
-                self.seen = choice.revision();
+            Ok(chosen) => {
+                self.seen = chosen.choice.revision();
+                assert_eq!(chosen.missing, self.missing().await);
                 None
             }
             Err(ChoosePluginsError::NotAllowed) => Some(Refusal::NotAllowed),
@@ -129,7 +140,7 @@ impl PluginsWorld {
 
     async fn view(&mut self, name: &str) {
         let actor = self.account(name);
-        let answer = ViewPlugins::new(&self.choices, &self.access)
+        let answer = ViewPlugins::new(&self.choices, &self.access, &self.programs)
             .execute(actor, self.organization())
             .await;
         match answer {
@@ -142,13 +153,40 @@ impl PluginsWorld {
         }
     }
 
-    async fn stored(&mut self) -> Option<PluginChoice> {
+    /// What its owner sees.
+    async fn seen_by_owner(&self) -> PluginsView {
         let owner = self.access.0.unwrap().0;
-        ViewPlugins::new(&self.choices, &self.access)
+        ViewPlugins::new(&self.choices, &self.access, &self.programs)
             .execute(owner, self.organization())
             .await
             .unwrap()
-            .choice
+    }
+
+    async fn stored(&mut self) -> Option<PluginChoice> {
+        self.seen_by_owner().await.choice
+    }
+
+    async fn missing(&self) -> Vec<Plugin> {
+        self.seen_by_owner().await.missing
+    }
+
+    async fn download(&mut self, name: &str, plugin: Plugin) {
+        let actor = self.account(name);
+        let answer = DownloadPlugin::new(&self.choices, &self.access, &self.programs)
+            .execute(actor, self.organization(), plugin)
+            .await;
+        self.refused = match answer {
+            Ok(()) => None,
+            Err(DownloadPluginError::NotAllowed) => Some(Refusal::NotAllowed),
+            Err(DownloadPluginError::NotChosen) => Some(Refusal::NotChosen),
+            Err(DownloadPluginError::Download(DownloadError::NotTrusted)) => {
+                Some(Refusal::NotTrusted)
+            }
+            Err(DownloadPluginError::Download(DownloadError::Unreachable(_))) => {
+                Some(Refusal::NotDownloaded)
+            }
+            Err(error) => panic!("{error:?}"),
+        };
     }
 
     async fn assert_choice(&mut self, workspace_use: &str, plugins: Vec<Plugin>) {
@@ -489,6 +527,107 @@ fn refused_not_per_project(world: &mut PluginsWorld, id: String) {
 #[then("se rechaza porque el proyecto no existe")]
 fn refused_no_project(world: &mut PluginsWorld) {
     assert_eq!(world.refused, Some(Refusal::ProjectNotFound));
+}
+
+#[given(expr = "que los programas de {string} se descargan aparte")]
+fn are_apart(world: &mut PluginsWorld, list: String) {
+    world.programs.set_apart(plugins(&list));
+}
+
+#[then("no falta ningún programa")]
+async fn none_missing(world: &mut PluginsWorld) {
+    assert_eq!(world.refused, None);
+    assert_eq!(world.missing().await, []);
+}
+
+#[then(expr = "falta el programa de {string}")]
+async fn is_missing(world: &mut PluginsWorld, id: String) {
+    assert_eq!(world.missing().await, [plugin(&id)]);
+}
+
+#[then("en el equipo no hay programas")]
+fn no_programs(world: &mut PluginsWorld) {
+    assert_eq!(world.programs.here(), []);
+}
+
+#[then(expr = "en el equipo están los programas de {string}")]
+fn programs_here(world: &mut PluginsWorld, list: String) {
+    assert_eq!(world.programs.here(), plugins(&list));
+}
+
+#[when(expr = "{string} descarga el plugin {string}")]
+async fn downloads(world: &mut PluginsWorld, name: String, id: String) {
+    world.download(&name, plugin(&id)).await;
+}
+
+#[given(expr = "que {string} descargó los plugins {string}")]
+async fn downloaded(world: &mut PluginsWorld, name: String, list: String) {
+    for plugin in plugins(&list) {
+        world.download(&name, plugin).await;
+        assert_eq!(world.refused, None);
+    }
+}
+
+#[then(regex = r"^se ha descargado (\d+) (?:vez|veces)$")]
+fn times_downloaded(world: &mut PluginsWorld, times: usize) {
+    assert_eq!(world.refused, None);
+    assert_eq!(world.programs.downloads(), times);
+}
+
+#[given("que lo que se descarga no es de Ceiba")]
+fn not_of_ceiba(world: &mut PluginsWorld) {
+    world.programs.set_not_trusted(true);
+}
+
+#[then("se rechaza porque el programa no es de fiar")]
+fn refused_not_trusted(world: &mut PluginsWorld) {
+    assert_eq!(world.refused, Some(Refusal::NotTrusted));
+}
+
+#[then("se rechaza porque no se pudo descargar")]
+fn refused_not_downloaded(world: &mut PluginsWorld) {
+    assert_eq!(world.refused, Some(Refusal::NotDownloaded));
+}
+
+#[given("que el equipo no deja borrar programas")]
+fn cannot_remove(world: &mut PluginsWorld) {
+    world.programs.set_stuck(true);
+}
+
+#[when("el equipo ya deja borrar programas")]
+fn can_remove(world: &mut PluginsWorld) {
+    world.programs.set_stuck(false);
+}
+
+#[when("se actualiza la aplicación")]
+fn updated(world: &mut PluginsWorld) {
+    world.programs.update();
+}
+
+#[when("se queda sin conexión")]
+fn goes_offline(world: &mut PluginsWorld) {
+    world.programs.set_offline(true);
+}
+
+#[when("vuelve la conexión")]
+fn comes_back(world: &mut PluginsWorld) {
+    world.programs.set_offline(false);
+}
+
+#[when(expr = "el programa de {string} no se puede descargar")]
+fn is_not_published(world: &mut PluginsWorld, id: String) {
+    world.programs.unpublish(plugin(&id));
+}
+
+/// What fails is told, and it is what stays missing.
+#[when("se abre la aplicación")]
+async fn application_opens(world: &mut PluginsWorld) {
+    let failed = KeepPrograms::new(&world.choices, &world.programs)
+        .execute()
+        .await
+        .unwrap();
+    let failed: Vec<_> = failed.into_iter().map(|(plugin, _)| plugin).collect();
+    assert_eq!(failed, world.missing().await);
 }
 
 fn main() {

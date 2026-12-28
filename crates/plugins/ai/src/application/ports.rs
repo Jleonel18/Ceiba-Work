@@ -1,5 +1,6 @@
 //! Output ports of the AI plugin.
 
+use std::borrow::Cow;
 use std::future::Future;
 
 use ceiba_kernel::Id;
@@ -103,7 +104,7 @@ pub trait Core {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     /// Who it is and what it must do. Always the same.
-    pub instructions: &'static str,
+    pub instructions: Cow<'static, str>,
     /// The project. The same while nobody changes it, so that the provider
     /// can remember it from one question to the next.
     pub project: String,
@@ -126,6 +127,8 @@ pub enum ProviderError {
     Declined,
     /// The answer was cut before its end: it was too long.
     AnswerTooLong,
+    /// The program that asks is not on this computer (D91).
+    NotDownloaded,
     /// It does not accept what is asked, and will not if it is repeated,
     /// such as a model the account may not use. With the detail for the
     /// logs, like the next one.

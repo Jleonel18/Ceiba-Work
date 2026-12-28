@@ -23,8 +23,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DeliveryWaker, GitHubSettings, LogFilter, LogFormat, WebInterface, install_logs, local_router,
-    spawn_event_delivery, vault_with_key_file,
+    BuiltIn, DeliveryWaker, GitHubSettings, LogFilter, LogFormat, WebInterface, install_logs,
+    local_router, spawn_event_delivery, vault_with_key_file,
 };
 
 #[tokio::main]
@@ -81,12 +81,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             return Err(error.into());
         }
     };
-    let app = local_router(&storage, waker, github, interface, Vec::new()).layer(
-        axum::middleware::from_fn(move |request: Request, next: Next| {
+    let app = local_router(
+        &storage,
+        waker,
+        BuiltIn::default(),
+        github,
+        interface,
+        Vec::new(),
+    )
+    .layer(axum::middleware::from_fn(
+        move |request: Request, next: Next| {
             let hosts = Arc::clone(&hosts);
             async move { only_loopback_host(&hosts, request, next).await }
-        }),
-    );
+        },
+    ));
 
     println!("listening on http://{local}");
     #[cfg(unix)]

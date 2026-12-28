@@ -485,6 +485,7 @@ El modo local usa el mismo esquema en un único archivo SQLite por espacio de tr
 ```
 <espacio-de-trabajo>/
   ceiba.db                   base SQLite con todas las tablas de este documento
+  plugins/<versión>/         programas de los plugins en uso, descargados y firmados; ninguna copia los lleva (D93)
 ```
 
 Para no tener dos modelos distintos, el modo local no elimina las tablas de identidad: al crear el espacio de trabajo se insertan una única fila en `ACCOUNT` (el usuario local) y su organización, de la que es Owner, y se le da membresía de admin en cada proyecto que crea. La cuenta local (`Account::local`) tiene nombre de usuario y ni email ni contraseña, así que `password_hash` es opcional en los dos motores; nunca inicia sesión y no tiene sesiones. El código del equipo de la organización se genera, pero nunca se muestra ni se usa (D63).

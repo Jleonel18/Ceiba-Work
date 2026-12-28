@@ -75,7 +75,7 @@ pub fn key() -> ApiKey {
 pub fn prompt() -> Prompt {
     let idea = Idea::new(IdeaKind::Story, "Entrar", "Con correo").unwrap();
     Prompt {
-        instructions: "Be brief.",
+        instructions: "Be brief.".into(),
         project: "Project APP\n".to_owned(),
         before: vec![
             Turn::Person("Dame ideas".to_owned()),

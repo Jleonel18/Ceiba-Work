@@ -124,6 +124,7 @@ node apps/web/smoke/local.js <carpeta para las capturas>
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mvp.js`     | El MVP solo por la interfaz, en español e inglés, en ordenador y teléfono; las preguntas para empezar (E11-4), fundar y la segunda persona, solo en español y en ordenador (E13-3). |
 | `local.js`   | El modo local del escritorio: las preguntas para empezar y el primer arranque, proyecto, tareas, sprint, arrastre, rutas solo del servidor, persistencia al reiniciar el proceso, el `X-Request-Id` de cada respuesta y un fallo forzado seguido desde la pantalla hasta los registros, en español e inglés (E13-1, D64). |
+| `downloads.js` | Los plugins que descarga el escritorio, en la página «Plugins» del modo local: la descarga, una que falla, una que no es de Ceiba y una que falta tras actualizar, en computadora y teléfono (E11-5, D93). Se arranca como `local.js`, y simula los programas de los plugins. |
 | `cuentas.js` | Cuentas, organización, miembros y código del proyecto (E1, E3, E13-5).                                                                          |
 | `issues.js`  | Crear, mover, comentar, observar y eliminar tareas (E4).                                                                                        |
 | `board.js`   | El tablero: columnas, tarjetas arrastradas, sprints (E5-1, E5-4, E6-1).                                                                         |
@@ -202,17 +203,44 @@ La aplicación de escritorio (`apps/desktop`, D63) lee la interfaz del disco al 
 cargo run -p ceiba-desktop
 ```
 
-El instalador lleva la interfaz como recurso, que se añade solo al empaquetar (`apps/desktop/tauri.bundle.conf.json`), así que compilar el workspace nunca necesita `apps/web/dist`. En macOS, genera el DMG sin firmar con la [CLI de Tauri](https://v2.tauri.app/reference/cli/):
+El instalador lleva la interfaz como recurso, que se añade solo al empaquetar (`apps/desktop/tauri.bundle.conf.json`), así que compilar el workspace nunca necesita `apps/web/dist`. Se genera con la [CLI de Tauri](https://v2.tauri.app/reference/cli/), cada uno en su sistema: `dmg` en macOS, `nsis` en Windows y `deb,rpm` en Linux:
 
 ```bash
 (cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)
 ```
 
+GitHub Actions los genera, los instala y los prueba en los tres sistemas en cada push que cambia `apps/desktop` o los plugins que descarga ([`installers.yml`](.github/workflows/installers.yml), D92), y los deja en los artefactos de la ejecución. Para probar uno ya instalado en tu equipo, en Linux:
+
+```bash
+CEIBA_TEST_INSTALLED_APP=/usr/bin/ceiba-desktop CEIBA_TEST_INSTALLERS=target/release/bundle/deb cargo test -p ceiba-desktop --test installed
+```
+
+Para publicar una versión, sube antes la `version` del `Cargo.toml` raíz y crea en `main` la etiqueta `v<versión>`: los instaladores y los programas de los plugins quedan en un borrador de la versión en GitHub, que publica una persona. La etiqueta no pasa sin la clave de los plugins.
+
+### La clave de los plugins
+
+El escritorio descarga GitHub y la IA como programas aparte, y solo ejecuta los firmados con la clave de Ceiba (D93). Quien publica la crea una vez, en su propio equipo:
+
+```bash
+cargo run -p ceiba-plugin-programs --example sign_programs -- new-key ceiba-plugins.key
+```
+
+Muestra la clave pública, que va en `crates/adapters/plugin-programs/ceiba-plugins.pub` con un pull request. El contenido de `ceiba-plugins.key` es la privada: guárdala en GitHub como el secreto `CEIBA_PLUGIN_SIGNING_KEY` y conserva una copia en un sitio seguro, fuera del repositorio. Quien la tenga puede hacer que la aplicación ejecute cualquier programa. Si se pierde, o la consigue otra persona, crea otra: solo la usarán las versiones de la aplicación publicadas desde entonces.
+
+Para probarlos sin publicar, compila la aplicación con una clave tuya y dile dónde están los programas:
+
+```bash
+export CEIBA_PLUGIN_KEY="$(cargo run -q -p ceiba-plugin-programs --example sign_programs -- new-key /tmp/plugins.key)"
+export CEIBA_PLUGIN_SIGNING_KEY="$(cat /tmp/plugins.key)"
+```
+
+Después compílalos con `cargo build --release -p ceiba-plugin-apps`, copia cada uno con el nombre de su sistema y fírmalo, como hace [`installers.yml`](.github/workflows/installers.yml), y abre la aplicación con `CEIBA_PLUGINS_URL=file:///la/carpeta/`.
+
 ## El escritorio, a mano
 
-Instala el DMG de macOS generado (o el instalador de tu sistema) y comprueba lo siguiente:
+Instala el instalador de tu sistema y comprueba lo siguiente:
 
-1. **Instalación y apertura.** Copia la aplicación del instalador a la carpeta habitual de aplicaciones y ábrela. En macOS la aplicación no está firmada, así que la primera vez Gatekeeper la rechaza: ábrela con clic derecho → Abrir, o permítela en Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente. Resultado esperado: aparece la ventana del escritorio sin pedir la dirección de un servidor ni iniciar sesión.
+1. **Instalación y apertura.** Copia la aplicación del instalador a la carpeta habitual de aplicaciones y ábrela. En macOS la aplicación no está firmada, así que la primera vez Gatekeeper la rechaza: ábrela con clic derecho → Abrir, o permítela en Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente. En Windows, SmartScreen avisa: Más información → Ejecutar de todas formas. Resultado esperado: aparece la ventana del escritorio sin pedir la dirección de un servidor ni iniciar sesión.
 2. **Primer arranque.** Escribe un nombre de organización y un nombre de usuario. Resultado esperado: se abre el espacio local y aparece la lista vacía de proyectos; no se piden correo, contraseña ni configuración de cuenta.
 3. **Trabajo en un proyecto.** Crea un proyecto Scrum, dos tareas y un sprint; planifica una tarea, inicia el sprint y arrastra su tarjeta a «En curso». Resultado esperado: aparecen el proyecto, las tareas y el sprint, y la tarjeta queda en la columna de destino.
 4. **Idioma.** Cambia el idioma de la interfaz. Resultado esperado: cambian los textos sin perder el proyecto abierto ni sus datos.
@@ -220,7 +248,8 @@ Instala el DMG de macOS generado (o el instalador de tu sistema) y comprueba lo 
 6. **Archivo SQLite.** Abre la carpeta de datos de la aplicación, con el nombre de su identificador `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` en macOS, `~/.local/share/org.ceibawork.desktop` en Linux y `%APPDATA%\org.ceibawork.desktop` en Windows. Comprueba que allí está `ceiba.db` (su estructura está en [el modelo de datos](docs/data-model.es.md)). Resultado esperado: la base del espacio local está en ese archivo, no en una base de datos de servidor.
 7. **Uso sin conexión.** Apaga el wifi y abre el proyecto; crea o mueve una tarea. Resultado esperado: el espacio local sigue funcionando sin conexión de red.
 8. **Modo de una persona.** Busca pantallas de cuenta, organización, inicio de sesión, miembros del proyecto y códigos para unirse. Resultado esperado: no se ofrecen; el espacio de trabajo es local a su propietario.
-9. **Copias.** Desde el menú «Copias de seguridad», guarda una copia, cambia algo y restáurala. Después cierra la aplicación, sustituye el contenido de `ceiba.db` por cualquier texto (en un espacio de prueba) y ábrela. Resultado esperado: al restaurar, la aplicación se reinicia con lo que tenía la copia, y lo que había queda en `backups` como `ceiba-before-restore-…`; con el archivo dañado, ofrece restaurar una copia y lo recupera. En macOS, copiar y pegar con el teclado siguen funcionando.
+9. **Plugins.** En la página «Plugins», elige GitHub y guarda. Resultado esperado: dice que se está descargando y, al terminar, la pestaña «GitHub» de un proyecto conecta un repositorio. Sin conexión, dice que no se pudo descargar y ofrece reintentar. Al quitarlo y guardar, su programa desaparece de la carpeta `plugins` de los datos.
+10. **Copias.** Desde el menú «Copias de seguridad», guarda una copia, cambia algo y restáurala. Después cierra la aplicación, sustituye el contenido de `ceiba.db` por cualquier texto (en un espacio de prueba) y ábrela. Resultado esperado: al restaurar, la aplicación se reinicia con lo que tenía la copia, y lo que había queda en `backups` como `ceiba-before-restore-…`; con el archivo dañado, ofrece restaurar una copia y lo recupera. En macOS, copiar y pegar con el teclado siguen funcionando.
 
 ## Pendiente de acordar
 

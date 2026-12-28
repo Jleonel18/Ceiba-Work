@@ -146,7 +146,7 @@ where
         let mut before = conversation.turns().to_vec();
         before.pop();
         let prompt = Prompt {
-            instructions: INSTRUCTIONS,
+            instructions: INSTRUCTIONS.into(),
             project: text,
             before,
             details,

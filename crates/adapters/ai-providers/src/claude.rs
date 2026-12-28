@@ -29,7 +29,8 @@ pub(crate) struct ClaudeApi {
     pub(crate) transport: Transport,
 }
 
-/// The model of each tier: when a better one comes out, it changes here.
+/// The model of each tier: when a better one comes out, it changes here,
+/// and its name in `names`.
 fn model(tier: ModelTier) -> &'static str {
     match tier {
         ModelTier::Best => "claude-opus-5-6",
@@ -164,14 +165,6 @@ fn read(message: &Message) -> Result<Option<Reply>, ProviderError> {
         .find(|block| block.r#type == "text")
         .and_then(|block| block.text.as_deref());
     Ok(text.and_then(shape::read))
-}
-
-pub(crate) fn model_name(tier: ModelTier) -> &'static str {
-    match tier {
-        ModelTier::Best => "Claude Opus 5.6",
-        ModelTier::Balanced => "Claude Sonnet 5.6",
-        ModelTier::Fast => "Claude Haiku 5.5",
-    }
 }
 
 impl ClaudeApi {

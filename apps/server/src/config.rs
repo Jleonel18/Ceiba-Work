@@ -18,7 +18,7 @@ use ceiba_http::MetricsToken;
 use ceiba_plugins::domain::{InstalledPlugins, Plugin};
 use ceiba_security::SecretVault;
 use ceiba_smtp::{InvalidMailSettings, SmtpMailer};
-use ceiba_wiring::{DEFAULT_BACKUP_KEEP, DEFAULT_GITHUB_SYNC, GitHubSettings};
+use ceiba_wiring::{BuiltIn, DEFAULT_BACKUP_KEEP, DEFAULT_GITHUB_SYNC, GitHubSettings};
 
 pub const DATABASE_URL: &str = "CEIBA_DATABASE_URL";
 pub const LISTEN: &str = "CEIBA_LISTEN";
@@ -114,12 +114,12 @@ pub struct ServerConfig {
     /// Unset, all of them.
     pub plugins: InstalledPlugins,
     /// The GitHub plugin (E12, D74): `CEIBA_SECRET_KEY`, which seals the
-    /// tokens and is never shown; `CEIBA_GITHUB_API_URL`, for an Enterprise
-    /// Server; and `CEIBA_GITHUB_SYNC_MINUTES`.
+    /// tokens and is never shown, and `CEIBA_GITHUB_SYNC_MINUTES`.
     pub github: GitHubSettings,
-    /// Where the AI plugin asks (E14, D76): `CEIBA_AI_API_URL`, for a
-    /// gateway that speaks like the API of Claude.
-    pub ai: AiProviders,
+    /// Where the plugins ask: `CEIBA_GITHUB_API_URL`, for an Enterprise
+    /// Server (E12, D74), and `CEIBA_AI_API_URL`, for a gateway that speaks
+    /// like the API of Claude (E14, D76).
+    pub outside: BuiltIn,
     /// The email plugin (E15, D75). `None` without `CEIBA_SMTP_URL`: no
     /// email is sent.
     pub mail: Option<MailConfig>,
@@ -425,12 +425,6 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         .transpose()?;
 
     let github = GitHubSettings {
-        api: match var(GITHUB_API_URL) {
-            None => GitHubApi::default(),
-            Some(value) => {
-                GitHubApi::at(&value).map_err(|_| ConfigError::InvalidGitHubApiUrl(value))?
-            }
-        },
         vault: match var(SECRET_KEY) {
             None => SecretVault::default(),
             Some(value) => SecretVault::with_key(&value).map_err(|_| ConfigError::WeakSecretKey)?,
@@ -444,11 +438,19 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         },
     };
 
-    let ai = match var(AI_API_URL) {
-        None => AiProviders::default(),
-        Some(value) => AiProviders::default()
-            .with(Provider::Claude, &value)
-            .map_err(|_| ConfigError::InvalidAiApiUrl(value))?,
+    let outside = BuiltIn {
+        github: match var(GITHUB_API_URL) {
+            None => GitHubApi::default(),
+            Some(value) => {
+                GitHubApi::at(&value).map_err(|_| ConfigError::InvalidGitHubApiUrl(value))?
+            }
+        },
+        ai: match var(AI_API_URL) {
+            None => AiProviders::default(),
+            Some(value) => AiProviders::default()
+                .with(Provider::Claude, &value)
+                .map_err(|_| ConfigError::InvalidAiApiUrl(value))?,
+        },
     };
 
     let mail = match var(SMTP_URL) {
@@ -487,7 +489,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         attachment_bytes_per_organization,
         plugins,
         github,
-        ai,
+        outside,
         mail,
     })
 }
@@ -628,10 +630,10 @@ mod tests {
 
     #[test]
     fn ai_asks_claude_unless_told_where() {
-        let shown = format!("{:?}", with_url(&[]).unwrap().ai);
+        let shown = format!("{:?}", with_url(&[]).unwrap().outside.ai);
         assert!(shown.contains("https://api.anthropic.com"));
         let config = with_url(&[(AI_API_URL, "http://localhost:9000/")]).unwrap();
-        assert!(format!("{:?}", config.ai).contains("\"http://localhost:9000\""));
+        assert!(format!("{:?}", config.outside.ai).contains("\"http://localhost:9000\""));
         let error = with_url(&[(AI_API_URL, "ai.example.com")]).unwrap_err();
         assert!(error.to_string().contains(AI_API_URL));
     }

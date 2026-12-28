@@ -1,3 +1,7 @@
+// On Windows, a program with a window and no console besides it (E13-6). While
+// developing, the console shows the logs.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod backup_menu;
 mod save_file;
 
@@ -11,12 +15,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use axum::Router;
 use ceiba_desktop::backups::{OpenError, Workspace};
 use ceiba_desktop::navigation::{Navigation, navigation};
+use ceiba_desktop::plugins::Programs;
 use ceiba_desktop::texts::{Texts, language_of};
 use ceiba_desktop::{app::desktop_router, bridge};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DEFAULT_BACKUP_KEEP, DeliveryWaker, LogFilter, LogFormat, WebInterface, install_logs,
-    spawn_daily_backups, spawn_event_delivery, spawn_github_sync,
+    DEFAULT_BACKUP_KEEP, DeliveryWaker, LogFilter, LogFormat, Outside as _, WebInterface,
+    install_logs, spawn_daily_backups, spawn_event_delivery, spawn_github_sync,
+    spawn_keep_programs,
 };
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
@@ -26,7 +32,8 @@ use tokio::task::JoinHandle;
 struct DesktopState {
     router: Router,
     storage: Mutex<Option<SqliteStorage>>,
-    /// The delivery of the events, GitHub and the daily backups.
+    /// The delivery of the events, GitHub, the programs of the plugins and
+    /// the daily backups.
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -86,6 +93,7 @@ fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn
     let data_dir = app.path().app_data_dir()?;
     create_private_directory(&data_dir)?;
     let workspace = Workspace::new(data_dir);
+    let programs = Programs::from_environment(&workspace.plugins())?;
     let storage = tauri::async_runtime::block_on(workspace.open())?;
     backup_menu::install(app.handle(), workspace.clone(), texts)?;
     let github = workspace.github();
@@ -94,7 +102,8 @@ fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn
     let tasks = tauri::async_runtime::block_on(async {
         vec![
             spawn_event_delivery(&storage, waker.clone()),
-            spawn_github_sync(&storage, github.clone()),
+            spawn_github_sync(&storage, github.clone(), programs.github().clone()),
+            spawn_keep_programs(&storage, programs.programs().clone()),
             spawn_daily_backups(
                 workspace.writer(),
                 workspace.backups(),
@@ -103,7 +112,7 @@ fn initialize(app: &mut tauri::App, texts: &'static Texts) -> Result<(), Box<dyn
             ),
         ]
     });
-    let router = desktop_router(&storage, waker, github, interface);
+    let router = desktop_router(&storage, waker, programs, github, interface);
     if !app.manage(DesktopState {
         router,
         storage: Mutex::new(Some(storage)),

@@ -3883,6 +3883,21 @@ dialog.issue-panel .dlg-body {
   margin: -12px 20px 10px 52px;
   font-size: 14px;
 }
+/* the program of a plugin that is downloaded, under the words of its row */
+.plugins li > .program:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  /* padding: a margin would leave the last row against its border */
+  margin: -12px 20px 0 52px;
+  padding-bottom: 14px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.plugins .program .link-act {
+  padding: 2px 0;
+}
 .plugin input {
   width: 18px;
   height: 18px;
@@ -3987,6 +4002,9 @@ dialog.issue-panel .dlg-body {
   }
   .plugin {
     padding: 14px 16px;
+  }
+  .plugins li > .program:not(:empty) {
+    margin: -10px 16px 0 48px;
   }
   .plugins-page .btn.go {
     width: 100%;

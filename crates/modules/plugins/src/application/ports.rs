@@ -54,6 +54,10 @@ pub trait PluginChoiceRepository {
         organization: OrganizationId,
     ) -> impl Future<Output = Result<Option<PluginChoice>, StorageError>> + Send;
 
+    /// The plugins installed that some organization chose, in the order of
+    /// the catalogue: those that some program is needed for (E11-7).
+    fn chosen_by_someone(&self) -> impl Future<Output = Result<Vec<Plugin>, StorageError>> + Send;
+
     /// Saves the choice and its event in one transaction. Only the revision
     /// after the stored one is saved, 1 if there is none; checking and
     /// saving are one atomic operation.
@@ -92,6 +96,57 @@ pub trait PluginChoiceRepository {
         &self,
         event: &ProjectPluginTurned,
     ) -> impl Future<Output = Result<TurnOutcome, StorageError>> + Send;
+}
+
+/// Why the program of a plugin is not on the computer after asking for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadError {
+    /// It did not come. With the detail for the logs.
+    Unreachable(String),
+    /// What came is not what Ceiba signed for this version of the
+    /// application: nothing of it was kept (E11-6).
+    NotTrusted,
+    /// The computer could not keep it.
+    Storage(StorageError),
+}
+
+/// The programs of the plugins that the application does not carry inside
+/// (D91, D93). Which plugins are chosen is not known here.
+pub trait PluginPrograms {
+    /// Whether the plugin works with a program that is downloaded.
+    fn is_apart(&self, plugin: Plugin) -> bool;
+
+    /// Whether its program is on the computer, as Ceiba signed it for this
+    /// version of the application.
+    fn is_here(&self, plugin: Plugin) -> impl Future<Output = bool> + Send;
+
+    /// Downloads it, and leaves no other version of it.
+    fn download(&self, plugin: Plugin) -> impl Future<Output = Result<(), DownloadError>> + Send;
+
+    /// Removes every version of it; nothing if there is none.
+    fn remove(&self, plugin: Plugin) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// Every plugin is inside, as on a server: there is nothing to download.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AllInside;
+
+impl PluginPrograms for AllInside {
+    fn is_apart(&self, _plugin: Plugin) -> bool {
+        false
+    }
+
+    async fn is_here(&self, _plugin: Plugin) -> bool {
+        true
+    }
+
+    async fn download(&self, _plugin: Plugin) -> Result<(), DownloadError> {
+        Ok(())
+    }
+
+    async fn remove(&self, _plugin: Plugin) -> Result<(), StorageError> {
+        Ok(())
+    }
 }
 
 /// Who may see and choose the plugins of an organization. The composition

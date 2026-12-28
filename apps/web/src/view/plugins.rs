@@ -5,7 +5,7 @@
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::{PluginInfo, WorkspaceUse};
 use ceiba_ui::screens::account::Loadable;
-use ceiba_ui::screens::plugins::{PluginsNotice, Step};
+use ceiba_ui::screens::plugins::{PluginProgram, PluginsNotice, Step};
 use leptos::ev;
 use leptos::prelude::*;
 
@@ -69,6 +69,7 @@ fn PluginList() -> impl IntoView {
     let saving = move || store.plugins(|page| page.is_saving());
     let row = move |plugin: PluginInfo| {
         let id = plugin.id.clone();
+        let (apart, program_of) = (plugin.apart, plugin.id.clone());
         let words = {
             let id = id.clone();
             move || t().plugin(&id)
@@ -94,6 +95,7 @@ fn PluginList() -> impl IntoView {
                     {(!plugin.ready).then(|| view! { <span class="coming">{move || t().coming}</span> })}
                 </label>
                 {move || connects.get().then(|| view! { <ConnectLink/> })}
+                {apart.then(|| view! { <Program id=program_of/> })}
             </li>
         }
     };
@@ -119,6 +121,66 @@ fn PluginList() -> impl IntoView {
         }
     }
     }
+}
+
+/// The program of a plugin that is downloaded (E11-5), under its row and out
+/// of its label, so that the button does not tick it.
+#[component]
+fn Program(id: String) -> impl IntoView {
+    let store = store();
+    let t = move || &store.texts().plugins;
+    let id = StoredValue::new(id);
+    let program = Memo::new(move |_| store.with(|app| app.plugin_program(&id.read_value())));
+    let place = move || format!("program-{}", id.read_value());
+    let button = move |words: Signal<&'static str>| {
+        // With the name of the plugin: there may be several alike.
+        let name = move || {
+            let id = id.get_value();
+            let plugin = t().plugin(&id).map_or(id, |words| words.title.to_owned());
+            format!("{}: {plugin}", words.get())
+        };
+        view! {
+            <button class="link-act" type="button" aria-label=name
+                on:click=move |_| {
+                    store.send(Msg::DownloadPluginPressed(id.get_value()));
+                    // The button goes away: whoever uses the keyboard stays
+                    // in the line that says how it goes.
+                    focus(&format!("#{}", place()));
+                }>
+                {move || words.get()}
+            </button>
+        }
+    };
+    let download = Signal::derive(move || t().download);
+    let again = Signal::derive(move || store.texts().retry);
+    let content = move || {
+        program.get().map(|program| match program {
+            PluginProgram::OnSave => {
+                view! { <span>{move || t().downloads_on_save}</span> }.into_any()
+            }
+            PluginProgram::Missing => view! {
+                <span>{move || t().not_downloaded_yet}</span>
+                {button(download)}
+            }
+            .into_any(),
+            PluginProgram::Running => view! {
+                <Spinner/> <span>{move || t().downloading}</span>
+            }
+            .into_any(),
+            PluginProgram::Failed => view! {
+                <span>{move || t().download_failed}</span>
+                {button(again)}
+            }
+            .into_any(),
+            PluginProgram::NotTrusted => view! {
+                <span>{move || t().download_not_trusted}</span>
+                {button(again)}
+            }
+            .into_any(),
+        })
+    };
+    // Always there, so that what changes in it is announced.
+    view! { <div class="program" role="status" id=place tabindex="-1">{content}</div> }
 }
 
 /// The questions of the first launch, one at a time.

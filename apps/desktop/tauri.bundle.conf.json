@@ -3,6 +3,23 @@
   "bundle": {
     "resources": {
       "../web/dist/": "web/"
+    },
+    "publisher": "Ceiba Work",
+    "copyright": "Copyright (c) 2026 Jose Leonel Lopez",
+    "license": "MIT",
+    "homepage": "https://github.com/Jleonel18/Ceiba-Work",
+    "category": "Productivity",
+    "shortDescription": "Gestor de proyectos y tareas",
+    "longDescription": "Proyectos, tareas, sprints y tableros en tu equipo, sin servidor y sin conexión.",
+    "linux": {
+      "deb": { "depends": ["curl"] },
+      "rpm": { "depends": ["curl"] }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Spanish", "English"]
+      }
     }
   }
 }

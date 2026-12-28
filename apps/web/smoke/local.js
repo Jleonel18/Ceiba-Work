@@ -92,6 +92,8 @@ const TEXTS = {
     board: "Tablero",
     backlog: "Backlog",
     sprints: "Sprints",
+    list: "Lista",
+    versions: "Versiones",
     timeline: "Cronograma",
     members: "Miembros",
     createSprint: "Crear sprint",
@@ -130,6 +132,8 @@ const TEXTS = {
     board: "Board",
     backlog: "Backlog",
     sprints: "Sprints",
+    list: "List",
+    versions: "Versions",
     timeline: "Timeline",
     members: "Members",
     createSprint: "Create sprint",
@@ -609,8 +613,8 @@ async function walk(browser, pass) {
       text.trim(),
     );
     check(
-      same(tabs, [T.board, T.backlog, T.sprints, T.timeline, T.assistant, "Plugins"]),
-      `${tag}: Scrum tabs are board, backlog, sprints, the plugin chosen and the plugins (${tabs})`,
+      same(tabs, [T.board, T.backlog, T.list, T.sprints, T.versions, T.timeline, T.assistant, "Plugins"]),
+      `${tag}: Scrum tabs are those of the core, the plugin chosen and the plugins (${tabs})`,
     );
     check(!tabs.includes(T.members), `${tag}: project has no members tab`);
     await noSideways(page, `${tag} project board`);

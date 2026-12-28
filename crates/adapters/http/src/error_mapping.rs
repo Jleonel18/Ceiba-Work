@@ -55,10 +55,10 @@ use ceiba_planning::application::{
     VersionError,
 };
 use ceiba_planning::domain::{SprintViolation, VersionViolation};
-use ceiba_plugins::application::ports::StorageError as PluginsStorageError;
+use ceiba_plugins::application::ports::{DownloadError, StorageError as PluginsStorageError};
 use ceiba_plugins::application::{
-    ChoosePluginsError, ErasePluginDataError, TurnProjectPluginError, ViewPluginsError,
-    ViewProjectPluginsError,
+    ChoosePluginsError, DownloadPluginError, ErasePluginDataError, TurnProjectPluginError,
+    ViewPluginsError, ViewProjectPluginsError,
 };
 use ceiba_plugins::domain::SelectionViolation;
 use ceiba_projects::application::ports::{
@@ -1108,6 +1108,11 @@ fn plugin_not_chosen() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, "plugin_not_chosen")
 }
 
+/// The program of the plugin is not on this computer (E11-5).
+fn plugin_not_downloaded() -> ApiError {
+    conflict("plugin_not_downloaded")
+}
+
 impl From<GitHubStorageError> for ApiError {
     fn from(error: GitHubStorageError) -> Self {
         Self::internal(format!("storage: {}", error.message))
@@ -1143,6 +1148,7 @@ impl From<ConnectError> for ApiError {
             ConnectError::GitHub(GitHubError::RateLimited) => {
                 Self::new(StatusCode::BAD_GATEWAY, "github_rate_limited")
             }
+            ConnectError::GitHub(GitHubError::NotDownloaded) => plugin_not_downloaded(),
             ConnectError::GitHub(GitHubError::Unreachable(detail)) => {
                 tracing::warn!(error.message = %detail, "GitHub did not answer");
                 Self::new(StatusCode::BAD_GATEWAY, "github_unreachable")
@@ -1241,6 +1247,25 @@ impl From<ChoosePluginsError> for ApiError {
             ChoosePluginsError::NotInstalled(_) => unprocessable("plugin_not_installed"),
             ChoosePluginsError::ChangedMeanwhile => changed_meanwhile(),
             ChoosePluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DownloadPluginError> for ApiError {
+    fn from(error: DownloadPluginError) -> Self {
+        match error {
+            DownloadPluginError::NotAllowed => Self::not_allowed(),
+            DownloadPluginError::NotChosen => plugin_not_chosen(),
+            DownloadPluginError::Download(DownloadError::Unreachable(detail)) => {
+                tracing::warn!(error.message = %detail, "a plugin could not be downloaded");
+                Self::new(StatusCode::BAD_GATEWAY, "plugin_download_failed")
+            }
+            DownloadPluginError::Download(DownloadError::NotTrusted) => {
+                tracing::warn!("the plugin downloaded was not signed by Ceiba");
+                Self::new(StatusCode::BAD_GATEWAY, "plugin_not_trusted")
+            }
+            DownloadPluginError::Download(DownloadError::Storage(error))
+            | DownloadPluginError::Storage(error) => error.into(),
         }
     }
 }
@@ -1353,6 +1378,7 @@ impl From<ProviderError> for ApiError {
             ProviderError::RateLimited => Self::new(StatusCode::BAD_GATEWAY, "ai_rate_limited"),
             ProviderError::Declined => unprocessable("ai_declined"),
             ProviderError::AnswerTooLong => unprocessable("ai_answer_too_long"),
+            ProviderError::NotDownloaded => plugin_not_downloaded(),
             ProviderError::Rejected(detail) => {
                 tracing::warn!(error.message = %detail, "the AI provider rejected the question");
                 conflict("ai_rejected")

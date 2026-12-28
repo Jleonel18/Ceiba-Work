@@ -89,6 +89,7 @@ crates/
     http/                 API REST + WebSocket
     github-api/           cliente de la API GraphQL de GitHub (D74)
     ai-providers/         clientes de las API de los proveedores de IA, para el plugin de IA (D76, D81)
+    plugin-programs/      los plugins que descarga el escritorio: descarga, firma y conversación (D93)
     smtp/                 cliente SMTP para los correos (D75)
   plugins/
     notifications/  mcp/  github/  ai/  email/
@@ -96,6 +97,7 @@ crates/
 apps/
   server/                 binario del servidor
   desktop/                app de escritorio
+  plugins/                los plugins que descarga el escritorio, un programa cada uno (D93)
   web/                    empaquetado web
 ```
 
@@ -134,7 +136,7 @@ Los plugins actúan a través de los mismos casos de uso que la interfaz, con un
 ### Instalación
 
 - **Fase 1 (ahora):** los plugins propios son crates compilados dentro del binario. «Instalar» es activarlos y ejecutar `install`; «desinstalar» es `uninstall` (purga de datos) y desactivarlos. Se instalan por servidor (quien opera el servidor, o el usuario en modo local) y se activan por proyecto (admin del proyecto). Hoy la organización elige los plugins que quiere, en el primer arranque o en la página «Plugins» (E11-4, D71), entre los que lleva el servidor (`CEIBA_PLUGINS`, E11-1), y puede borrar lo que guardó uno que apagó (E11-2, D79); el admin de cada proyecto apaga en él los que no necesita (E11-3, D80); el primero, los avisos, vive en `crates/plugins/notifications` y lo pide todo por su puerto `Core`, que `ceiba-integration` contesta con casos de uso (D72). El segundo, `crates/plugins/mcp`, conecta un asistente de IA por MCP y está hecho igual; no tiene datos ni eventos propios (D73). El tercero, `crates/plugins/github`, pregunta a GitHub cada pocos minutos y guarda su propia copia de lo que nombra cada tarea (D74). El cuarto, `crates/plugins/email`, envía por SMTP lo que no se leyó en la campana, que `notifications` ofrece a cualquier canal (D75). El quinto, `crates/plugins/ai`, pregunta a un modelo sobre un proyecto tal como lo ve la persona, y no puede cambiar nada (D76). El registro, el contrato común `Plugin` y el `install` esperan a que dos plugins repitan algo.
-- **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día.
+- **Fase 2 (futuro):** carga dinámica de plugins de terceros como componentes WASM, con el mismo contrato. Por eso el contrato es serializable desde el primer día. Antes, en el escritorio, los plugins propios que hablan con el exterior (GitHub e IA) son programas aparte, firmados por Ceiba, que se descargan al elegirlos y se quitan al dejar de usarlos (D91, D93). Solo sustituyen a los adaptadores de `GitHub` y `AiProvider`: `ceiba-wiring` los recibe por `Outside`, que en el servidor es todo lo que va dentro.
 
 ## Automatización (cómo funciona y por qué va en el núcleo)
 

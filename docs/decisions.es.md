@@ -1698,6 +1698,62 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **API:** `GET …/projects/{project}/export?q=&language=&separator=` y `POST …/projects/{project}/import?apply=&create_statuses=`, con el archivo como cuerpo. Códigos: `csv_empty`, `csv_unreadable`, `csv_no_title_column` y `csv_too_many_rows` (422), y `payload_too_large` (413). Nada del archivo va a los registros ni a los errores. En el escritorio, cuya ventana no tiene descargas propias, el archivo exportado se guarda como uno adjunto (D82).
 - **Escenarios:** `E8-5-exportar-csv.feature` y `E8-5-importar-csv.feature` (search), `E8-5-api-de-csv.feature` (API) y `E8-5-csv.feature` (interfaz), y el recorrido de navegador `search.js`. Sin migración.
 
+## D90 · Lo que se publica pesa lo menos posible
+
+- **Decisión (2026-12-27):** lo que se publica se compila optimizando el programa entero de una vez (`lto = "fat"`, `codegen-units = 1`) y sin los nombres de sus funciones (`strip = true`). Salió al medir los plugins del escritorio (D91), y ahorra más que quitarlos.
+- **Peso (Linux x86-64, 2026-12-27):** `ceiba-desktop` pasa de 35.095.760 a 18.415.544 bytes, y `ceiba-server`, de 24.120.648 a 11.954.976. No cambia ninguna función ni ninguna dependencia.
+- **A cambio:** compilar para publicar tarda más: 6 minutos el escritorio y 5 el servidor, con 4 núcleos. Compilar para desarrollar y las pruebas no cambian. Un fallo interno sigue diciendo su mensaje, su archivo y su línea, pero su traza ya no lleva nombres.
+- **La interfaz web tiene su perfil,** `web`, que `apps/web/index.html` pide a Trunk: igual, pero sin quitar los nombres, porque `wasm-bindgen` y `wasm-opt` leen partes del archivo que `strip` borra. Además se optimiza por tamaño, porque se descarga: de 6.450.171 a 3.668.150 bytes, y comprimida con gzip, de 2.034.851 a 1.266.146.
+- **Comprobado con lo ya compilado para publicar:** el servidor y la interfaz, con los recorridos en navegador `mvp.js`, `search.js`, `board.js`, `plugins.js`, `github.js` y `timeline.js`; y la ventana del escritorio en Linux, que arranca y carga la interfaz. No se ha medido en macOS ni en Windows.
+
+## D91 · Los plugins que se descargan serán programas aparte (E11-5)
+
+- **Decisión (2026-12-27), después de un prototipo que no está en el código:** en el escritorio, un plugin que se descarga es un programa aparte, que la aplicación arranca solo cuando lo necesita. Le escribe una pregunta por la entrada estándar y lee una respuesta por la salida, las dos en JSON. Sustituye solo a lo que habla con el exterior, los puertos `GitHub` y `AiProvider`: los casos de uso, los permisos y los datos siguen en la aplicación, así que nada se salta sus reglas.
+- **Qué se gana (Linux x86-64, con D90):**
+
+  | Escritorio                 | Bytes      | Comprimido con xz |
+  | -------------------------- | ---------- | ----------------- |
+  | Con GitHub e IA            | 18.415.544 | 5.578.684         |
+  | Sin ninguno de los dos     | 15.451.160 | 4.527.916         |
+  | El programa de GitHub solo | 2.491.560  | 1.025.048         |
+
+  Son 3 MB menos, un 16 %. Casi todo es la conexión HTTPS, que los dos plugins comparten: quien use los dos llevará en total algo más que hoy, porque cada uno trae la suya.
+- **Probado con un GitHub simulado:** las dos preguntas del puerto, un token rechazado, uno que tarda demasiado y se corta, un programa que no está, y una conexión con un certificado que no es de fiar, que se rechaza. Arrancar el programa tarda unos 3 ms, y ocupa 13 MB de memoria solo mientras pregunta.
+- **Descartado:** los componentes WASM. Lo que pesa de estos plugins es la conexión HTTPS, que un componente pediría a la aplicación: se quedaría en ella, con 1,1 MB más de motor, y no se ganaría casi nada. Siguen siendo el plan para los plugins de otras personas, que necesitan estar aislados. También, usar el HTTPS del sistema operativo sin separar nada, que solo quita 1,3 MB.
+- **Reglas para construirlo:** el token va por la entrada, nunca en los argumentos ni en el entorno; cada pregunta tiene un tiempo máximo y una respuesta de tamaño limitado; y un programa solo se ejecuta si su firma es de Ceiba y corresponde a la versión de la aplicación (E11-6, E11-8).
+- **Lo que necesita antes:** un sitio desde el que descargarlos, con un programa por sistema operativo, y una clave para firmarlos. Hoy no se publica ninguna versión del escritorio (E13-6). Por comprobar: que la descarga la haga la ventana, que ya tiene el HTTPS del sistema, para no llevar otro en la aplicación.
+
+## D92 · Los instaladores del escritorio (E13-6)
+
+- **Decisión (2026-12-27):** GitHub Actions genera los instaladores en cada sistema, los instala allí mismo y prueba la aplicación instalada, no la recién compilada ([`installers.yml`](../.github/workflows/installers.yml)). Con una etiqueta `v<versión>`, y solo si todos pasan, los deja en un borrador de la versión en GitHub, con sus sumas SHA-256. Publicarlo lo hace una persona.
+- **Qué se instala:**
+
+  | Sistema               | Instalador     | Peso    |
+  | --------------------- | -------------- | ------- |
+  | macOS (Apple Silicon) | `.dmg`         | 10,5 MB |
+  | macOS (Intel)         | `.dmg`         | 11,1 MB |
+  | Windows               | `-setup.exe`   | 6,9 MB  |
+  | Linux                 | `.deb`, `.rpm` | 9,7 MB  |
+
+- **Descartado:** AppImage, que lleva dentro el navegador del sistema y pasa de 70 MB, muy por encima de los 15 de D4. En Windows, el instalador no pide permisos de administrador, habla español o inglés según el sistema, y descarga WebView2 solo si falta: Windows 10 y 11 ya lo traen.
+- **Sin firmar todavía,** así que macOS y Windows avisan de que no conocen a quien la hizo. En macOS lleva una firma que no es de nadie, porque sin ninguna un equipo con Apple Silicon dice que la aplicación está dañada. La firma de macOS ya está preparada en el flujo, sin probar, y se activa al guardar los secretos que enumera; se leen solo con una etiqueta. La de Windows depende de con qué servicio se haga.
+- **En Windows,** la aplicación abría además una consola: ahora es un programa de ventana. Sus registros siguen llegando a quien la arranca con la salida de errores redirigida.
+- **Escenarios:** `E13-6-instalar-el-escritorio.feature`, en `apps/desktop`. Necesitan la aplicación instalada (`CEIBA_TEST_INSTALLED_APP` y `CEIBA_TEST_INSTALLERS`); sin ella se saltan con un aviso, como las pruebas de PostgreSQL.
+- **Cierra de D63** el empaquetado en CI.
+- **Falta para cerrar E13-6:** las firmas, que necesitan una cuenta de desarrollador de Apple y un certificado para Windows; el icono definitivo; y recorrer la aplicación a mano en Windows y Linux (CONTRIBUTING, «El escritorio, a mano»).
+
+## D93 · El escritorio descarga los plugins que se usan (E11-5 a E11-9)
+
+- **Decisión (2026-12-28):** en el escritorio, GitHub y la IA son los programas aparte de D91: `ceiba-plugin-github` y `ceiba-plugin-ai` (`apps/plugins`). Los avisos y MCP siguen dentro, porque no hablan con nadie de fuera y apenas pesan. En el servidor no cambia nada: todo va dentro.
+- **Elegir un plugin y tener su programa son dos cosas distintas.** Elegirlo en la página «Plugins» guarda la elección y después descarga lo que falta; quitarlo borra su programa, y sus datos se quedan hasta que la persona los borre (D79). Si la descarga falla, la elección se conserva, la página lo dice y ofrece reintentar, y todo lo demás funciona. Al abrirse, la aplicación descarga lo que falta, por ejemplo tras una actualización, y quita lo que nadie usa.
+- **Solo se ejecuta lo que firmó Ceiba (E11-6).** Cada programa lleva una firma Ed25519 que cubre el plugin, la versión, el sistema y todos sus bytes: uno de otra versión, de otro sistema o cambiado no se usa. Se comprueba al descargarlo y otra vez antes de cada pregunta. La aplicación lleva la clave pública (`crates/adapters/plugin-programs/ceiba-plugins.pub`); sin ninguna no se fía de nada. La clave privada solo es un secreto de GitHub Actions, que se lee con una etiqueta. Esto no protege de otro programa de la misma persona, que también podría cambiar la propia aplicación.
+- **La descarga la hace el `curl` del sistema,** que macOS y Windows 10 traen y los paquetes de Linux piden, solo por HTTPS y con un límite de tamaño y de tiempo. Así la aplicación no lleva una conexión HTTPS propia, que es lo que pesaba. **Descartado,** lo que D91 dejó por comprobar: que los descargue la ventana, porque GitHub no deja que una página lea los archivos de una versión.
+- **Cada pregunta arranca el programa, pregunta y termina.** El token o la clave van por su entrada, nunca en sus argumentos, el entorno ni los registros. Lo que salga mal (tarda demasiado, responde demasiado o algo ilegible, no está) es un error de ese plugin, no de la aplicación.
+- **Dónde están:** `plugins/<versión>/` en la carpeta de los datos, que solo puede leer su persona. Las copias de seguridad no los llevan. Se descargan de la versión de GitHub igual a la de la aplicación; `CEIBA_PLUGINS_URL` cambia el sitio, no quién tiene que firmarlos.
+- **Peso:** en Linux x86-64 la aplicación pasa de 18.415.544 a 15.384.568 bytes y su `.deb` de 9.673.610 a 8.140.268, una sexta parte menos. El programa de GitHub ocupa 2.594.688 bytes y el de la IA 3.942.784. Quien use los dos lleva 3,5 MB más que antes, porque cada uno trae su propio HTTPS.
+- **Escenarios:** `E11-5` a `E11-8` en `crates/modules/plugins`, `crates/adapters/http`, `crates/adapters/plugin-programs`, `crates/ui` y, con la aplicación instalada en cada sistema, `apps/desktop`.
+- **Falta para publicarlos:** crear la clave que los firma, que solo debe tener quien publica (CONTRIBUTING, «La clave de los plugins»). Hasta entonces ninguna etiqueta pasa [`installers.yml`](../.github/workflows/installers.yml).
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.
