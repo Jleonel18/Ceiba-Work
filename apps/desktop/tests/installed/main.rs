@@ -5,11 +5,19 @@
 //!   CEIBA_TEST_INSTALLED_APP  the program that was installed
 //!   CEIBA_TEST_INSTALLERS     the folder with the installers of this system
 //!
+//! The scenarios of the plugins (E11-5) also need these two:
+//!
+//!   CEIBA_PLUGINS_URL         the folder of the signed programs, as `file://`
+//!   CEIBA_GITHUB_API_URL      a free address of this computer, where these
+//!                             tests pretend to be GitHub
+//!
 //! On macOS and Linux each scenario gets a home of its own. Windows does not
 //! let a program change where its data goes, so there they refuse to run if
 //! this person already has data of Ceiba.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod plugins;
 
 use std::ffi::OsString;
 use std::fs;
@@ -20,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ceiba_desktop::plugins::PLUGINS_URL;
 use cucumber::{World, given, then, when};
 use tempfile::TempDir;
 
@@ -45,6 +54,8 @@ struct InstalledWorld {
     home: Option<Home>,
     /// The key of the first launch: a new workspace gets another.
     first_key: Option<String>,
+    /// The one of the workspace, when a scenario opened it.
+    organization: String,
 }
 
 /// Where one scenario keeps the data of the application.
@@ -255,12 +266,20 @@ async fn main() {
         eprintln!("skipped: {APP} and {INSTALLERS} are not set, so there is nothing installed");
         return;
     }
+    let plugins =
+        std::env::var_os(PLUGINS_URL).is_some() && std::env::var_os(plugins::GITHUB).is_some();
+    if plugins {
+        plugins::pretend_to_be_github();
+    } else {
+        eprintln!("the scenarios of the plugins are skipped: there is no {PLUGINS_URL}");
+    }
     InstalledWorld::cucumber()
         // One at a time: on Windows they share the folder of the data.
         .max_concurrent_scenarios(1)
         .fail_on_skipped()
-        .filter_run_and_exit("tests/features", |_, _, scenario| {
-            cfg!(windows) || !scenario.tags.iter().any(|tag| tag == "windows")
+        .filter_run_and_exit("tests/features", move |feature, _, scenario| {
+            (plugins || !feature.tags.iter().any(|tag| tag == "E11-5"))
+                && (cfg!(windows) || !scenario.tags.iter().any(|tag| tag == "windows"))
         })
         .await;
 }

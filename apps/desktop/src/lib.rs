@@ -5,6 +5,7 @@ pub mod backups;
 pub mod bridge;
 pub mod downloads;
 pub mod navigation;
+pub mod plugins;
 pub mod texts;
 
 #[cfg(not(windows))]

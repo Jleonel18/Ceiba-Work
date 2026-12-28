@@ -1,11 +1,13 @@
-# The installers of the desktop application (E13-6, D92): builds them on each
-# system, installs them there and runs the scenarios of apps/desktop against
-# what was installed.
+# The installers of the desktop application (E13-6, D92) and the programs of the
+# plugins it downloads (E11-5, D93): builds them on each system, installs the
+# application there and runs the scenarios of apps/desktop against what was
+# installed.
 #
 # When it runs:
 #
-#   A push that changes the desktop or this file   The installers are in the
-#                   artifacts of the run, to try them. Nothing is published.
+#   A push that changes the desktop, the plugins that are downloaded or this
+#                   file   The installers are in the artifacts of the run, to
+#                   try them. Nothing is published.
 #   A tag v<version>  The same and, if all of them pass, a draft release with
 #                   them and their checksums. A person publishes it.
 #
@@ -20,6 +22,11 @@
 #     APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
 #                                 To notarize it: the account, a password of
 #                                 the application and the team.
+#     CEIBA_PLUGIN_SIGNING_KEY    What signs the plugins (CONTRIBUTING, «The
+#                                 key of the plugins»). Without it no tag
+#                                 passes: the application would download
+#                                 nothing. The other runs make a key that is
+#                                 only good for them.
 name: Installers
 
 on:
@@ -32,6 +39,8 @@ on:
     paths:
       - .github/workflows/installers.yml
       - apps/desktop/**
+      - apps/plugins/**
+      - crates/adapters/plugin-programs/**
   # To run it by hand from the Actions tab, on any branch.
   workflow_dispatch:
 
@@ -118,6 +127,35 @@ jobs:
           name: interface
           path: apps/web/dist
 
+      - name: Build and sign the plugins that are downloaded
+        env:
+          KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.CEIBA_PLUGIN_SIGNING_KEY || '' }}
+        run: |
+          sign() { cargo run --quiet --locked -p ceiba-plugin-programs --example sign_programs -- "$@"; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ -n "$KEY" ] || { echo "the secret CEIBA_PLUGIN_SIGNING_KEY is missing" >&2; exit 1; }
+          else
+            CEIBA_PLUGIN_KEY="$(sign new-key "$RUNNER_TEMP/plugins.key")"
+            export CEIBA_PLUGIN_KEY
+            # The application is built next with the public half.
+            echo "CEIBA_PLUGIN_KEY=$CEIBA_PLUGIN_KEY" >> "$GITHUB_ENV"
+            KEY="$(cat "$RUNNER_TEMP/plugins.key")"
+          fi
+          cargo build --release --locked -p ceiba-plugin-apps
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          system="$(rustc --print cfg | sed -n 's/^target_os="\(.*\)"/\1/p')-$(rustc --print cfg | sed -n 's/^target_arch="\(.*\)"/\1/p')"
+          exe=""
+          [ "$RUNNER_OS" != Windows ] || exe=".exe"
+          mkdir plugins
+          for plugin in github ai; do
+            program="plugins/ceiba-plugin-$plugin-$system$exe"
+            cp "target/release/ceiba-plugin-$plugin$exe" "$program"
+            CEIBA_PLUGIN_SIGNING_KEY="$KEY" sign sign "$plugin" "$version" "$system" "$program"
+            # With the public half that the application carries.
+            sign verify "$plugin" "$version" "$system" "$program"
+          done
+          ls -l plugins
+
       - name: Build the installers
         working-directory: apps/desktop
         env:
@@ -176,12 +214,19 @@ jobs:
           docker run --rm -v "$PWD/installers:/installers:ro" fedora:latest sh -c \
             'dnf install -y -q /installers/*.rpm && ldd /usr/bin/ceiba-desktop > /tmp/needs && ! grep "not found" /tmp/needs'
 
-      # The scenarios of E13-6 against what was installed.
+      # The scenarios of E13-6 and E11-5 against what was installed. The
+      # plugins come from here: they are not published yet.
       - name: It opens and works
         env:
           SCREEN: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+          CEIBA_GITHUB_API_URL: http://127.0.0.1:18999
         run: |
           export CEIBA_TEST_INSTALLERS="$PWD/installers"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export CEIBA_PLUGINS_URL="file:///$(pwd -W)/plugins/"
+          else
+            export CEIBA_PLUGINS_URL="file://$PWD/plugins/"
+          fi
           $SCREEN cargo test --locked -p ceiba-desktop --test installed
 
       # Also when a scenario fails, to try it by hand.
@@ -189,7 +234,9 @@ jobs:
         if: always()
         with:
           name: installers-${{ matrix.runner }}
-          path: installers
+          path: |
+            installers
+            plugins
 
   release:
     name: Draft release
@@ -207,12 +254,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: installers-*
-          path: installers
+          path: built
           merge-multiple: true
-      - run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
-        working-directory: installers
+      - run: |
+          mkdir release
+          cp built/installers/* built/plugins/* release/
+          cd release
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
       # The release may have been written before: then only the files are
       # added to it.
       - run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --generate-notes
-          gh release upload "$TAG" installers/* --clobber
+          gh release upload "$TAG" release/* --clobber

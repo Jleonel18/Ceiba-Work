@@ -11,6 +11,10 @@
     "category": "Productivity",
     "shortDescription": "Gestor de proyectos y tareas",
     "longDescription": "Proyectos, tareas, sprints y tableros en tu equipo, sin servidor y sin conexión.",
+    "linux": {
+      "deb": { "depends": ["curl"] },
+      "rpm": { "depends": ["curl"] }
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

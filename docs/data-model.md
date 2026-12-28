@@ -485,6 +485,7 @@ Local mode uses the same schema in a single SQLite file per workspace:
 ```
 <workspace>/
   ceiba.db                   SQLite database with all the tables in this document
+  plugins/<version>/         programs of the plugins in use, downloaded and signed; no backup has them (D93)
 ```
 
 To avoid having two different models, local mode does not remove the identity tables: when the workspace is created, a single row is inserted into `ACCOUNT` (the local user) along with their organization, of which they are Owner, and they are given admin membership in each project they create. The local account (`Account::local`) has a username and neither email nor password, so `password_hash` is optional on both engines; it never signs in and has no sessions. The organization's team code is generated but never shown or used (D63).

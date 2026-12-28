@@ -208,13 +208,32 @@ The installer carries the interface as a resource, added only when packaging (`a
 (cd apps/desktop && cargo tauri build --config tauri.bundle.conf.json --bundles dmg --no-sign)
 ```
 
-GitHub Actions builds, installs and tests them on the three systems on each push that changes `apps/desktop` ([`installers.yml`](.github/workflows/installers.yml), D92), and leaves them in the artifacts of the run. To test one already installed on your computer, on Linux:
+GitHub Actions builds, installs and tests them on the three systems on each push that changes `apps/desktop` or the plugins it downloads ([`installers.yml`](.github/workflows/installers.yml), D92), and leaves them in the artifacts of the run. To test one already installed on your computer, on Linux:
 
 ```bash
 CEIBA_TEST_INSTALLED_APP=/usr/bin/ceiba-desktop CEIBA_TEST_INSTALLERS=target/release/bundle/deb cargo test -p ceiba-desktop --test installed
 ```
 
-To release a version, first raise the `version` of the root `Cargo.toml` and create the tag `v<version>` on `main`: the installers stay in a draft of the release on GitHub, which a person publishes.
+To release a version, first raise the `version` of the root `Cargo.toml` and create the tag `v<version>` on `main`: the installers and the programs of the plugins stay in a draft of the release on GitHub, which a person publishes. The tag does not pass without the key of the plugins.
+
+### The key of the plugins
+
+The desktop downloads GitHub and the AI as separate programs, and only runs those signed with the key of Ceiba (D93). Whoever publishes creates it once, on their own computer:
+
+```bash
+cargo run -p ceiba-plugin-programs --example sign_programs -- new-key ceiba-plugins.key
+```
+
+It prints the public key, which goes in `crates/adapters/plugin-programs/ceiba-plugins.pub` with a pull request. The content of `ceiba-plugins.key` is the private one: save it in GitHub as the secret `CEIBA_PLUGIN_SIGNING_KEY` and keep a copy in a safe place, outside the repository. Whoever has it can make the application run any program. If it is lost, or somebody else gets it, create another: only the versions of the application published from then on will use it.
+
+To try them without publishing, build the application with a key of your own and tell it where the programs are:
+
+```bash
+export CEIBA_PLUGIN_KEY="$(cargo run -q -p ceiba-plugin-programs --example sign_programs -- new-key /tmp/plugins.key)"
+export CEIBA_PLUGIN_SIGNING_KEY="$(cat /tmp/plugins.key)"
+```
+
+Then compile them with `cargo build --release -p ceiba-plugin-apps`, copy each one with the name of its system and sign it, as [`installers.yml`](.github/workflows/installers.yml) does, and open the application with `CEIBA_PLUGINS_URL=file:///the/folder/`.
 
 ## The desktop, by hand
 
@@ -228,7 +247,8 @@ Install the installer for your platform, then check:
 6. **SQLite file.** Open the app's data directory, named after its identifier `org.ceibawork.desktop`: `~/Library/Application Support/org.ceibawork.desktop` on macOS, `~/.local/share/org.ceibawork.desktop` on Linux and `%APPDATA%\org.ceibawork.desktop` on Windows. Check `ceiba.db` there (its layout is in [the data model](docs/data-model.md)). Expected: the workspace database is stored as that file, not in a server database.
 7. **Offline use.** Turn Wi-Fi off and open the project; create or move an issue. Expected: the local workspace remains usable without a network connection.
 8. **Single-person mode.** Look for account, organization, sign-in, project-member and join-code screens. Expected: none are offered; the workspace is local to its owner.
-9. **Backups.** From the menu “Backups”, save a backup, change something and restore it. Then close the app, replace the contents of `ceiba.db` with any text (in a trial workspace) and open it. Expected: after restoring, the app restarts with what the backup had, and what was there stays in `backups` as `ceiba-before-restore-…`; with the damaged file, it offers to restore a backup and recovers it. On macOS, copy and paste still work with the keyboard.
+9. **Plugins.** In the page «Plugins», choose GitHub and save. Expected: it says that it is downloading and, when it ends, the tab «GitHub» of a project connects a repository. Without a connection, it says that it could not be downloaded and offers to try again. When you take it out and save, its program disappears from the folder `plugins` of the data.
+10. **Backups.** From the menu “Backups”, save a backup, change something and restore it. Then close the app, replace the contents of `ceiba.db` with any text (in a trial workspace) and open it. Expected: after restoring, the app restarts with what the backup had, and what was there stays in `backups` as `ceiba-before-restore-…`; with the damaged file, it offers to restore a backup and recovers it. On macOS, copy and paste still work with the keyboard.
 
 ## Pending agreement
 

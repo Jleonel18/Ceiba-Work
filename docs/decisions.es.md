@@ -1742,6 +1742,18 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Cierra de D63** el empaquetado en CI.
 - **Falta para cerrar E13-6:** las firmas, que necesitan una cuenta de desarrollador de Apple y un certificado para Windows; el icono definitivo; y recorrer la aplicación a mano en Windows y Linux (CONTRIBUTING, «El escritorio, a mano»).
 
+## D93 · El escritorio descarga los plugins que se usan (E11-5 a E11-9)
+
+- **Decisión (2026-12-28):** en el escritorio, GitHub y la IA son los programas aparte de D91: `ceiba-plugin-github` y `ceiba-plugin-ai` (`apps/plugins`). Los avisos y MCP siguen dentro, porque no hablan con nadie de fuera y apenas pesan. En el servidor no cambia nada: todo va dentro.
+- **Elegir un plugin y tener su programa son dos cosas distintas.** Elegirlo en la página «Plugins» guarda la elección y después descarga lo que falta; quitarlo borra su programa, y sus datos se quedan hasta que la persona los borre (D79). Si la descarga falla, la elección se conserva, la página lo dice y ofrece reintentar, y todo lo demás funciona. Al abrirse, la aplicación descarga lo que falta, por ejemplo tras una actualización, y quita lo que nadie usa.
+- **Solo se ejecuta lo que firmó Ceiba (E11-6).** Cada programa lleva una firma Ed25519 que cubre el plugin, la versión, el sistema y todos sus bytes: uno de otra versión, de otro sistema o cambiado no se usa. Se comprueba al descargarlo y otra vez antes de cada pregunta. La aplicación lleva la clave pública (`crates/adapters/plugin-programs/ceiba-plugins.pub`); sin ninguna no se fía de nada. La clave privada solo es un secreto de GitHub Actions, que se lee con una etiqueta. Esto no protege de otro programa de la misma persona, que también podría cambiar la propia aplicación.
+- **La descarga la hace el `curl` del sistema,** que macOS y Windows 10 traen y los paquetes de Linux piden, solo por HTTPS y con un límite de tamaño y de tiempo. Así la aplicación no lleva una conexión HTTPS propia, que es lo que pesaba. **Descartado,** lo que D91 dejó por comprobar: que los descargue la ventana, porque GitHub no deja que una página lea los archivos de una versión.
+- **Cada pregunta arranca el programa, pregunta y termina.** El token o la clave van por su entrada, nunca en sus argumentos, el entorno ni los registros. Lo que salga mal (tarda demasiado, responde demasiado o algo ilegible, no está) es un error de ese plugin, no de la aplicación.
+- **Dónde están:** `plugins/<versión>/` en la carpeta de los datos, que solo puede leer su persona. Las copias de seguridad no los llevan. Se descargan de la versión de GitHub igual a la de la aplicación; `CEIBA_PLUGINS_URL` cambia el sitio, no quién tiene que firmarlos.
+- **Peso:** @@WEIGHT_ES@@
+- **Escenarios:** `E11-5` a `E11-8` en `crates/modules/plugins`, `crates/adapters/http`, `crates/adapters/plugin-programs`, `crates/ui` y, con la aplicación instalada en cada sistema, `apps/desktop`.
+- **Falta para publicarlos:** crear la clave que los firma, que solo debe tener quien publica (CONTRIBUTING, «La clave de los plugins»). Hasta entonces ninguna etiqueta pasa [`installers.yml`](../.github/workflows/installers.yml).
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

@@ -1743,6 +1743,18 @@ Date of this round: November 10, 2026.
 - **Closes from D63** the packaging in CI.
 - **Missing to close E13-6:** the signatures, which need an Apple developer account and a certificate for Windows; the final icon; and walking through the application by hand on Windows and Linux (CONTRIBUTING, «The desktop, by hand»).
 
+## D93 · The desktop downloads the plugins that are used (E11-5 to E11-9)
+
+- **Decision (2026-12-28):** in the desktop, GitHub and the AI are the separate programs of D91: `ceiba-plugin-github` and `ceiba-plugin-ai` (`apps/plugins`). Notifications and MCP stay inside, because they talk to nobody outside and weigh almost nothing. On the server nothing changes: everything is inside.
+- **Choosing a plugin and having its program are two different things.** Choosing it in the page «Plugins» saves the choice and then downloads what is missing; taking it out removes its program, and its data stays until the person erases it (D79). If the download fails, the choice is kept, the page says so and offers to try again, and everything else works. When the application opens, it downloads what is missing, such as after an update, and removes what nobody uses.
+- **Only what Ceiba signed runs (E11-6).** Each program has an Ed25519 signature, which covers the plugin, the version, the system and every byte: one of another version, of another system or changed is not used. It is checked when it is downloaded and again before each question. The application carries the public key (`crates/adapters/plugin-programs/ceiba-plugins.pub`); without one it trusts nothing. The private key is only a secret of GitHub Actions, which is read with a tag. This does not protect from another program of the same person, which could also change the application itself.
+- **The download is done by the `curl` of the system,** which macOS and Windows 10 bring and the packages of Linux ask for, only over HTTPS and with a limit of size and time. That way the application carries no HTTPS connection of its own, which is what weighed. **Discarded,** what D91 left to be checked: the window downloading them, because GitHub does not let a page read the files of a release.
+- **Each question starts the program, asks and ends.** The token or the key goes through its input, never in its arguments, the environment or the logs. Whatever goes wrong (it takes too long, answers too much or something unreadable, is not there) is an error of that plugin, not of the application.
+- **Where they are:** `plugins/<version>/` in the folder of the data, that only its person can read. Backups do not carry them. They are downloaded from the release of GitHub of the same version of the application; `CEIBA_PLUGINS_URL` changes the place, not who has to sign them.
+- **Weight:** @@WEIGHT_EN@@
+- **Scenarios:** `E11-5` to `E11-8` in `crates/modules/plugins`, `crates/adapters/http`, `crates/adapters/plugin-programs`, `crates/ui` and, with the application installed on each system, `apps/desktop`.
+- **Missing to release them:** creating the key that signs them, which only the person who publishes must have (CONTRIBUTING, «The key of the plugins»). Until then no tag passes [`installers.yml`](../.github/workflows/installers.yml).
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.
