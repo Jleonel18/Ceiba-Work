@@ -299,6 +299,7 @@ impl App {
             Some("workflow_not_prepared") => AiNotice::Preparing,
             Some("ai_unavailable") => AiNotice::Unavailable,
             Some("ai_question_too_long") => AiNotice::QuestionTooLong,
+            Some("plugin_not_downloaded") => AiNotice::NotDownloaded,
             _ => AiNotice::Failed(error.failure()),
         };
         if let Some(ai) = self.ai_mut() {

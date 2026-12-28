@@ -14,8 +14,8 @@ use ceiba_ui::gateway::{
     OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice,
     PluginInfo, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
     ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullState, SavedFilter,
-    SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
-    SprintState, Version, VersionDraft, VersionState,
+    SavedPlugins, SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
+    SprintEdit, SprintState, Version, VersionDraft, VersionState,
 };
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
@@ -43,6 +43,7 @@ pub enum Call {
     PluginChoice,
     ChoosePlugins,
     ErasePluginData,
+    DownloadPlugin,
     Notifications,
     MarkNotificationsRead,
     CompleteReset,
@@ -254,6 +255,9 @@ pub struct FakeServer {
     pub plugins_off: RefCell<Vec<String>>,
     /// The plugins that stored something of it (E11-2).
     pub plugin_data: RefCell<Vec<String>>,
+    /// Those whose program is downloaded (E11-5), and the ones downloaded.
+    pub apart: RefCell<Vec<String>>,
+    pub downloaded: RefCell<Vec<String>>,
     /// The notifications of the person of this browser (E9-1), newest first.
     pub notifications: RefCell<Vec<Notification>>,
     /// What the person of this browser chose of the emails (E15-3).
@@ -360,6 +364,14 @@ pub struct FakeServer {
 }
 
 impl FakeServer {
+    /// The chosen plugins whose program is not on the computer (E11-5).
+    fn missing_of(&self, chosen: &[String]) -> Vec<String> {
+        let (apart, downloaded) = (self.apart.borrow(), self.downloaded.borrow());
+        let mut missing = chosen.to_vec();
+        missing.retain(|id| apart.contains(id) && !downloaded.contains(id));
+        missing
+    }
+
     /// Whether the projects use it: chosen, and not turned off (E11-3).
     fn uses(&self, id: &str) -> bool {
         let chosen = self.plugins.borrow().chosen.iter().any(|one| one == id);
@@ -834,6 +846,7 @@ impl Gateway for FakeServer {
             for_teams,
             suggested_to_teams,
             needs: needs.map(str::to_owned),
+            apart: self.apart.borrow().iter().any(|one| one == id),
         };
         let mut plugins = vec![
             plugin("notifications", true, true, None),
@@ -857,7 +870,12 @@ impl Gateway for FakeServer {
         let choice = self.plugins.borrow().clone();
         let mut kept = self.plugin_data.borrow().clone();
         kept.retain(|id| !choice.chosen.contains(id));
-        Ok(OrganizationPlugins { choice, kept })
+        let missing = self.missing_of(&choice.chosen);
+        Ok(OrganizationPlugins {
+            choice,
+            kept,
+            missing,
+        })
     }
 
     async fn erase_plugin_data(
@@ -878,7 +896,7 @@ impl Gateway for FakeServer {
         &self,
         organization: &OrganizationId,
         choice: &PluginChoice,
-    ) -> Result<PluginChoice, GatewayError> {
+    ) -> Result<SavedPlugins, GatewayError> {
         self.enter(Call::ChoosePlugins)?;
         self.managing(organization)?;
         let mut stored = self.plugins.borrow_mut();
@@ -889,7 +907,24 @@ impl Gateway for FakeServer {
             revision: choice.revision + 1,
             ..choice.clone()
         };
-        Ok(stored.clone())
+        Ok(SavedPlugins {
+            missing: self.missing_of(&stored.chosen),
+            choice: stored.clone(),
+        })
+    }
+
+    async fn download_plugin(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::DownloadPlugin)?;
+        self.managing(organization)?;
+        if !self.plugins.borrow().chosen.iter().any(|id| id == plugin) {
+            return Err(Self::code("plugin_not_chosen"));
+        }
+        self.downloaded.borrow_mut().push(plugin.to_owned());
+        Ok(())
     }
 
     async fn notifications(

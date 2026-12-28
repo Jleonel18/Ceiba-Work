@@ -179,6 +179,7 @@ fn Told() -> impl IntoView {
             AiNotice::AnswerTooLong => t().answer_too_long,
             AiNotice::Preparing => t().preparing,
             AiNotice::QuestionTooLong => t().too_long,
+            AiNotice::NotDownloaded => store.texts().plugins.not_downloaded,
             AiNotice::Unavailable | AiNotice::Failed(_) => t().unavailable,
         };
         // `NoticeBox` wants something it can copy.

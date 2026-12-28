@@ -88,6 +88,10 @@ fn Told() -> impl IntoView {
             GitHubNotice::RateLimited => {
                 view! { <NoticeBox notice=move || t().rate_limited dot="dot signal"/> }.into_any()
             }
+            GitHubNotice::NotDownloaded => {
+                let words = move || store.texts().plugins.not_downloaded;
+                view! { <NoticeBox notice=words dot="dot signal"/> }.into_any()
+            }
             GitHubNotice::TooMany => {
                 view! { <NoticeBox notice=move || t().too_many dot="dot signal"/> }.into_any()
             }

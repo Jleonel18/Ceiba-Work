@@ -22,6 +22,8 @@ mod sprints;
 mod timeline;
 mod versions;
 
+use std::collections::BTreeMap;
+
 use crate::gateway::{
     AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, ChangedIssues, Column,
     DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
@@ -31,9 +33,9 @@ use crate::gateway::{
     NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
     OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
     ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, RequestId, SavedFilter, SearchResult, Separator, ServerInfo,
-    SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Version, VersionDraft,
-    Workflow, WorkflowChange, WorkspaceUse,
+    ProjectSummary, ProjectTemplate, RequestId, SavedFilter, SavedPlugins, SearchResult, Separator,
+    ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Version,
+    VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -46,7 +48,7 @@ use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
-use crate::screens::plugins::{PluginsPage, Questions};
+use crate::screens::plugins::{Download, PluginsPage, Questions};
 use crate::screens::project::{ProjectDialog, ProjectPage, ProjectRule, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
 use crate::screens::sprints::SprintFormError;
@@ -434,7 +436,10 @@ pub enum Msg {
         Ticket,
         Result<(Vec<PluginInfo>, OrganizationPlugins), GatewayError>,
     ),
-    PluginsSaved(Ticket, Result<PluginChoice, GatewayError>),
+    PluginsSaved(Ticket, Result<SavedPlugins, GatewayError>),
+    /// «Descargar» or «Reintentar» of a plugin (E11-5).
+    DownloadPluginPressed(String),
+    PluginDownloaded(Ticket, Result<(), GatewayError>),
     KeptPluginsLoaded(Ticket, Result<OrganizationPlugins, GatewayError>),
     PluginDataErased(Ticket, Result<(), GatewayError>),
     /// The person looks at the bell (E9-2).
@@ -671,6 +676,8 @@ pub enum Command {
     /// Which plugins out of the choice keep data, after saving it.
     LoadKeptPlugins(Ticket, OrganizationId),
     ErasePluginData(Ticket, OrganizationId, String),
+    /// The program of a chosen plugin (E11-5).
+    DownloadPlugin(Ticket, OrganizationId, String),
     LoadBell(Ticket, OrganizationId),
     MarkNotificationsRead(Ticket, OrganizationId, Vec<String>),
     Register(Ticket, NewAccount),
@@ -906,6 +913,9 @@ pub struct App {
     answers: Option<Questions>,
     saving_answers: Option<Ticket>,
     answers_not_saved: bool,
+    /// The downloads of plugins on their way or that failed, by plugin: here
+    /// and not in the page, so leaving it loses nothing (E11-5).
+    downloads: BTreeMap<String, Download>,
     /// The server did not confirm the sign-out: the session is still open.
     sign_out_failed: bool,
     /// The code of a failure of the system last copied (E19-3), for its
@@ -985,6 +995,7 @@ impl App {
             answers: None,
             saving_answers: None,
             answers_not_saved: false,
+            downloads: BTreeMap::new(),
             sign_out_failed: false,
             copied_failure: None,
             signing_out: None,
@@ -1183,6 +1194,8 @@ impl App {
             Msg::CatalogueLoaded(ticket, answer) => self.catalogue_loaded(ticket, answer),
             Msg::PluginsLoaded(ticket, answer) => self.plugins_loaded(ticket, answer),
             Msg::PluginsSaved(ticket, answer) => self.plugins_saved(ticket, answer),
+            Msg::DownloadPluginPressed(id) => self.download_pressed(&id),
+            Msg::PluginDownloaded(ticket, answer) => self.plugin_downloaded(ticket, answer),
             Msg::KeptPluginsLoaded(ticket, answer) => self.kept_plugins_loaded(ticket, answer),
             Msg::ErasePluginDataPressed(id) => self.ask_erase_plugin_data(Some(id)),
             Msg::ErasePluginDataCancelled => self.ask_erase_plugin_data(None),
@@ -2148,6 +2161,8 @@ impl App {
             organization,
         });
         let mut commands = vec![load_last];
+        // The downloads of the session before are of nobody here.
+        self.downloads.clear();
         commands.extend(self.save_answers());
         self.issue_to_open = None;
         commands.extend(self.enter());
