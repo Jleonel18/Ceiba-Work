@@ -28,8 +28,9 @@ impl ProgramKey {
         }
         let digit = |byte: u8| char::from(byte).to_digit(16);
         let mut key = [0; 32];
-        for (byte, pair) in key.iter_mut().zip(text.chunks_exact(2)) {
-            *byte = u8::try_from(digit(pair[0])? * 16 + digit(pair[1])?).ok()?;
+        for (byte, pair) in key.iter_mut().zip(text.as_chunks::<2>().0) {
+            let [high, low] = *pair;
+            *byte = u8::try_from(digit(high)? * 16 + digit(low)?).ok()?;
         }
         Some(Self(key))
     }
