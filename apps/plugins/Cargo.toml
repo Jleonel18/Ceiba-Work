@@ -1,0 +1,34 @@
+[package]
+name = "ceiba-plugin-apps"
+description = "The programs of the plugins that the desktop downloads: GitHub and AI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ceiba-ai-providers = { workspace = true, features = ["ask"] }
+ceiba-github-api.workspace = true
+ceiba-plugin-programs.workspace = true
+# One question at a time: a single thread, with its standard input and output.
+tokio = { workspace = true, features = ["io-std", "macros", "rt"] }
+
+[dev-dependencies]
+ceiba-ai.workspace = true
+ceiba-github.workspace = true
+ceiba-kernel.workspace = true
+ceiba-plugins.workspace = true
+cucumber.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+# Acceptance tests (BDD): the application talking to these programs (E11-5).
+# The feature lives with the adapter that talks to them.
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

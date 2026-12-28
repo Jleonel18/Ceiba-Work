@@ -25,6 +25,7 @@ members = [
     "crates/adapters/storage-sql",
     "crates/ui",
     "apps/desktop",
+    "apps/plugins",
     "apps/server",
     "apps/web",
 ]
