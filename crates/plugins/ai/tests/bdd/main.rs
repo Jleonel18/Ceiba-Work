@@ -124,6 +124,7 @@ fn provider_refusal(error: &ProviderError) -> Refusal {
         ProviderError::Declined => "el modelo no quiso contestar",
         ProviderError::Rejected(_) => "el proveedor no lo admite",
         ProviderError::AnswerTooLong => "la respuesta era muy larga",
+        ProviderError::NotDownloaded => "falta su programa",
         ProviderError::Unavailable(_) => "el proveedor no contesta",
     }
 }

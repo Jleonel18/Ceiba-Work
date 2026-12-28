@@ -74,6 +74,8 @@ pub enum GitHubError {
     TokenRefused,
     RepositoryNotFound,
     RateLimited,
+    /// The program that asks is not on this computer (D91).
+    NotDownloaded,
     /// With the detail for the logs, which never holds the token.
     Unreachable(String),
 }
@@ -84,7 +86,7 @@ impl GitHubError {
             Self::TokenRefused => Problem::TokenRefused,
             Self::RepositoryNotFound => Problem::RepositoryNotFound,
             Self::RateLimited => Problem::RateLimited,
-            Self::Unreachable(_) => Problem::Unreachable,
+            Self::NotDownloaded | Self::Unreachable(_) => Problem::Unreachable,
         }
     }
 }

@@ -82,7 +82,7 @@ impl Dialect {
 
     fn question(self, tier: ModelTier, prompt: &Prompt) -> Value {
         let mut body = self.body(tier, MAX_TOKENS);
-        let mut system = prompt.instructions.to_owned();
+        let mut system = prompt.instructions.to_string();
         body["response_format"] = match self {
             Self::OpenAi | Self::Gemini => json!({
                 "type": "json_schema",

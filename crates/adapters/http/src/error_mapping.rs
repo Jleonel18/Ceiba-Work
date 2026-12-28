@@ -1108,6 +1108,11 @@ fn plugin_not_chosen() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, "plugin_not_chosen")
 }
 
+/// The program of the plugin is not on this computer (E11-5).
+fn plugin_not_downloaded() -> ApiError {
+    conflict("plugin_not_downloaded")
+}
+
 impl From<GitHubStorageError> for ApiError {
     fn from(error: GitHubStorageError) -> Self {
         Self::internal(format!("storage: {}", error.message))
@@ -1143,6 +1148,7 @@ impl From<ConnectError> for ApiError {
             ConnectError::GitHub(GitHubError::RateLimited) => {
                 Self::new(StatusCode::BAD_GATEWAY, "github_rate_limited")
             }
+            ConnectError::GitHub(GitHubError::NotDownloaded) => plugin_not_downloaded(),
             ConnectError::GitHub(GitHubError::Unreachable(detail)) => {
                 tracing::warn!(error.message = %detail, "GitHub did not answer");
                 Self::new(StatusCode::BAD_GATEWAY, "github_unreachable")
@@ -1353,6 +1359,7 @@ impl From<ProviderError> for ApiError {
             ProviderError::RateLimited => Self::new(StatusCode::BAD_GATEWAY, "ai_rate_limited"),
             ProviderError::Declined => unprocessable("ai_declined"),
             ProviderError::AnswerTooLong => unprocessable("ai_answer_too_long"),
+            ProviderError::NotDownloaded => plugin_not_downloaded(),
             ProviderError::Rejected(detail) => {
                 tracing::warn!(error.message = %detail, "the AI provider rejected the question");
                 conflict("ai_rejected")
