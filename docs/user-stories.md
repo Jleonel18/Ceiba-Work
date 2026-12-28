@@ -49,7 +49,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S17 · Finding and changing in bulk**: E8-1, E8-2 and E8-3 (done, D87): searching with a query language, saved filters and the list with its columns. E8-4 (done, D88): changing or deleting many issues at once. And E8-5 (done, D89): exporting and importing CSV.
 
-**S18 · Installing the desktop and downloading its plugins**: first E13-6 (started, D92), which creates the place everything is downloaded from, and then E11-5 to E11-9. The desktop application stops carrying the plugins that are not used: they are downloaded from the "Plugins" page. The prototype with GitHub already measured that it is worth it (D91). The server stays the same, and other people's plugins are left for later.
+**S18 · Installing the desktop and downloading its plugins**: first E13-6 (started, D92), which creates the place everything is downloaded from, and then E11-5 to E11-9 (done, D93). The desktop application stops carrying the plugins that are not used: they are downloaded from the "Plugins" page. Before publishing it, the key that signs the plugins has to be created ("The key of the plugins", in [CONTRIBUTING.md](../CONTRIBUTING.md)). The server stays the same, and other people's plugins are left for later.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -210,11 +210,11 @@ They will be the first plugin, together with the least of E11 (D69).
 | E11-2 | S12    | As **whoever runs the server** (or a user in local mode), I want to be able to uninstall any plug-in if I no longer see it as necessary for the scope of use of the application.                                       | ✅   |
 | E11-3 | S12    | As a **project admin**, I want to enable and configure the installed plug-ins in my project.                                                                                                                           | ✅   |
 | E11-4 | S10    | As **whoever installs or deploys Ceiba**, I want it to ask me at the beginning whether it is for me or for my team and which plug-ins I want, and to be able to change it later, so that I only carry what I will use. | ✅   |
-| E11-5 | S18    | As a **desktop user**, I want to download from the "Plugins" page only the plug-ins I am going to use, so that the application does not carry the others.                                                              |      |
-| E11-6 | S18    | As a **desktop user**, I want only unaltered plug-ins published by Ceiba to be installed, so that nobody puts another program on my computer.                                                                          |      |
-| E11-7 | S18    | As a **desktop user**, I want to remove a downloaded plug-in from my computer and decide whether I keep its data, to get the space back.                                                                               |      |
-| E11-8 | S18    | As a **desktop user**, I want my plug-ins to keep working when I update the application, and everything else to work without a connection, so that I am not left halfway.                                              |      |
-| E11-9 | S18    | As a **desktop user**, I want the AI assistant to be downloaded separately too, so that I do not carry it if I do not use it.                                                                                          |      |
+| E11-5 | S18    | As a **desktop user**, I want to download from the "Plugins" page only the plug-ins I am going to use, so that the application does not carry the others.                                                              | ✅   |
+| E11-6 | S18    | As a **desktop user**, I want only unaltered plug-ins published by Ceiba to be installed, so that nobody puts another program on my computer.                                                                          | ✅   |
+| E11-7 | S18    | As a **desktop user**, I want to remove a downloaded plug-in from my computer and decide whether I keep its data, to get the space back.                                                                               | ✅   |
+| E11-8 | S18    | As a **desktop user**, I want my plug-ins to keep working when I update the application, and everything else to work without a connection, so that I am not left halfway.                                              | ✅   |
+| E11-9 | S18    | As a **desktop user**, I want the AI assistant to be downloaded separately too, so that I do not carry it if I do not use it.                                                                                          | ✅   |
 
 ### E12 · GitHub integration
 

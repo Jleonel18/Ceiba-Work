@@ -49,7 +49,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S17 · Encontrar y cambiar en bloque**: E8-1, E8-2 y E8-3 (hechas, D87): buscar con un lenguaje de consultas, los filtros guardados y la lista con sus columnas. E8-4 (hecha, D88): cambiar o borrar muchas tareas a la vez. Y E8-5 (hecha, D89): exportar e importar CSV.
 
-**S18 · Instalar el escritorio y descargar sus plugins**: primero E13-6 (empezada, D92), que crea el sitio desde el que se descarga todo, y después E11-5 a E11-9. La aplicación de escritorio deja de llevar dentro los plugins que no se usan: se descargan desde la página «Plugins». El prototipo con GitHub ya midió que compensa (D91). El servidor sigue igual, y los plugins de otras personas quedan para más adelante.
+**S18 · Instalar el escritorio y descargar sus plugins**: primero E13-6 (empezada, D92), que crea el sitio desde el que se descarga todo, y después E11-5 a E11-9 (hechas, D93). La aplicación de escritorio deja de llevar dentro los plugins que no se usan: se descargan desde la página «Plugins». Antes de publicarlo falta crear la clave que firma los plugins («La clave de los plugins», en [CONTRIBUTING.es.md](../CONTRIBUTING.es.md)). El servidor sigue igual, y los plugins de otras personas quedan para más adelante.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -210,11 +210,11 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E11-2 | S12    | Como **quien opera el servidor** (o usuario en modo local), quiero ser capaz de desinstalar cualquier plug-in si ya no lo veo necesario para el alcance del uso de la aplicación.                | ✅    |
 | E11-3 | S12    | Como **admin del proyecto**, quiero activar y configurar en mi proyecto los plug-ins instalados.                                                                                                 | ✅    |
 | E11-4 | S10    | Como **quien instala o despliega Ceiba**, quiero que al empezar me pregunte si es para mí o para mi equipo y qué plug-ins quiero, y poder cambiarlo después, para llevar solo lo que voy a usar. | ✅    |
-| E11-5 | S18    | Como **usuario del escritorio**, quiero descargar desde la página «Plugins» solo los plug-ins que voy a usar, para que la aplicación no lleve dentro los demás.                                  |       |
-| E11-6 | S18    | Como **usuario del escritorio**, quiero que solo se instalen plug-ins publicados por Ceiba y sin alterar, para que nadie meta otro programa en mi equipo.                                        |       |
-| E11-7 | S18    | Como **usuario del escritorio**, quiero quitar de mi equipo un plug-in descargado y decidir si conservo sus datos, para recuperar el espacio.                                                    |       |
-| E11-8 | S18    | Como **usuario del escritorio**, quiero que mis plug-ins sigan funcionando cuando actualizo la aplicación y que sin conexión todo lo demás funcione, para no quedarme a medias.                  |       |
-| E11-9 | S18    | Como **usuario del escritorio**, quiero que el asistente de IA también se descargue aparte, para no llevarlo si no lo uso.                                                                       |       |
+| E11-5 | S18    | Como **usuario del escritorio**, quiero descargar desde la página «Plugins» solo los plug-ins que voy a usar, para que la aplicación no lleve dentro los demás.                                  | ✅    |
+| E11-6 | S18    | Como **usuario del escritorio**, quiero que solo se instalen plug-ins publicados por Ceiba y sin alterar, para que nadie meta otro programa en mi equipo.                                        | ✅    |
+| E11-7 | S18    | Como **usuario del escritorio**, quiero quitar de mi equipo un plug-in descargado y decidir si conservo sus datos, para recuperar el espacio.                                                    | ✅    |
+| E11-8 | S18    | Como **usuario del escritorio**, quiero que mis plug-ins sigan funcionando cuando actualizo la aplicación y que sin conexión todo lo demás funcione, para no quedarme a medias.                  | ✅    |
+| E11-9 | S18    | Como **usuario del escritorio**, quiero que el asistente de IA también se descargue aparte, para no llevarlo si no lo uso.                                                                       | ✅    |
 
 ### E12 · Integración con GitHub
 
