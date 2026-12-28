@@ -1,11 +1,16 @@
 //! The questions of the first launch and the page «Plugins» (E11-4, D71), which
-//! also erases what a plugin out of the choice had stored (E11-2, D79).
+//! also erases what a plugin out of the choice had stored (E11-2, D79), and
+//! the downloads of the plugins that are apart (E11-5, D93).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::{GatewayError, OrganizationPlugins, PluginChoice, PluginInfo, WorkspaceUse};
+use crate::gateway::{
+    GatewayError, OrganizationPlugins, PluginChoice, PluginInfo, SavedPlugins, WorkspaceUse,
+};
 use crate::screens::account::Loadable;
 use crate::screens::entry::{EntryForm, EntryKind};
-use crate::screens::plugins::{PluginPicker, PluginsNotice, PluginsPage, Questions, Step};
+use crate::screens::plugins::{
+    Download, PluginPicker, PluginProgram, PluginsNotice, PluginsPage, Questions, Step,
+};
 
 impl App {
     /// Shows the questions, once: whoever is answering them, or is already
@@ -236,7 +241,12 @@ impl App {
         };
         page.loading = None;
         match answer {
-            Ok((catalogue, OrganizationPlugins { choice, kept })) => {
+            Ok((catalogue, plugins)) => {
+                let OrganizationPlugins {
+                    choice,
+                    kept,
+                    missing,
+                } = plugins;
                 page.picker = PluginPicker {
                     catalogue: Loadable::Loaded(catalogue),
                     // The desktop is of one person, asked or not.
@@ -247,6 +257,7 @@ impl App {
                 };
                 page.saved = choice;
                 page.kept = kept;
+                page.missing = missing;
                 page.confirming = None;
             }
             Err(_) => page.picker.catalogue = Loadable::Failed,
@@ -282,40 +293,45 @@ impl App {
     pub(super) fn plugins_saved(
         &mut self,
         ticket: Ticket,
-        answer: Result<PluginChoice, GatewayError>,
+        answer: Result<SavedPlugins, GatewayError>,
     ) -> Vec<Command> {
         if let Err(error) = &answer
             && self.ended(ticket, error)
         {
             return Vec::new();
         }
+        // Whatever is on screen by now: the downloads are not of a page.
+        let mut commands = match &answer {
+            Ok(saved) if ticket.0 > self.session_began => self.download_missing(&saved.missing),
+            _ => Vec::new(),
+        };
         if self.saving_answers == Some(ticket) {
             self.saving_answers = None;
             self.answers_not_saved = answer.is_err();
             // The page may have been opened before they were saved.
-            return if answer.is_ok()
+            if answer.is_ok()
                 && matches!(&self.screen, Screen::Plugins(page) if !page.has_changes())
             {
-                self.load_plugins()
-            } else {
-                Vec::new()
-            };
+                commands.extend(self.load_plugins());
+            }
+            return commands;
         }
         let Some(page) = self.plugins_page_mut() else {
-            return Vec::new();
+            return commands;
         };
         if page.pending != Some(ticket) {
-            return Vec::new();
+            return commands;
         }
         page.pending = None;
         match answer {
-            Ok(choice) => {
+            Ok(SavedPlugins { choice, missing }) => {
                 page.picker.chosen.clone_from(&choice.chosen);
                 page.saved = choice;
+                page.missing = missing;
                 page.notice = Some(PluginsNotice::Saved);
                 // The bell comes or goes with its plugin (E9-2), and the data
                 // of one just taken out is kept.
-                let mut commands = self.load_bell();
+                commands.extend(self.load_bell());
                 commands.extend(self.load_kept_plugins());
                 commands
             }
@@ -328,6 +344,99 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// What the page «Plugins» says of the program of a plugin (E11-5).
+    pub fn plugin_program(&self, id: &str) -> Option<PluginProgram> {
+        match &self.screen {
+            Screen::Plugins(page) => page.program(id, self.downloads.get(id).copied()),
+            _ => None,
+        }
+    }
+
+    fn download_missing(&mut self, missing: &[String]) -> Vec<Command> {
+        missing
+            .iter()
+            .filter_map(|plugin| self.start_download(plugin))
+            .collect()
+    }
+
+    /// Asks for the program of a plugin, unless it is already on its way.
+    fn start_download(&mut self, plugin: &str) -> Option<Command> {
+        let organization = self.organization()?;
+        if matches!(self.downloads.get(plugin), Some(Download::Running(_))) {
+            return None;
+        }
+        let ticket = self.ticket();
+        self.downloads
+            .insert(plugin.to_owned(), Download::Running(ticket));
+        Some(Command::DownloadPlugin(
+            ticket,
+            organization,
+            plugin.to_owned(),
+        ))
+    }
+
+    /// «Descargar» or «Reintentar».
+    pub(super) fn download_pressed(&mut self, id: &str) -> Vec<Command> {
+        match self.plugin_program(id) {
+            Some(PluginProgram::Missing | PluginProgram::Failed | PluginProgram::NotTrusted) => {
+                self.start_download(id).into_iter().collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn plugin_downloaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let running = Download::Running(ticket);
+        let Some(plugin) = self
+            .downloads
+            .iter()
+            .find(|(_, download)| **download == running)
+            .map(|(plugin, _)| plugin.clone())
+        else {
+            return Vec::new();
+        };
+        match answer {
+            Ok(()) => {
+                self.downloads.remove(&plugin);
+                if let Some(page) = self.plugins_page_mut() {
+                    page.missing.retain(|missing| *missing != plugin);
+                    // A list asked before may still say it is missing.
+                    if page.loading.is_some() {
+                        return self.load_plugins();
+                    }
+                }
+            }
+            // Someone changed the choice.
+            Err(error) if error.code() == Some("plugin_not_chosen") => {
+                self.downloads.remove(&plugin);
+                if let Some(page) = self.plugins_page_mut()
+                    && !page.is_saving()
+                    && page.saved.chosen.contains(&plugin)
+                {
+                    return self.load_plugins();
+                }
+            }
+            Err(error) => {
+                let failed = if error.code() == Some("plugin_not_trusted") {
+                    Download::NotTrusted
+                } else {
+                    Download::Failed
+                };
+                self.downloads.insert(plugin, failed);
+            }
+        }
+        Vec::new()
     }
 
     fn load_kept_plugins(&mut self) -> Option<Command> {

@@ -24,7 +24,7 @@ use ceiba_ui::gateway::{
     IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
     NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
-use ceiba_ui::gateway::{Column, FilterDraft, SavedFilter, SearchResult};
+use ceiba_ui::gateway::{Column, FilterDraft, SavedFilter, SavedPlugins, SearchResult};
 use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportProblem, ImportReport, Separator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,8 @@ struct PluginBody {
     for_teams: bool,
     suggested_to_teams: bool,
     needs: Option<String>,
+    #[serde(default)]
+    apart: bool,
 }
 
 /// What an organization chose, sent and received (E11-4).
@@ -159,6 +161,17 @@ struct OrganizationPluginsBody {
     #[serde(flatten)]
     choice: PluginChoiceBody,
     kept: Vec<String>,
+    #[serde(default)]
+    missing: Vec<String>,
+}
+
+/// What `PUT` answers: the choice and what is to be downloaded (E11-5).
+#[derive(Deserialize)]
+struct SavedPluginsBody {
+    #[serde(flatten)]
+    choice: PluginChoiceBody,
+    #[serde(default)]
+    missing: Vec<String>,
 }
 
 fn plugin_choice(body: PluginChoiceBody) -> PluginChoice {
@@ -1163,6 +1176,7 @@ impl Gateway for HttpGateway {
                     for_teams: plugin.for_teams,
                     suggested_to_teams: plugin.suggested_to_teams,
                     needs: plugin.needs,
+                    apart: plugin.apart,
                 })
                 .collect())
         })
@@ -1179,6 +1193,7 @@ impl Gateway for HttpGateway {
             Ok(OrganizationPlugins {
                 choice: plugin_choice(body.choice),
                 kept: body.kept,
+                missing: body.missing,
             })
         })
         .await
@@ -1197,7 +1212,7 @@ impl Gateway for HttpGateway {
         &self,
         organization: &OrganizationId,
         choice: &PluginChoice,
-    ) -> Result<PluginChoice, GatewayError> {
+    ) -> Result<SavedPlugins, GatewayError> {
         let path = organization_path(organization, "/plugins");
         let body = write(&PluginChoiceBody {
             r#use: choice.workspace_use.map(|workspace_use| {
@@ -1211,9 +1226,22 @@ impl Gateway for HttpGateway {
             revision: choice.revision,
         })?;
         fetch("PUT", &path, Some(body), |text| {
-            read(&text).map(plugin_choice)
+            let body: SavedPluginsBody = read(&text)?;
+            Ok(SavedPlugins {
+                choice: plugin_choice(body.choice),
+                missing: body.missing,
+            })
         })
         .await
+    }
+
+    async fn download_plugin(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/plugins/{plugin}/download"));
+        send("POST", &path, None).await.map(|_| ())
     }
 
     async fn notifications(

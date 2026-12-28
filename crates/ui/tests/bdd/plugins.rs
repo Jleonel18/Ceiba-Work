@@ -1,15 +1,18 @@
 //! Steps of the questions of the first launch and the page «Plugins»
-//! (E11-4, D71), with the data of the plugins out of the choice (E11-2, D79).
+//! (E11-4, D71), with the data of the plugins out of the choice (E11-2, D79)
+//! and the downloads of the plugins that are apart (E11-5, D93).
 
 use ceiba_ui::gateway::{GatewayError, OrganizationRole, PluginChoice, WorkspaceUse};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::entry::EntryKind;
-use ceiba_ui::screens::plugins::{PluginPicker, PluginsNotice, PluginsPage, Questions, Step};
+use ceiba_ui::screens::plugins::{
+    PluginPicker, PluginProgram, PluginsNotice, PluginsPage, Questions, Step,
+};
 use ceiba_ui::{Msg, Route, Screen};
 use cucumber::{given, then, when};
 
 use crate::UiWorld;
-use crate::support::{Call, DEFAULT_PASSWORD};
+use crate::support::{Call, DEFAULT_PASSWORD, refusal};
 
 fn questions(world: &UiWorld) -> &Questions {
     match world.app().screen() {
@@ -152,9 +155,14 @@ fn chosen_elsewhere(world: &mut UiWorld, workspace_use: String, plugins: String)
 }
 
 #[given(
-    regex = "^que el servidor falla una vez al (dar el catálogo de plugins|guardar los plugins|borrar los datos de un plugin)$"
+    regex = "^que el servidor falla una vez al (dar el catálogo de plugins|guardar los plugins|borrar los datos de un plugin|descargar un plugin)$"
 )]
 fn fails_once(world: &mut UiWorld, what: String) {
+    if what.starts_with("descargar") {
+        let failed = refusal("plugin_download_failed");
+        world.server.fail_next(Call::DownloadPlugin, failed);
+        return;
+    }
     let call = if what.starts_with("dar") {
         Call::PluginCatalogue
     } else if what.starts_with("borrar") {
@@ -304,4 +312,87 @@ fn sees_connect_link(world: &mut UiWorld) {
 #[then("no ve el enlace para conectar su asistente")]
 fn no_connect_link(world: &mut UiWorld) {
     assert!(!page(world).connects_assistants());
+}
+
+#[given(expr = "que los programas de {string} se descargan aparte")]
+fn downloaded_apart(world: &mut UiWorld, list: String) {
+    *world.server.apart.borrow_mut() = ids(&list);
+}
+
+#[given("que las descargas tardan")]
+fn slow_downloads(world: &mut UiWorld) {
+    world.slow_downloads = true;
+}
+
+#[given("que lo que se descarga una vez no es de Ceiba")]
+fn not_from_ceiba(world: &mut UiWorld) {
+    let refused = refusal("plugin_not_trusted");
+    world.server.fail_next(Call::DownloadPlugin, refused);
+}
+
+#[when(expr = "pide descargar {string}")]
+async fn asks_download(world: &mut UiWorld, id: String) {
+    world.send(Msg::DownloadPluginPressed(id)).await;
+}
+
+#[when("termina la descarga")]
+async fn download_ends(world: &mut UiWorld) {
+    world.release().await;
+}
+
+/// The plugins of the page that say `program` of theirs, in its order.
+fn saying(world: &UiWorld, program: PluginProgram) -> Vec<String> {
+    let offered = page(world).picker().offered();
+    offered
+        .map(|plugin| plugin.id.clone())
+        .filter(|id| world.app().plugin_program(id) == Some(program))
+        .collect()
+}
+
+#[then(expr = "ve que se descargan al guardar {string}")]
+fn sees_downloads_on_save(world: &mut UiWorld, list: String) {
+    assert_eq!(saying(world, PluginProgram::OnSave), ids(&list));
+}
+
+#[then(expr = "ve que se está descargando {string}")]
+fn sees_downloading(world: &mut UiWorld, list: String) {
+    assert_eq!(saying(world, PluginProgram::Running), ids(&list));
+}
+
+#[then(expr = "ve que no se pudo descargar {string}")]
+fn sees_download_failed(world: &mut UiWorld, list: String) {
+    assert_eq!(saying(world, PluginProgram::Failed), ids(&list));
+}
+
+#[then(expr = "ve que lo descargado de {string} no es de fiar")]
+fn sees_not_trusted(world: &mut UiWorld, list: String) {
+    assert_eq!(saying(world, PluginProgram::NotTrusted), ids(&list));
+}
+
+#[then(expr = "ve que falta descargar {string}")]
+fn sees_missing(world: &mut UiWorld, list: String) {
+    assert_eq!(saying(world, PluginProgram::Missing), ids(&list));
+}
+
+/// Nothing of a plugin still to download; the hint of those not chosen stays.
+#[then("no ve plugins por descargar")]
+fn nothing_to_download(world: &mut UiWorld) {
+    for program in [
+        PluginProgram::Missing,
+        PluginProgram::Running,
+        PluginProgram::Failed,
+        PluginProgram::NotTrusted,
+    ] {
+        assert_eq!(saying(world, program), ids(""), "{program:?}");
+    }
+}
+
+#[then(expr = "el servidor descargó los programas de {string}")]
+fn server_downloaded(world: &mut UiWorld, list: String) {
+    assert_eq!(*world.server.downloaded.borrow(), ids(&list));
+}
+
+#[then("no se ha pedido ninguna descarga")]
+fn no_download_asked(world: &mut UiWorld) {
+    assert_eq!(world.server.count(Call::DownloadPlugin), 0);
 }

@@ -93,6 +93,9 @@ pub struct UiWorld {
     pub slow_imports: bool,
     /// The files the interface asked to keep, with their names (E8-5).
     pub downloads: Vec<(String, ceiba_ui::gateway::FileContent)>,
+    /// «Que las descargas tardan»: the answer of a download waits in
+    /// `held_answers` (E11-5).
+    pub slow_downloads: bool,
     /// Holds the successful answer of the next watch or unwatch (E4-7).
     pub slow_watch_answers: bool,
     pub held_answers: VecDeque<Msg>,
@@ -137,6 +140,7 @@ impl Default for UiWorld {
             slow_exports: false,
             slow_looks: false,
             slow_imports: false,
+            slow_downloads: false,
             downloads: Vec::new(),
             slow_watch_answers: false,
             held_answers: VecDeque::new(),
@@ -247,6 +251,7 @@ impl UiWorld {
             let issue_move = matches!(command, Command::MoveIssue(..) | Command::RankIssue(..));
             let history_read = matches!(command, Command::LoadIssueHistory(..));
             let search = matches!(command, Command::Search(..));
+            let download = matches!(command, Command::DownloadPlugin(..));
             let bulk = matches!(
                 command,
                 Command::ChangeIssues(..) | Command::DeleteIssues(..)
@@ -268,6 +273,7 @@ impl UiWorld {
                     || (self.slow_exports && export)
                     || (self.slow_looks && look)
                     || (self.slow_imports && import)
+                    || (self.slow_downloads && download)
                 {
                     self.held_answers.push_back(msg);
                     continue;
@@ -306,6 +312,7 @@ impl UiWorld {
         self.slow_exports = false;
         self.slow_looks = false;
         self.slow_imports = false;
+        self.slow_downloads = false;
         let answers: Vec<Msg> = self.held_answers.drain(..).collect();
         for msg in answers {
             let app = self.app.as_mut().expect("no page was opened");

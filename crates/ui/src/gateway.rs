@@ -273,6 +273,9 @@ pub struct PluginInfo {
     pub suggested_to_teams: bool,
     /// The plugin it does nothing without.
     pub needs: Option<String>,
+    /// Whether it works with a program that is downloaded (E11-5); never on
+    /// a server.
+    pub apart: bool,
 }
 
 /// What the organization chose; revision 0 and no use if it never did.
@@ -298,6 +301,16 @@ pub struct ProjectPlugin {
 pub struct OrganizationPlugins {
     pub choice: PluginChoice,
     pub kept: Vec<String>,
+    /// The chosen ones whose program is not on this computer (E11-5).
+    pub missing: Vec<String>,
+}
+
+/// The choice as it was saved, and which of its plugins still have to be
+/// downloaded (E11-5).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SavedPlugins {
+    pub choice: PluginChoice,
+    pub missing: Vec<String>,
 }
 
 /// Why someone is notified (E9-1, D72).
@@ -1389,7 +1402,16 @@ pub trait Gateway {
         &self,
         organization: &OrganizationId,
         choice: &PluginChoice,
-    ) -> Result<PluginChoice, GatewayError>;
+    ) -> Result<SavedPlugins, GatewayError>;
+
+    /// `POST /organizations/{org}/plugins/{plugin}/download` (E11-5): answers
+    /// once the program of the plugin is on the computer, which may take
+    /// minutes.
+    async fn download_plugin(
+        &self,
+        organization: &OrganizationId,
+        plugin: &str,
+    ) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/notifications` (E9-2): the latest ones of
     /// the person, newest first; none at all without the plugin.
