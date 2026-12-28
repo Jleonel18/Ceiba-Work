@@ -11,6 +11,9 @@ workspace = true
 
 [features]
 default = []
+# What the plugins ask of GitHub and of the AI is inside, as on the server
+# (D91). The desktop asks through the programs it downloads.
+built-in = ["dep:ceiba-ai-providers", "dep:ceiba-github-api"]
 postgres = ["ceiba-storage-sql/postgres"]
 sqlite = ["ceiba-storage-sql/sqlite"]
 
@@ -20,9 +23,9 @@ base64.workspace = true
 ceiba-http.workspace = true
 ceiba-email.workspace = true
 ceiba-ai.workspace = true
-ceiba-ai-providers.workspace = true
+ceiba-ai-providers = { workspace = true, optional = true }
 ceiba-github.workspace = true
-ceiba-github-api.workspace = true
+ceiba-github-api = { workspace = true, optional = true }
 ceiba-identity.workspace = true
 ceiba-integration.workspace = true
 ceiba-issues.workspace = true
@@ -44,7 +47,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 axum.workspace = true
 cucumber.workspace = true
-ceiba-wiring = { path = ".", features = ["sqlite", "postgres"] }
+ceiba-wiring = { path = ".", features = ["built-in", "sqlite", "postgres"] }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "signal", "rt", "test-util"] }
@@ -72,4 +75,4 @@ required-features = ["sqlite"]
 [[example]]
 name = "local_desktop"
 path = "examples/local_desktop.rs"
-required-features = ["sqlite"]
+required-features = ["built-in", "sqlite"]

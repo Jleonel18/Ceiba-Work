@@ -11,6 +11,7 @@ mod engine;
 mod github;
 mod hasher;
 pub mod logging;
+mod outside;
 mod ports;
 mod web;
 
@@ -36,5 +37,8 @@ pub use logging::{
     InvalidLogFilter, InvalidLogFormat, LOG_FORMAT_VARIABLE, LOG_VARIABLE, LogFilter, LogFormat,
     install_logs, log_subscriber,
 };
+#[cfg(feature = "built-in")]
+pub use outside::BuiltIn;
+pub use outside::{Outside, spawn_keep_programs};
 pub use ports::{DeliveryWakeUps, DeliveryWaker, Ports};
 pub use web::{WebInterface, serve_interface};

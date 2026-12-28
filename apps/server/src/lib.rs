@@ -41,7 +41,7 @@ use ceiba_kernel::{Clock as _, SystemClock};
 use ceiba_storage_sql::UndoMigrationError;
 use ceiba_storage_sql::postgres::{BackupError, PostgresStorage};
 use ceiba_wiring::{
-    BackupWriter as _, backup_name, prepare_backup_dir, spawn_daily_backups, spawn_email,
+    BackupWriter as _, BuiltIn, backup_name, prepare_backup_dir, spawn_daily_backups, spawn_email,
     spawn_github_sync, take_backup,
 };
 use tokio::net::TcpListener;
@@ -63,7 +63,7 @@ pub use config::{
 };
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
-pub type ServerPorts = ceiba_wiring::Ports<PostgresStorage>;
+pub type ServerPorts = ceiba_wiring::Ports<PostgresStorage, BuiltIn>;
 
 /// Starts the shared event delivery on the server's storage; its failures
 /// go to the logs (D64).
@@ -116,9 +116,13 @@ pub fn app(
 ) -> Router {
     let api = ceiba_http::router(
         Arc::new(
-            ServerPorts::with_github(storage, waker, config.github.clone())
-                .asking_ai_at(config.ai.clone())
-                .sending_email(config.mail.is_some()),
+            ServerPorts::with_github(
+                storage,
+                waker,
+                config.outside.clone(),
+                config.github.clone(),
+            )
+            .sending_email(config.mail.is_some()),
         ),
         http_config(config),
     );
@@ -233,7 +237,11 @@ pub async fn serve(
     let housekeeping = spawn_housekeeping(storage);
     let waker = DeliveryWaker::new();
     let delivery = spawn_event_delivery(storage, waker.clone());
-    let github = spawn_github_sync(storage, config.github.clone());
+    let github = spawn_github_sync(
+        storage,
+        config.github.clone(),
+        config.outside.github.clone(),
+    );
     let email = config
         .mail
         .clone()

@@ -9,7 +9,7 @@ use axum::http::{Method, Request, StatusCode};
 use ceiba_http::HttpConfig;
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DeliveryWaker, LogFilter, LogFormat, Ports, log_subscriber, spawn_event_delivery,
+    BuiltIn, DeliveryWaker, LogFilter, LogFormat, Ports, log_subscriber, spawn_event_delivery,
 };
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -104,7 +104,7 @@ async fn open_app(path: &std::path::Path) -> (SqliteStorage, Router, JoinHandle<
     let waker = DeliveryWaker::new();
     let delivery = spawn_event_delivery(&storage, waker.clone());
     let app = ceiba_http::router(
-        Arc::new(Ports::<SqliteStorage>::new(&storage, waker)),
+        Arc::new(Ports::new(&storage, waker, BuiltIn::default())),
         HttpConfig {
             local_mode: true,
             ..HttpConfig::default()
