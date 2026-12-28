@@ -94,6 +94,15 @@ pub struct PluginTexts {
     pub erase_confirm: &'static str,
     pub erase_keep: &'static str,
     pub erased: Notice,
+    // The programs of the plugins that are downloaded (E11-5).
+    pub downloads_on_save: &'static str,
+    pub not_downloaded_yet: &'static str,
+    pub download: &'static str,
+    pub downloading: &'static str,
+    pub download_failed: &'static str,
+    pub download_not_trusted: &'static str,
+    /// Said where the plugin is used.
+    pub not_downloaded: Notice,
     /// What is lost with the data of each one.
     pub loses_notifications: &'static str,
     pub loses_email: &'static str,
@@ -1569,6 +1578,16 @@ static SPANISH: Texts = Texts {
         erased: Notice {
             title: "Datos borrados.",
             detail: "Si vuelves a poner el plugin, empezará de cero.",
+        },
+        downloads_on_save: "Se descarga al guardar.",
+        not_downloaded_yet: "Falta descargarlo.",
+        download: "Descargar",
+        downloading: "Descargando…",
+        download_failed: "No se pudo descargar. Revisa tu conexión; lo demás sigue funcionando.",
+        download_not_trusted: "Lo que se descargó no es de Ceiba y no se instaló.",
+        not_downloaded: Notice {
+            title: "Falta descargar este plugin.",
+            detail: "Descárgalo en la página «Plugins».",
         },
         loses_notifications: "Se borran los avisos de todas las personas. No se puede deshacer.",
         loses_email: "Se borra lo que cada persona eligió sobre sus correos. No se puede deshacer.",
@@ -3140,6 +3159,16 @@ static ENGLISH: Texts = Texts {
         erased: Notice {
             title: "Data erased.",
             detail: "If you add the plugin again, it starts from scratch.",
+        },
+        downloads_on_save: "Downloaded when you save.",
+        not_downloaded_yet: "Not downloaded yet.",
+        download: "Download",
+        downloading: "Downloading…",
+        download_failed: "It could not be downloaded. Check your connection; everything else keeps working.",
+        download_not_trusted: "What was downloaded is not from Ceiba and was not installed.",
+        not_downloaded: Notice {
+            title: "This plugin is not downloaded yet.",
+            detail: "Download it on the «Plugins» page.",
         },
         loses_notifications: "Everyone’s notifications are erased. This cannot be undone.",
         loses_email: "What each person chose about their emails is erased. This cannot be undone.",

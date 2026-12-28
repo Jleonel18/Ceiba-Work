@@ -55,10 +55,10 @@ use ceiba_planning::application::{
     VersionError,
 };
 use ceiba_planning::domain::{SprintViolation, VersionViolation};
-use ceiba_plugins::application::ports::StorageError as PluginsStorageError;
+use ceiba_plugins::application::ports::{DownloadError, StorageError as PluginsStorageError};
 use ceiba_plugins::application::{
-    ChoosePluginsError, ErasePluginDataError, TurnProjectPluginError, ViewPluginsError,
-    ViewProjectPluginsError,
+    ChoosePluginsError, DownloadPluginError, ErasePluginDataError, TurnProjectPluginError,
+    ViewPluginsError, ViewProjectPluginsError,
 };
 use ceiba_plugins::domain::SelectionViolation;
 use ceiba_projects::application::ports::{
@@ -1247,6 +1247,25 @@ impl From<ChoosePluginsError> for ApiError {
             ChoosePluginsError::NotInstalled(_) => unprocessable("plugin_not_installed"),
             ChoosePluginsError::ChangedMeanwhile => changed_meanwhile(),
             ChoosePluginsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<DownloadPluginError> for ApiError {
+    fn from(error: DownloadPluginError) -> Self {
+        match error {
+            DownloadPluginError::NotAllowed => Self::not_allowed(),
+            DownloadPluginError::NotChosen => plugin_not_chosen(),
+            DownloadPluginError::Download(DownloadError::Unreachable(detail)) => {
+                tracing::warn!(error.message = %detail, "a plugin could not be downloaded");
+                Self::new(StatusCode::BAD_GATEWAY, "plugin_download_failed")
+            }
+            DownloadPluginError::Download(DownloadError::NotTrusted) => {
+                tracing::warn!("the plugin downloaded was not signed by Ceiba");
+                Self::new(StatusCode::BAD_GATEWAY, "plugin_not_trusted")
+            }
+            DownloadPluginError::Download(DownloadError::Storage(error))
+            | DownloadPluginError::Storage(error) => error.into(),
         }
     }
 }

@@ -37,6 +37,10 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::SavePlugins(ticket, organization, choice) => {
             Msg::PluginsSaved(ticket, gateway.choose_plugins(&organization, &choice).await)
         }
+        Command::DownloadPlugin(ticket, organization, plugin) => Msg::PluginDownloaded(
+            ticket,
+            gateway.download_plugin(&organization, &plugin).await,
+        ),
         Command::LoadKeptPlugins(ticket, organization) => {
             Msg::KeptPluginsLoaded(ticket, gateway.organization_plugins(&organization).await)
         }

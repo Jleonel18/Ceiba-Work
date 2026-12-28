@@ -5,8 +5,6 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ceiba_ai_providers::AiProviders;
-use ceiba_github_api::GitHubApi;
 use ceiba_http::{
     AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
     PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
@@ -48,6 +46,7 @@ use tokio::sync::watch;
 use crate::engine::Engine;
 use crate::github::GitHubSettings;
 use crate::hasher::YieldingPasswordHasher;
+use crate::outside::Outside;
 
 /// Wakes the delivery of events to their subscribers (D29).
 ///
@@ -348,7 +347,7 @@ pub(crate) fn email_core<E: Engine>(
 
 /// The implementations of the ports for one storage engine, together with
 /// Argon2id, the random source of the system and its clock.
-pub struct Ports<E: Engine> {
+pub struct Ports<E: Engine, O> {
     accounts: E::Accounts,
     organizations: E::Organizations,
     sessions: E::Sessions,
@@ -390,7 +389,7 @@ pub struct Ports<E: Engine> {
     mcp_core: EngineMcpCore<E>,
     ai_connections: E::AiConnections,
     ai_core: EngineAiCore<E>,
-    ai: AiProviders,
+    outside: O,
     repositories: E::GitHub,
     github_core: EngineGitHubCore<E>,
     github: GitHubSettings,
@@ -416,7 +415,7 @@ pub struct Ports<E: Engine> {
 
 // By hand: `Engine` does not ask its repositories for `Debug`, so the
 // fields are left out.
-impl<E: Engine> fmt::Debug for Ports<E> {
+impl<E: Engine, O> fmt::Debug for Ports<E, O> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Ports")
@@ -426,19 +425,26 @@ impl<E: Engine> fmt::Debug for Ports<E> {
     }
 }
 
-impl<E: Engine> Ports<E> {
+impl<E: Engine, O: Outside> Ports<E, O> {
     /// Every repository shares the pool of `storage`, except the questions
     /// about who may write issues ([`Engine::for_writer_questions`]);
     /// publishing an event wakes `waker`.
     ///
-    /// GitHub is as in [`GitHubSettings::default`]: without a key, no
-    /// repository can be connected.
-    pub fn new(storage: &E, waker: DeliveryWaker) -> Self {
-        Self::with_github(storage, waker, GitHubSettings::default())
+    /// The plugins ask through `outside`. GitHub is as in
+    /// [`GitHubSettings::default`]: without a key, no repository can be
+    /// connected.
+    pub fn new(storage: &E, waker: DeliveryWaker, outside: O) -> Self {
+        Self::with_github(storage, waker, outside, GitHubSettings::default())
     }
 
-    /// Like [`Self::new`], with what the operator decides about GitHub.
-    pub fn with_github(storage: &E, waker: DeliveryWaker, github: GitHubSettings) -> Self {
+    /// Like [`Self::new`], with what the operator decides about GitHub. Its
+    /// vault also seals the keys of the AI.
+    pub fn with_github(
+        storage: &E,
+        waker: DeliveryWaker,
+        outside: O,
+        github: GitHubSettings,
+    ) -> Self {
         let asking = storage.for_writer_questions();
         Self {
             accounts: storage.accounts(),
@@ -502,7 +508,7 @@ impl<E: Engine> Ports<E> {
                 organizations: storage.organizations(),
                 projects: mcp_core(storage, &asking, waker.clone()),
             },
-            ai: AiProviders::default(),
+            outside,
             repositories: storage.github(),
             github_core: github_core(storage),
             github,
@@ -527,14 +533,6 @@ impl<E: Engine> Ports<E> {
         }
     }
 
-    /// Where the AI plugin asks. Unless told, at each provider. The keys
-    /// of the organizations are sealed with the vault of [`GitHubSettings`].
-    #[must_use]
-    pub fn asking_ai_at(mut self, api: AiProviders) -> Self {
-        self.ai = api;
-        self
-    }
-
     /// Whether the installation has a mail server ([`crate::spawn_email`]),
     /// for people to know. Unless told, it has none.
     #[must_use]
@@ -544,7 +542,7 @@ impl<E: Engine> Ports<E> {
     }
 }
 
-impl<E: Engine> IdentityPorts for Ports<E> {
+impl<E: Engine, O: Outside> IdentityPorts for Ports<E, O> {
     type Health = E::Health;
     type Accounts = E::Accounts;
     type Organizations = E::Organizations;
@@ -608,7 +606,7 @@ impl<E: Engine> IdentityPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> ProjectPorts for Ports<E> {
+impl<E: Engine, O: Outside> ProjectPorts for Ports<E, O> {
     type Projects = E::Projects;
     type Access = IdentityOrganizationAccess<E::Accounts, E::Organizations>;
     type ProjectEvents = DeliveryWaker;
@@ -628,7 +626,7 @@ impl<E: Engine> ProjectPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> WorkflowPorts for Ports<E> {
+impl<E: Engine, O: Outside> WorkflowPorts for Ports<E, O> {
     type Workflows = E::Workflows;
     type WorkflowAccess = ProjectsWorkflowAccess<
         E::Projects,
@@ -651,7 +649,7 @@ impl<E: Engine> WorkflowPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> IssuePorts for Ports<E> {
+impl<E: Engine, O: Outside> IssuePorts for Ports<E, O> {
     type Issues = E::Issues;
     type IssueAccess =
         ProjectsIssueAccess<E::Projects, IdentityOrganizationAccess<E::Accounts, E::Organizations>>;
@@ -688,7 +686,7 @@ impl<E: Engine> IssuePorts for Ports<E> {
     }
 }
 
-impl<E: Engine> PlanningPorts for Ports<E> {
+impl<E: Engine, O: Outside> PlanningPorts for Ports<E, O> {
     type Sprints = E::Sprints;
     type Versions = E::Versions;
     type PlanningAccess = ProjectsPlanningAccess<
@@ -723,7 +721,7 @@ impl<E: Engine> PlanningPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> SearchPorts for Ports<E> {
+impl<E: Engine, O: Outside> SearchPorts for Ports<E, O> {
     type SavedFilters = E::SavedFilters;
     type SearchAccess = ProjectsSearchAccess<
         E::Projects,
@@ -750,9 +748,10 @@ impl<E: Engine> SearchPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> PluginPorts for Ports<E> {
+impl<E: Engine, O: Outside> PluginPorts for Ports<E, O> {
     type PluginChoices = E::PluginChoices;
     type PluginAccess = IdentityOrganizationAccess<E::Accounts, E::Organizations>;
+    type PluginPrograms = O::Programs;
     type ProjectPluginAccess = ProjectsPluginAccess<
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
@@ -767,9 +766,12 @@ impl<E: Engine> PluginPorts for Ports<E> {
     fn project_plugin_access(&self) -> &Self::ProjectPluginAccess {
         &self.project_plugin_access
     }
+    fn plugin_programs(&self) -> &Self::PluginPrograms {
+        self.outside.programs()
+    }
 }
 
-impl<E: Engine> NotificationPorts for Ports<E> {
+impl<E: Engine, O: Outside> NotificationPorts for Ports<E, O> {
     type Notifications = E::Notifications;
     type NotificationsCore = EngineNotificationsCore<E>;
 
@@ -781,7 +783,7 @@ impl<E: Engine> NotificationPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> McpPorts for Ports<E> {
+impl<E: Engine, O: Outside> McpPorts for Ports<E, O> {
     type McpCore = EngineMcpCore<E>;
 
     fn mcp_core(&self) -> &Self::McpCore {
@@ -789,10 +791,10 @@ impl<E: Engine> McpPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> AiPorts for Ports<E> {
+impl<E: Engine, O: Outside> AiPorts for Ports<E, O> {
     type AiConnections = E::AiConnections;
     type AiCore = EngineAiCore<E>;
-    type AiProvider = AiProviders;
+    type AiProvider = O::Ai;
     type KeyVault = SecretVault;
 
     fn ai_connections(&self) -> &Self::AiConnections {
@@ -802,17 +804,17 @@ impl<E: Engine> AiPorts for Ports<E> {
         &self.ai_core
     }
     fn ai_provider(&self) -> &Self::AiProvider {
-        &self.ai
+        self.outside.ai()
     }
     fn key_vault(&self) -> &Self::KeyVault {
         &self.github.vault
     }
 }
 
-impl<E: Engine> GitHubPorts for Ports<E> {
+impl<E: Engine, O: Outside> GitHubPorts for Ports<E, O> {
     type Repositories = E::GitHub;
     type GitHubCore = EngineGitHubCore<E>;
-    type GitHub = GitHubApi;
+    type GitHub = O::GitHub;
     type Vault = SecretVault;
 
     fn repositories(&self) -> &Self::Repositories {
@@ -822,7 +824,7 @@ impl<E: Engine> GitHubPorts for Ports<E> {
         &self.github_core
     }
     fn github(&self) -> &Self::GitHub {
-        &self.github.api
+        self.outside.github()
     }
     fn vault(&self) -> &Self::Vault {
         &self.github.vault
@@ -832,7 +834,7 @@ impl<E: Engine> GitHubPorts for Ports<E> {
     }
 }
 
-impl<E: Engine> EmailPorts for Ports<E> {
+impl<E: Engine, O: Outside> EmailPorts for Ports<E, O> {
     type EmailPreferences = E::EmailPreferences;
     type EmailCore = EngineEmailCore<E>;
 

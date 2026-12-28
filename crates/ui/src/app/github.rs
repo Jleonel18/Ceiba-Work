@@ -214,6 +214,7 @@ impl App {
             github.notice = Some(match error.code() {
                 Some("github_unreachable") => GitHubNotice::Unreachable,
                 Some("github_rate_limited") => GitHubNotice::RateLimited,
+                Some("plugin_not_downloaded") => GitHubNotice::NotDownloaded,
                 _ => GitHubNotice::Failed(error.failure()),
             });
         }

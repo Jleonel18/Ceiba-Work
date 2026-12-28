@@ -32,6 +32,8 @@ pub enum GitHubNotice {
     RateLimited,
     /// The project has as many as it can.
     TooMany,
+    /// The program of the plugin is not on this computer (E11-5).
+    NotDownloaded,
     Failed(Failure),
 }
 

@@ -96,6 +96,16 @@ impl PluginChoiceRepository for PostgresPluginChoiceRepository {
         .map(|choice| Some(choice.on(&self.installed)))
     }
 
+    async fn chosen_by_someone(&self) -> Result<Vec<Plugin>, StorageError> {
+        let ids: Vec<String> = sqlx::query_scalar("SELECT DISTINCT plugin FROM chosen_plugin")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(plugin_storage_error)?;
+        let mut plugins = plugins_of(&ids);
+        plugins.retain(|plugin| self.installed.has(*plugin));
+        Ok(plugins)
+    }
+
     async fn with_data(&self, organization: OrganizationId) -> Result<Vec<Plugin>, StorageError> {
         let ids: Vec<String> = sqlx::query_scalar(WITH_DATA)
             .bind(organization.as_id().to_string())

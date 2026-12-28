@@ -20,7 +20,7 @@ use ceiba_planning::application::ports::{
     ProjectRules as PlanningRules, SprintRepository, VersionEventPublisher, VersionRepository,
 };
 use ceiba_plugins::application::ports::{
-    PluginAccess, PluginChoiceRepository, ProjectPluginAccess,
+    PluginAccess, PluginChoiceRepository, PluginPrograms, ProjectPluginAccess,
 };
 use ceiba_projects::application::ports::{
     EventPublisher as ProjectEventPublisher, OrganizationAccess, ProjectCodeGenerator,
@@ -206,11 +206,14 @@ pub trait PluginPorts: PlanningPorts {
     type PluginChoices: PluginChoiceRepository + Send + Sync;
     type PluginAccess: PluginAccess + Send + Sync;
     type ProjectPluginAccess: ProjectPluginAccess + Send + Sync;
+    type PluginPrograms: PluginPrograms + Send + Sync;
 
     fn plugin_choices(&self) -> &Self::PluginChoices;
     fn plugin_access(&self) -> &Self::PluginAccess;
     /// Who turns them on and off in a project (E11-3).
     fn project_plugin_access(&self) -> &Self::ProjectPluginAccess;
+    /// The programs of those that are downloaded (E11-5).
+    fn plugin_programs(&self) -> &Self::PluginPrograms;
 }
 
 /// The implementations of the ports of the notifications plugin (E9-2), on
