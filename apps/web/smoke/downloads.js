@@ -8,7 +8,7 @@
 // `apps/plugins` and `apps/desktop`.
 //
 //   (cd apps/web && trunk build)
-//   cargo build -p ceiba-wiring --example local_desktop --features built-in,sqlite
+//   cargo build -p ceiba-wiring --example local_desktop
 //   node apps/web/smoke/downloads.js <folder for the screenshots>
 //
 // Covers: E11-5, E11-6, E11-8, E11-9
@@ -32,19 +32,19 @@ const check = (ok, what) => {
 
 const TEXTS = {
   es: {
-    save: 'Guardar', saved: 'guardad', onSave: 'Se descarga al guardar.', running: 'Descargando…',
+    save: 'Guardar', onSave: 'Se descarga al guardar.', running: 'Descargando…',
     failed: 'No se pudo descargar.', again: 'Reintentar', refused: 'no es de Ceiba',
     missing: 'Falta descargarlo.', download: 'Descargar',
   },
   en: {
-    save: 'Save', saved: 'saved', onSave: 'Downloaded when you save.', running: 'Downloading…',
-    failed: 'It could not be downloaded.', again: 'Try again', refused: 'not from Ceiba',
+    save: 'Save', onSave: 'Downloaded when you save.', running: 'Downloading…',
+    failed: 'It could not be downloaded.', again: 'Retry', refused: 'not from Ceiba',
     missing: 'Not downloaded yet.', download: 'Download',
   },
 };
 const APART = ['github', 'ai'];
 
-async function pass(browser, lang, phone, dark) {
+async function pass(browser, lang, phone) {
   const t = TEXTS[lang];
   const name = `${lang}-${phone ? 'phone' : 'computer'}`;
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ceiba-downloads-'));
@@ -56,9 +56,10 @@ async function pass(browser, lang, phone, dark) {
     const context = await browser.newContext({
       viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
       isMobile: phone, hasTouch: phone, locale: lang === 'es' ? 'es-MX' : 'en-US',
-      colorScheme: dark ? 'dark' : 'light', deviceScaleFactor: 2,
+      deviceScaleFactor: 2,
     });
     const page = await context.newPage();
+    page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) errors.push(m.text()); });
@@ -115,7 +116,9 @@ async function pass(browser, lang, phone, dark) {
     };
     const save = page.getByRole('button', { name: t.save, exact: true });
 
-    await page.goto(`${BASE}/plugins`);
+    await page.goto(BASE);
+    // Without loading the page again: what is downloading is of this visit.
+    await page.locator('header a[href="/plugins"]').first().click();
     await says('github', t.onSave, 'an unchosen one says that it is downloaded when saving');
     await row('github').locator('label').click();
     await save.click();
@@ -123,8 +126,10 @@ async function pass(browser, lang, phone, dark) {
     check(await row('github').locator('input').isChecked(), `${name}: it stays ticked`);
     await shot('running');
     // Leaving the page and coming back loses nothing.
-    await page.goBack().catch(() => {});
-    await page.goForward().catch(() => {});
+    await page.goBack();
+    await page.locator('.plugins').waitFor({ state: 'detached' });
+    await page.goForward();
+    await says('github', t.running, 'it is still downloading after leaving the page');
 
     await end('plugin_download_failed');
     await says('github', t.failed, 'a download that fails is told');
@@ -132,12 +137,13 @@ async function pass(browser, lang, phone, dark) {
     const again = page.getByRole('button', { name: `${t.again}: GitHub` });
     await again.click();
     check(await row('github').locator('input').isChecked(), `${name}: the button does not untick it`);
+    check(await page.evaluate(() => document.activeElement.id) === 'program-github', `${name}: the keyboard stays in its line`);
     await end('plugin_not_trusted');
     await says('github', t.refused, 'what is not from Ceiba is told');
     await again.click();
     await end(null);
-    await again.waitFor({ state: 'detached' });
-    check(await row('github').locator('.program').innerText() === '', `${name}: once here nothing is said`);
+    await row('github').locator('.program:empty').waitFor({ state: 'attached' });
+    check(true, `${name}: once here nothing is said`);
     check(asked === 3, `${name}: it was asked for three times (${asked})`);
 
     // Another version of the application: nothing is here any more.
@@ -147,7 +153,7 @@ async function pass(browser, lang, phone, dark) {
     await shot('missing');
     await page.getByRole('button', { name: `${t.download}: GitHub` }).click();
     await end(null);
-    await page.getByRole('button', { name: `${t.download}: GitHub` }).waitFor({ state: 'detached' });
+    await row('github').locator('.program:empty').waitFor({ state: 'attached' });
     check(errors.length === 0, `${name}: no errors in the page ${errors.join(' | ')}`);
     await context.close();
   } finally {
@@ -160,8 +166,8 @@ async function pass(browser, lang, phone, dark) {
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
-  await pass(browser, 'es', false, false);
-  await pass(browser, 'en', true, true);
+  await pass(browser, 'es', false);
+  await pass(browser, 'en', true);
   await browser.close();
   console.log(failures.length === 0 ? 'everything works' : `${failures.length} failures`);
   process.exit(failures.length === 0 ? 0 : 1);

@@ -39,10 +39,7 @@ impl TestApp {
         let router = desktop_router(
             &storage,
             DeliveryWaker::new(),
-            Programs::new(
-                &directory.path().join("plugins"),
-                Source::release("0.0.0"),
-            ),
+            Programs::new(&directory.path().join("plugins"), Source::release("0.0.0")),
             Default::default(),
             interface,
         );

@@ -131,6 +131,7 @@ fn Program(id: String) -> impl IntoView {
     let t = move || &store.texts().plugins;
     let id = StoredValue::new(id);
     let program = Memo::new(move |_| store.with(|app| app.plugin_program(&id.read_value())));
+    let place = move || format!("program-{}", id.read_value());
     let button = move |words: Signal<&'static str>| {
         // With the name of the plugin: there may be several alike.
         let name = move || {
@@ -140,7 +141,12 @@ fn Program(id: String) -> impl IntoView {
         };
         view! {
             <button class="link-act" type="button" aria-label=name
-                on:click=move |_| store.send(Msg::DownloadPluginPressed(id.get_value()))>
+                on:click=move |_| {
+                    store.send(Msg::DownloadPluginPressed(id.get_value()));
+                    // The button goes away: whoever uses the keyboard stays
+                    // in the line that says how it goes.
+                    focus(&format!("#{}", place()));
+                }>
                 {move || words.get()}
             </button>
         }
@@ -174,7 +180,7 @@ fn Program(id: String) -> impl IntoView {
         })
     };
     // Always there, so that what changes in it is announced.
-    view! { <div class="program" role="status">{content}</div> }
+    view! { <div class="program" role="status" id=place tabindex="-1">{content}</div> }
 }
 
 /// The questions of the first launch, one at a time.

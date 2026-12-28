@@ -560,6 +560,7 @@ dependencies = [
  "axum",
  "ceiba-http",
  "ceiba-kernel",
+ "ceiba-plugin-programs",
  "ceiba-storage-sql",
  "ceiba-wiring",
  "cucumber",

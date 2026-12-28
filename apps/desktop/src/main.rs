@@ -20,8 +20,9 @@ use ceiba_desktop::texts::{Texts, language_of};
 use ceiba_desktop::{app::desktop_router, bridge};
 use ceiba_storage_sql::sqlite::SqliteStorage;
 use ceiba_wiring::{
-    DEFAULT_BACKUP_KEEP, DeliveryWaker, LogFilter, LogFormat, Outside as _, WebInterface, install_logs,
-    spawn_daily_backups, spawn_event_delivery, spawn_github_sync, spawn_keep_programs,
+    DEFAULT_BACKUP_KEEP, DeliveryWaker, LogFilter, LogFormat, Outside as _, WebInterface,
+    install_logs, spawn_daily_backups, spawn_event_delivery, spawn_github_sync,
+    spawn_keep_programs,
 };
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};

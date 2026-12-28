@@ -3889,7 +3889,9 @@ dialog.issue-panel .dlg-body {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-  margin: -12px 20px 10px 52px;
+  /* padding: a margin would leave the last row against its border */
+  margin: -12px 20px 0 52px;
+  padding-bottom: 14px;
   font-size: 14px;
   color: var(--ink-2);
 }
@@ -4002,7 +4004,7 @@ dialog.issue-panel .dlg-body {
     padding: 14px 16px;
   }
   .plugins li > .program:not(:empty) {
-    margin: -10px 16px 10px 48px;
+    margin: -10px 16px 0 48px;
   }
   .plugins-page .btn.go {
     width: 100%;

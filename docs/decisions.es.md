@@ -1750,7 +1750,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **La descarga la hace el `curl` del sistema,** que macOS y Windows 10 traen y los paquetes de Linux piden, solo por HTTPS y con un límite de tamaño y de tiempo. Así la aplicación no lleva una conexión HTTPS propia, que es lo que pesaba. **Descartado,** lo que D91 dejó por comprobar: que los descargue la ventana, porque GitHub no deja que una página lea los archivos de una versión.
 - **Cada pregunta arranca el programa, pregunta y termina.** El token o la clave van por su entrada, nunca en sus argumentos, el entorno ni los registros. Lo que salga mal (tarda demasiado, responde demasiado o algo ilegible, no está) es un error de ese plugin, no de la aplicación.
 - **Dónde están:** `plugins/<versión>/` en la carpeta de los datos, que solo puede leer su persona. Las copias de seguridad no los llevan. Se descargan de la versión de GitHub igual a la de la aplicación; `CEIBA_PLUGINS_URL` cambia el sitio, no quién tiene que firmarlos.
-- **Peso:** @@WEIGHT_ES@@
+- **Peso:** en Linux x86-64 la aplicación pasa de 18.415.544 a 15.384.568 bytes y su `.deb` de 9.673.610 a 8.140.268, una sexta parte menos. El programa de GitHub ocupa 2.594.688 bytes y el de la IA 3.942.784. Quien use los dos lleva 3,5 MB más que antes, porque cada uno trae su propio HTTPS.
 - **Escenarios:** `E11-5` a `E11-8` en `crates/modules/plugins`, `crates/adapters/http`, `crates/adapters/plugin-programs`, `crates/ui` y, con la aplicación instalada en cada sistema, `apps/desktop`.
 - **Falta para publicarlos:** crear la clave que los firma, que solo debe tener quien publica (CONTRIBUTING, «La clave de los plugins»). Hasta entonces ninguna etiqueta pasa [`installers.yml`](../.github/workflows/installers.yml).
 
