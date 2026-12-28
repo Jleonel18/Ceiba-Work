@@ -1,6 +1,7 @@
 //! Claude, against a server that speaks like its API.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#![cfg(feature = "ask")]
 
 mod common;
 

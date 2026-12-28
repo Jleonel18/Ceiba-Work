@@ -39,27 +39,26 @@ impl Dialect {
         }
     }
 
-    /// The model of each tier, and its name: when a better one comes out, it
-    /// changes here. DeepSeek has two: the small one is also offered
-    /// thinking before it answers.
-    fn model(self, tier: ModelTier) -> (&'static str, &'static str) {
+    /// The model of each tier: when a better one comes out, it changes here,
+    /// and its name in `names`. DeepSeek has two: the small one is also
+    /// offered thinking before it answers.
+    fn model(self, tier: ModelTier) -> &'static str {
         match (self, tier) {
-            (Self::OpenAi, ModelTier::Best) => ("gpt-6.3-astra", "GPT-6.3 Astra"),
-            (Self::OpenAi, ModelTier::Balanced) => ("gpt-6.2-sol", "GPT-6.2 Sol"),
-            (Self::OpenAi, ModelTier::Fast) => ("gpt-6-luna", "GPT-6 Luna"),
-            (Self::Gemini, ModelTier::Best) => ("gemini-4-carbon", "Gemini 4 Carbon"),
-            (Self::Gemini, ModelTier::Balanced) => ("gemini-helium", "Gemini Helium"),
-            (Self::Gemini, ModelTier::Fast) => ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-            (Self::DeepSeek, ModelTier::Best) => ("deepseek-v4-pro", "DeepSeek V4 Pro"),
-            (Self::DeepSeek, ModelTier::Balanced) => ("deepseek-flash", "DeepSeek Flash Thinking"),
-            (Self::DeepSeek, ModelTier::Fast) => ("deepseek-flash", "DeepSeek Flash"),
+            (Self::OpenAi, ModelTier::Best) => "gpt-6.3-astra",
+            (Self::OpenAi, ModelTier::Balanced) => "gpt-6.2-sol",
+            (Self::OpenAi, ModelTier::Fast) => "gpt-6-luna",
+            (Self::Gemini, ModelTier::Best) => "gemini-4-carbon",
+            (Self::Gemini, ModelTier::Balanced) => "gemini-helium",
+            (Self::Gemini, ModelTier::Fast) => "gemini-3.5-flash-lite",
+            (Self::DeepSeek, ModelTier::Best) => "deepseek-v4-pro",
+            (Self::DeepSeek, ModelTier::Balanced | ModelTier::Fast) => "deepseek-flash",
         }
     }
 
     /// What every request has: the model, how much it may write and how much
     /// it thinks.
     fn body(self, tier: ModelTier, tokens: u32) -> Value {
-        let mut body = json!({ "model": self.model(tier).0 });
+        let mut body = json!({ "model": self.model(tier) });
         match self {
             Self::OpenAi => {
                 body["max_completion_tokens"] = json!(tokens);
@@ -192,10 +191,6 @@ impl ChatApi {
             dialect,
             transport,
         }
-    }
-
-    pub(crate) fn model_name(&self, tier: ModelTier) -> &'static str {
-        self.dialect.model(tier).1
     }
 
     pub(crate) async fn check(&self, key: &ApiKey, tier: ModelTier) -> Result<(), ProviderError> {

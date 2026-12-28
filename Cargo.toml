@@ -64,7 +64,8 @@ tauri-build = "2.8.0"
 tauri-plugin-dialog = "2.9.0"
 sys-locale = "0.3"
 ceiba-ai = { path = "crates/plugins/ai" }
-ceiba-ai-providers = { path = "crates/adapters/ai-providers" }
+# Without the default: a member that asks over HTTPS says `ask` (D91).
+ceiba-ai-providers = { path = "crates/adapters/ai-providers", default-features = false }
 ceiba-email = { path = "crates/plugins/email" }
 ceiba-github = { path = "crates/plugins/github" }
 ceiba-github-api = { path = "crates/adapters/github-api" }
