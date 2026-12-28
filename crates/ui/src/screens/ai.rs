@@ -36,6 +36,8 @@ pub enum AiNotice {
     /// The provider does not answer.
     Unavailable,
     QuestionTooLong,
+    /// The program of the plugin is not on this computer (E11-5).
+    NotDownloaded,
     Failed(Failure),
 }
 
