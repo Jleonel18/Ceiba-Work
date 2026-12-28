@@ -19,6 +19,7 @@ members = [
     "crates/adapters/ai-providers",
     "crates/adapters/github-api",
     "crates/adapters/http",
+    "crates/adapters/plugin-programs",
     "crates/adapters/security",
     "crates/adapters/smtp",
     "crates/adapters/storage-sql",
@@ -80,6 +81,8 @@ ceiba-projects = { path = "crates/modules/projects" }
 ceiba-planning = { path = "crates/modules/planning" }
 ceiba-search = { path = "crates/modules/search" }
 ceiba-plugins = { path = "crates/modules/plugins" }
+# The programs of the plugins that are downloaded (D91).
+ceiba-plugin-programs = { path = "crates/adapters/plugin-programs" }
 ceiba-security = { path = "crates/adapters/security" }
 # No engine here: each crate that uses it picks its own (D5).
 ceiba-smtp = { path = "crates/adapters/smtp" }

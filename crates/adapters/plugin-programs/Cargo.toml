@@ -1,0 +1,37 @@
+[package]
+name = "ceiba-plugin-programs"
+description = "The plugins that are programs apart: downloading them, checking that Ceiba signed them and talking to them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ceiba-ai.workspace = true
+# Only the names of the models: no HTTPS here (D91).
+ceiba-ai-providers.workspace = true
+ceiba-github.workspace = true
+ceiba-kernel.workspace = true
+ceiba-plugins.workspace = true
+# Ed25519: already linked through sqlx's TLS.
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The child processes: curl and the programs of the plugins.
+tokio = { workspace = true, features = ["fs", "io-util", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+base64.workspace = true
+cucumber.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+# Acceptance tests (BDD): only programs that Ceiba signed (E11-6). The other
+# feature of this folder needs the real programs, and runs in `apps/plugins`.
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

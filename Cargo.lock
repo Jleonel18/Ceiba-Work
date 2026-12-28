@@ -725,6 +725,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-plugin-programs"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ceiba-ai",
+ "ceiba-ai-providers",
+ "ceiba-github",
+ "ceiba-kernel",
+ "ceiba-plugins",
+ "cucumber",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "ceiba-plugins"
 version = "0.1.0"
 dependencies = [
