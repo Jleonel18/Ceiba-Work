@@ -263,7 +263,9 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       # The release may have been written before: then only the files are
-      # added to it.
+      # added to it. The guide is the one of this tag (D94).
       - run: |
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --generate-notes
+          guide="https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/install-desktop"
+          notes="How to install the desktop application, and why macOS and Windows show a warning: [English]($guide.md) · [Español]($guide.es.md)"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --generate-notes --notes "$notes"
           gh release upload "$TAG" release/* --clobber

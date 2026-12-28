@@ -16,6 +16,10 @@ GitHub, artificial intelligence and email are integrated as plugins.
 
 The MVP is complete (sprints S1–S7): a team can complete the server journey from the browser, and one person can work locally on the desktop with SQLite (walked through by hand on macOS; Linux and Windows are pending, D63). Stories and sprints are in [docs/user-stories.md](docs/user-stories.md); the design is in `docs/`.
 
+## Installing the desktop
+
+[docs/install-desktop.md](docs/install-desktop.md) explains how to install it on macOS, Windows and Linux, and why macOS and Windows show a warning the first time (D94).
+
 ## Running the server
 
 The server stores its data in PostgreSQL and applies the migrations on startup. To try it on your machine, with the repository's development PostgreSQL:
@@ -260,6 +264,7 @@ The desktop makes a backup every day it is open and keeps the newest 7, and anot
 
 Every document is in English, with its Spanish version next to it (`*.es.md`). The Gherkin scenarios (`*.feature`) are written in Spanish.
 
+- [docs/install-desktop.md](docs/install-desktop.md) — how to install the desktop application, update it and uninstall it.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to work on the project: branches, commits and pull requests.
 - [docs/decisions.md](docs/decisions.md) — what was decided and why.
 - [docs/architecture.md](docs/architecture.md) — micro-kernel, hexagonal modules and plugins.

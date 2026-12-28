@@ -1754,6 +1754,15 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Escenarios:** `E11-5` a `E11-8` en `crates/modules/plugins`, `crates/adapters/http`, `crates/adapters/plugin-programs`, `crates/ui` y, con la aplicación instalada en cada sistema, `apps/desktop`.
 - **Falta para publicarlos:** crear la clave que los firma, que solo debe tener quien publica (CONTRIBUTING, «La clave de los plugins»). Hasta entonces ninguna etiqueta pasa [`installers.yml`](../.github/workflows/installers.yml).
 
+## D94 · El escritorio se publica sin firmas de pago
+
+- **Decisión (2026-12-28):** los instaladores de macOS y Windows se publican sin la firma de Apple ni un certificado de Windows, para no gastar dinero por ahora. La aplicación es la misma; la primera vez, los dos sistemas avisan de que no saben quién la hizo.
+- **A cambio, se explica:** [install-desktop.es.md](install-desktop.es.md) dice por qué sale el aviso, cómo permitir la aplicación y cómo comprobar el archivo con `SHA256SUMS`. El borrador de cada versión la enlaza.
+- **Lo que cuesta:** algunas personas no seguirán al ver el aviso, y un Windows con Smart App Control o una computadora que administra una empresa puede no dejar instalarla de ninguna forma. Para ellas queda el navegador.
+- **No afecta a los plugins:** la clave que los firma (D93) es propia y gratis, y sigue siendo obligatoria.
+- **Más adelante:** para Windows, solicitar la firma de [SignPath Foundation](https://signpath.org/), que firma gratis proyectos de código abierto; aparecería ella como quien publica. Para macOS no se encontró una vía gratis para una persona: el workflow está preparado para el día que haya una cuenta (D92).
+- **E13-6 sigue abierta,** porque pide instaladores firmados.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

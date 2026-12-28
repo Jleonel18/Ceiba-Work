@@ -240,7 +240,7 @@ Then compile them with `cargo build --release -p ceiba-plugin-apps`, copy each o
 
 Install the installer for your platform, then check:
 
-1. **Install and launch.** Copy the app from the installer to the usual applications folder and open it. On macOS the app is not signed, so the first time Gatekeeper refuses it: open it with right click → Open, or allow it in System Settings → Privacy & Security → Open Anyway. On Windows, SmartScreen warns: More info → Run anyway. Expected: the desktop window opens without a server address or sign-in.
+1. **Install and launch.** Follow [docs/install-desktop.md](docs/install-desktop.md) as whoever installs it for the first time would, with the file downloaded by a browser: without that, the system does not warn. Expected: the warnings are the ones the guide says, and the desktop window opens without a server address or sign-in.
 2. **First launch.** Enter an organization name and a username. Expected: the workspace opens and shows the empty project list; no email, password or account setup is requested.
 3. **Project work.** Create a Scrum project, two issues and a sprint; plan one issue, start the sprint and drag its card to “In progress”. Expected: the project, issues and sprint appear, and the moved card is in the destination column.
 4. **Language.** Switch the interface language. Expected: the labels change language without losing the open project or its data.
