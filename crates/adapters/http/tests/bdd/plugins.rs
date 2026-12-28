@@ -1,5 +1,5 @@
-//! Steps of the plugins of an organization (E11-1, E11-2, E11-4) and of its projects
-//! (E11-3).
+//! Steps of the plugins of an organization (E11-1, E11-2, E11-4), of their
+//! programs (E11-5, E11-6) and of its projects (E11-3).
 
 use axum::http::Method;
 use ceiba_plugins::domain::{InstalledPlugins, Plugin};
@@ -82,7 +82,7 @@ async fn catalogue_needs(world: &mut HttpWorld, id: String, needed: String) {
 
 #[then("la respuesta dice que no se ha elegido nada")]
 async fn nothing_chosen(world: &mut HttpWorld) {
-    let expected = json!({ "use": null, "chosen": [], "revision": 0, "kept": [] });
+    let expected = json!({ "use": null, "chosen": [], "revision": 0, "kept": [], "missing": [] });
     assert_eq!(*last_json(world), expected);
 }
 
@@ -91,7 +91,10 @@ async fn answers_choice(world: &mut HttpWorld, workspace_use: String, list: Stri
     let expected = json!({ "use": workspace_use, "chosen": ids(&list), "revision": revision });
     // `GET` also says which plugins keep data; choosing does not.
     let mut answer = last_json(world).clone();
-    answer.as_object_mut().unwrap().remove("kept");
+    let fields = answer.as_object_mut().unwrap();
+    fields.remove("kept");
+    // Every program is inside, unless a scenario says otherwise (E11-5).
+    assert_eq!(fields.remove("missing"), Some(json!([])));
     assert_eq!(answer, expected);
 }
 
@@ -168,4 +171,58 @@ async fn answers_in_project(world: &mut HttpWorld, expected: String) {
         })
         .collect();
     assert_eq!(plugins(world), expected);
+}
+
+#[given(expr = "que los programas de {string} se descargan aparte")]
+async fn are_apart(world: &mut HttpWorld, list: String) {
+    let plugins = ids(&list)
+        .into_iter()
+        .map(|id| Plugin::from_id(id).unwrap());
+    world.ports.plugin_programs.set_apart(plugins);
+}
+
+fn catalogue_apart(world: &HttpWorld) -> Vec<String> {
+    let plugins = plugins(world);
+    let apart = plugins.iter().filter(|plugin| plugin["apart"] == true);
+    apart
+        .map(|plugin| plugin["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[then("en el catálogo ningún plugin se descarga aparte")]
+async fn none_apart(world: &mut HttpWorld) {
+    assert!(!plugins(world).is_empty());
+    assert!(catalogue_apart(world).is_empty());
+}
+
+#[then(expr = "en el catálogo se descargan aparte {string}")]
+async fn some_apart(world: &mut HttpWorld, list: String) {
+    assert_eq!(catalogue_apart(world), ids(&list));
+}
+
+#[then("la respuesta dice que no falta ningún programa")]
+async fn none_missing(world: &mut HttpWorld) {
+    assert_eq!(last_json(world)["missing"], json!([]));
+}
+
+#[then(expr = "la respuesta dice que faltan los programas de {string}")]
+async fn some_missing(world: &mut HttpWorld, list: String) {
+    assert_eq!(last_json(world)["missing"], json!(ids(&list)));
+}
+
+#[when(expr = "{string} descarga el plugin {string}")]
+async fn downloads(world: &mut HttpWorld, browser: String, id: String) {
+    let path = format!("{}/{id}/download", path(world));
+    world.last = Some(send_without_body(world, &browser, Method::POST, path).await);
+}
+
+#[when("el equipo se queda sin conexión")]
+async fn goes_offline(world: &mut HttpWorld) {
+    world.ports.plugin_programs.set_offline(true);
+}
+
+#[when("lo que se descarga no es de Ceiba")]
+async fn not_of_ceiba(world: &mut HttpWorld) {
+    world.ports.plugin_programs.set_offline(false);
+    world.ports.plugin_programs.set_not_trusted(true);
 }

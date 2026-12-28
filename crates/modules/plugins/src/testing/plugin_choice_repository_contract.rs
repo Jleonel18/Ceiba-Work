@@ -108,7 +108,14 @@ pub async fn only_the_data_of_a_plugin_not_in_use_is_erased<R: PluginChoiceRepos
     let github = Selection::new(WorkspaceUse::Team, [Plugin::GitHub, Plugin::Ai]).unwrap();
     let now = Timestamp::UNIX_EPOCH;
     let (choice, chosen) = PluginChoice::first(organization, github, account, id(), now);
+    assert_eq!(choices.chosen_by_someone().await.unwrap(), []);
     choices.save(&choice, &chosen).await.unwrap();
+    // Those of any organization, only if they are installed.
+    assert_eq!(
+        choices.chosen_by_someone().await.unwrap(),
+        [Plugin::GitHub, Plugin::Ai]
+    );
+    assert_eq!(without.chosen_by_someone().await.unwrap(), [Plugin::Ai]);
 
     assert_eq!(choices.with_data(organization).await.unwrap(), []);
     assert_eq!(

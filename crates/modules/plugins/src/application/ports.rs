@@ -54,6 +54,10 @@ pub trait PluginChoiceRepository {
         organization: OrganizationId,
     ) -> impl Future<Output = Result<Option<PluginChoice>, StorageError>> + Send;
 
+    /// The plugins installed that some organization chose, in the order of
+    /// the catalogue: those that some program is needed for (E11-7).
+    fn chosen_by_someone(&self) -> impl Future<Output = Result<Vec<Plugin>, StorageError>> + Send;
+
     /// Saves the choice and its event in one transaction. Only the revision
     /// after the stored one is saved, 1 if there is none; checking and
     /// saving are one atomic operation.
