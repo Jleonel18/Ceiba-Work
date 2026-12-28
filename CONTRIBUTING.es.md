@@ -240,7 +240,7 @@ Después compílalos con `cargo build --release -p ceiba-plugin-apps`, copia cad
 
 Instala el instalador de tu sistema y comprueba lo siguiente:
 
-1. **Instalación y apertura.** Copia la aplicación del instalador a la carpeta habitual de aplicaciones y ábrela. En macOS la aplicación no está firmada, así que la primera vez Gatekeeper la rechaza: ábrela con clic derecho → Abrir, o permítela en Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente. En Windows, SmartScreen avisa: Más información → Ejecutar de todas formas. Resultado esperado: aparece la ventana del escritorio sin pedir la dirección de un servidor ni iniciar sesión.
+1. **Instalación y apertura.** Sigue [docs/install-desktop.es.md](docs/install-desktop.es.md) como quien la instala por primera vez, con el archivo descargado por un navegador: sin eso, el sistema no avisa. Resultado esperado: los avisos son los que dice la guía, y aparece la ventana del escritorio sin pedir la dirección de un servidor ni iniciar sesión.
 2. **Primer arranque.** Escribe un nombre de organización y un nombre de usuario. Resultado esperado: se abre el espacio local y aparece la lista vacía de proyectos; no se piden correo, contraseña ni configuración de cuenta.
 3. **Trabajo en un proyecto.** Crea un proyecto Scrum, dos tareas y un sprint; planifica una tarea, inicia el sprint y arrastra su tarjeta a «En curso». Resultado esperado: aparecen el proyecto, las tareas y el sprint, y la tarjeta queda en la columna de destino.
 4. **Idioma.** Cambia el idioma de la interfaz. Resultado esperado: cambian los textos sin perder el proyecto abierto ni sus datos.

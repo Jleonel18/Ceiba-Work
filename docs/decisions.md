@@ -1755,6 +1755,15 @@ Date of this round: November 10, 2026.
 - **Scenarios:** `E11-5` to `E11-8` in `crates/modules/plugins`, `crates/adapters/http`, `crates/adapters/plugin-programs`, `crates/ui` and, with the application installed on each system, `apps/desktop`.
 - **Missing to release them:** creating the key that signs them, which only the person who publishes must have (CONTRIBUTING, «The key of the plugins»). Until then no tag passes [`installers.yml`](../.github/workflows/installers.yml).
 
+## D94 · The desktop is released without signatures that cost money
+
+- **Decision (2026-12-28):** the installers for macOS and Windows are published without the signature of Apple or a Windows certificate, so as not to spend money for now. The application is the same; the first time, both systems warn that they do not know who made it.
+- **In exchange, it is explained:** [install-desktop.md](install-desktop.md) says why the warning appears, how to allow the application and how to check the file with `SHA256SUMS`. The draft of each release links it.
+- **What it costs:** some people will not go on when they see the warning, and Windows with Smart App Control or a computer managed by a company may not let it be installed at all. The browser is left for them.
+- **It does not affect the plugins:** the key that signs them (D93) is ours and free, and it is still required.
+- **Later:** for Windows, applying to [SignPath Foundation](https://signpath.org/), which signs open source projects for free; it would appear as the publisher. For macOS no free way was found for a person: the workflow is ready for the day there is an account (D92).
+- **E13-6 stays open,** because it asks for signed installers.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

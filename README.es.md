@@ -16,6 +16,10 @@ GitHub, inteligencia artificial y correo se integran como plugins.
 
 El MVP está completo (sprints S1–S7): un equipo puede completar el recorrido del servidor desde el navegador y una persona puede trabajar en local con SQLite en el escritorio (recorrido a mano en macOS; Linux y Windows están pendientes, D63). Las historias y los sprints están en [docs/user-stories.es.md](docs/user-stories.es.md); el diseño, en `docs/`.
 
+## Instalar el escritorio
+
+[docs/install-desktop.es.md](docs/install-desktop.es.md) explica cómo instalarlo en macOS, Windows y Linux, y por qué macOS y Windows muestran un aviso la primera vez (D94).
+
 ## Arrancar el servidor
 
 El servidor guarda en PostgreSQL y aplica las migraciones al arrancar. Para probarlo en tu equipo, con el PostgreSQL de desarrollo del repositorio:
@@ -260,6 +264,7 @@ El escritorio hace una copia cada día que está abierto y conserva las 7 más n
 
 Cada documento está en inglés, con su versión en español al lado (`*.es.md`). Los escenarios Gherkin (`*.feature`) están en español.
 
+- [docs/install-desktop.es.md](docs/install-desktop.es.md) — cómo instalar la aplicación de escritorio, actualizarla y desinstalarla.
 - [CONTRIBUTING.es.md](CONTRIBUTING.es.md) — cómo trabajar en el proyecto: ramas, commits y pull requests.
 - [docs/decisions.es.md](docs/decisions.es.md) — qué se decidió y por qué.
 - [docs/architecture.es.md](docs/architecture.es.md) — micro-kernel, módulos hexagonales y plugins.
