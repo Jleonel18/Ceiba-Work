@@ -56,6 +56,7 @@ Característica: Generar un código de un solo uso para un miembro
     Entonces el modal se cierra
     Y no se envía ninguna petición para generar un código
 
+  # La propia fila de un admin solo ofrece «Dejar de ser admin» (E18-4).
   Escenario: Ni la fila del owner ni la propia tienen acciones
     Dado que "andres.v" ya inició sesión en el navegador
     Cuando abre la pestaña Organización

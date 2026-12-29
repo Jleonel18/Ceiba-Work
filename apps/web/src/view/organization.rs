@@ -1,12 +1,12 @@
 //! The tab «Organización» (E1-5 to E1-8), as approved in
 //! `docs/mockups/organizacion.html` (D36).
 
-use ceiba_ui::Msg;
-use ceiba_ui::gateway::OrganizationMember;
+use ceiba_ui::gateway::{OrganizationMember, OrganizationRole};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::organization::{
-    CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, ResetCodeNotice,
+    CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, ResetCodeNotice, RoleRefusal,
 };
+use ceiba_ui::{Msg, Screen};
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -127,6 +127,13 @@ pub fn OrganizationScreen() -> impl IntoView {
                 };
                 view! { <TextNotice title=title detail=move || t().readmitted_detail.to_owned() dot="dot member"/> }.into_any()
             }
+            OrganizationNotice::RoleChanged { username, role } => {
+                let mine = store.organization(|page| page.me() == username);
+                view! { <RoleChangedNotice username=username role=role mine=mine/> }.into_any()
+            }
+            OrganizationNotice::RoleRefused { username, refusal } => {
+                view! { <RoleRefusedNotice username=username refusal=refusal/> }.into_any()
+            }
             OrganizationNotice::ChangedMeanwhile => view! { <NoticeBox notice=move || t().changed_meanwhile dot="dot signal"/> }.into_any(),
             OrganizationNotice::NotAllowed => view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any(),
             OrganizationNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
@@ -183,7 +190,12 @@ pub fn OrganizationScreen() -> impl IntoView {
             let rows = store.organization(|page| {
                 page.visible()
                     .into_iter()
-                    .map(|member| (member.clone(), page.has_actions(member), member.username == page.me()))
+                    .map(|member| {
+                        // Someone else's actions, or one's own «Dejar de
+                        // ser admin» (E18-4).
+                        let actions = page.has_actions(member) || page.role_offer(member).is_some();
+                        (member.clone(), actions, member.username == page.me())
+                    })
                     .collect::<Vec<_>>()
             });
             view! {
@@ -307,15 +319,114 @@ fn Row(
 /// The button of the row whose menu is open.
 const OPENER: &str = ".more[aria-expanded=\"true\"]";
 
-/// The menu of a row: a one-time code or expelling the person.
+/// The role of a person changed (E18-4). Said politely: the region around
+/// it is a status.
+#[component]
+fn RoleChangedNotice(username: String, role: OrganizationRole, mine: bool) -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let title = move || {
+        if role == OrganizationRole::Admin {
+            let (before, after) = t().now_admin;
+            format!("{before}{username}{after}")
+        } else if mine {
+            t().you_are_no_longer_admin.to_owned()
+        } else {
+            let (before, after) = t().no_longer_admin;
+            format!("{before}{username}{after}")
+        }
+    };
+    view! {
+        <div class="notice">
+            <i class="dot member"></i>
+            <span><b>{title}</b></span>
+        </div>
+    }
+}
+
+#[component]
+fn RoleRefusedNotice(username: String, refusal: RoleRefusal) -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let words = move || match refusal {
+        RoleRefusal::OwnerDeactivated => None,
+        RoleRefusal::AccountDeactivated => Some(t().account_deactivated),
+        RoleRefusal::MemberExpelled => Some(t().member_expelled),
+        RoleRefusal::TargetIsOwner => Some(t().target_is_owner),
+        RoleRefusal::AccountNotFound => Some(t().account_not_found),
+    };
+    if refusal == RoleRefusal::OwnerDeactivated {
+        return view! { <NoticeBox notice=move || t().owner_deactivated dot="dot signal"/> }
+            .into_any();
+    }
+    let title = move || {
+        words()
+            .map(|((before, after), _)| format!("{before}{username}{after}"))
+            .unwrap_or_default()
+    };
+    let detail = move || {
+        words()
+            .map(|(_, detail)| detail.to_owned())
+            .unwrap_or_default()
+    };
+    view! { <TextNotice title=title detail=detail dot="dot signal"/> }.into_any()
+}
+
+/// The menu of a row: a one-time code, the admin role (E18-4) or expelling
+/// the person. One's own row offers only to stop being admin.
 #[component]
 fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
     let store = store();
     let t = move || store.texts();
+    // What the open menu offers; it changes if the list does.
+    let options = Memo::new(move |_| {
+        let who = menu.with(|menu| menu.as_ref().map(|(who, _, _)| who.clone()))?;
+        store.organization(|page| {
+            page.visible()
+                .into_iter()
+                .find(|member| member.username == who)
+                .map(|member| (page.has_actions(member), page.role_offer(member)))
+        })
+    });
     move || {
-        menu.get().map(|(username, top, right)| {
+        menu.get().zip(options.get()).map(|((username, top, right), (others, offer))| {
             let code_for = username.clone();
             let expel = username.clone();
+            let role_for = username.clone();
+            let role_item = offer.map(|role| {
+                let mine = !others;
+                view! {
+                    <button role="menuitem" type="button" on:click=move |_| {
+                        // As the other options: the focus goes back to the
+                        // row's button.
+                        focus(OPENER);
+                        menu.set(None);
+                        store.send(Msg::OrganizationRolePressed(role_for.clone(), role));
+                    }>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                            <circle cx="6" cy="5.5" r="3"/>
+                            <path d="M1.5 14c.9-2.5 2.6-3.8 4.5-3.8"/>
+                            <path d=if role == OrganizationRole::Admin { "M10 12h5M12.5 9.5v5" } else { "M10 12h5" }/>
+                        </svg>
+                        {move || match role {
+                            OrganizationRole::Admin => t().make_admin,
+                            _ if mine => t().step_down,
+                            _ => t().remove_admin,
+                        }}
+                    </button>
+                }
+            });
+            if !others {
+                return view! {
+                    <div class="menu row" role="menu"
+                        style:top=format!("{top}px") style:right=format!("{right}px")
+                        on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
+                        on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.row")>
+                        {role_item}
+                    </div>
+                }
+                .into_any();
+            }
             view! {
                 // Placed through the element's style properties, not a
                 // `style` attribute, which the Content-Security-Policy
@@ -334,6 +445,7 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="5.5" cy="8" r="3"/><path d="M8.5 8h6M12.5 8v2.5M14.5 8v2"/></svg>
                         {move || t().one_time_code}
                     </button>
+                    {role_item}
                     <hr/>
                     <button role="menuitem" type="button" on:click=move |_| {
                         // The dialog gives the focus back to what had it:
@@ -347,6 +459,7 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                     </button>
                 </div>
             }
+            .into_any()
         })
     }
 }
@@ -358,6 +471,7 @@ enum Open {
     None,
     Expel(String),
     ResetCode(String),
+    ChangeRole(String, OrganizationRole),
     Regenerate,
 }
 
@@ -370,6 +484,9 @@ fn Dialog() -> impl IntoView {
             Some(OrganizationDialog::ResetCode { username, .. }) => {
                 Open::ResetCode(username.clone())
             }
+            Some(OrganizationDialog::ChangeRole { username, role, .. }) => {
+                Open::ChangeRole(username.clone(), *role)
+            }
             Some(OrganizationDialog::RegenerateTeamCode { .. }) => Open::Regenerate,
             None => Open::None,
         })
@@ -378,6 +495,9 @@ fn Dialog() -> impl IntoView {
         Open::None => ().into_any(),
         Open::Expel(username) => view! { <ExpelDialog username=username/> }.into_any(),
         Open::ResetCode(username) => view! { <ResetCodeDialog username=username/> }.into_any(),
+        Open::ChangeRole(username, role) => {
+            view! { <RoleDialog username=username role=role/> }.into_any()
+        }
         Open::Regenerate => view! { <RegenerateDialog/> }.into_any(),
     }
 }
@@ -414,6 +534,56 @@ fn ExpelDialog(username: String) -> impl IntoView {
                 </div>
                 <div class="dlg-body"><p class="lead">{move || t().expel_lead}</p></div>
                 <ConfirmFoot label=move || t().expel sending=dialog_sending/>
+            </form>
+        </Modal>
+    }
+}
+
+/// Confirm appointing, removing or stepping down (E18-4): it says what the
+/// person will or will no longer be able to do.
+#[component]
+fn RoleDialog(username: String, role: OrganizationRole) -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    // Decided once: the dialog is built for one person and role.
+    let (mine, owner) = store.peek(|app| match app.screen() {
+        Screen::Organization(page) => (
+            page.me() == username,
+            page.role() == OrganizationRole::Owner,
+        ),
+        _ => (false, false),
+    });
+    let label = move || match role {
+        OrganizationRole::Admin => t().make_admin,
+        _ if mine => t().step_down,
+        _ => t().remove_admin,
+    };
+    let title = move || match role {
+        OrganizationRole::Admin => format!("{}{username}", t().make_admin_title),
+        _ if mine => t().step_down.to_owned(),
+        _ => {
+            let (before, after) = t().remove_admin_title;
+            format!("{before}{username}{after}")
+        }
+    };
+    let lead = move || {
+        let (before, after) = match role {
+            OrganizationRole::Admin if owner => t().make_admin_lead_owner,
+            OrganizationRole::Admin => t().make_admin_lead,
+            _ if mine => t().step_down_lead,
+            _ => t().remove_admin_lead,
+        };
+        format!("{before}{}{after}", store.organization_name())
+    };
+    view! {
+        <Modal title_id="org-title" help_id="org-help">
+            <form class="confirm" novalidate on:submit=confirm>
+                <div class="dlg-head">
+                    <div><h2 id="org-title">{title}</h2></div>
+                    <CloseButton/>
+                </div>
+                <div class="dlg-body"><p class="lead" id="org-help">{lead}</p></div>
+                <ConfirmFoot label=label sending=dialog_sending/>
             </form>
         </Modal>
     }

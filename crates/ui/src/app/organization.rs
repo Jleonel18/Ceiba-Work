@@ -2,10 +2,11 @@
 //! share: confirming, closing, copying and retrying (D36).
 
 use super::{App, Command, Screen, Ticket};
-use crate::gateway::{GatewayError, IssuedResetCode, OrganizationMember};
+use crate::gateway::{GatewayError, IssuedResetCode, OrganizationMember, OrganizationRole};
 use crate::screens::account::Loadable;
 use crate::screens::organization::{
-    CopyTarget, OrganizationDialog, OrganizationNotice, OrganizationPage, ResetCodeNotice,
+    CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, OrganizationPage,
+    ResetCodeNotice, RoleRefusal, UnconfirmedRole,
 };
 use crate::screens::project::{ProjectDialog, ProjectTab, ProjectView};
 
@@ -61,12 +62,73 @@ impl App {
         {
             return Vec::new();
         }
-        if let Some(page) = self.organization_page_mut() {
-            page.loading = None;
-            page.members = match answer {
-                Ok(members) => Loadable::Loaded(members),
-                Err(_) => Loadable::Failed,
-            };
+        let Some(page) = self.organization_page_mut() else {
+            return Vec::new();
+        };
+        page.loading = None;
+        page.members = match answer {
+            Ok(members) => Loadable::Loaded(members),
+            Err(_) => Loadable::Failed,
+        };
+        if let Some(change) = page.unconfirmed.take() {
+            let made = page.members.loaded().is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|member| member.username == change.username && member.role == change.role)
+            });
+            page.notice = Some(if made {
+                OrganizationNotice::RoleChanged {
+                    username: change.username,
+                    role: change.role,
+                }
+            } else {
+                OrganizationNotice::Failed(change.failure)
+            });
+        }
+        let own = page.members.loaded().and_then(|members| {
+            members
+                .iter()
+                .find(|member| member.username == page.me)
+                .map(|member| member.role)
+        });
+        match own {
+            Some(role) => self.follow_own_role(role),
+            None => Vec::new(),
+        }
+    }
+
+    /// Takes one's own role as the system has it now (D101): the screen may
+    /// be stale. Without the right to manage, what only managers see goes
+    /// away; with it, the team code is asked for.
+    fn follow_own_role(&mut self, role: OrganizationRole) -> Vec<Command> {
+        if let Some(session) = &mut self.session {
+            session.organization.role = role;
+        }
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.organization_page_mut() else {
+            return Vec::new();
+        };
+        page.role = role;
+        if !page.manages() {
+            page.team_code = None;
+            // An answer still on its way is no longer for this person.
+            page.code_loading = None;
+            page.code_failed = false;
+            page.copied = None;
+            page.filter = MemberFilter::Active;
+            if page
+                .dialog
+                .as_ref()
+                .is_some_and(|dialog| !dialog.is_sending())
+            {
+                page.dialog = None;
+            }
+        } else if page.team_code.is_none() && page.code_loading.is_none() && !page.code_failed {
+            page.code_loading = Some(ticket);
+            return vec![Command::LoadTeamCode(ticket, organization)];
         }
         Vec::new()
     }
@@ -112,6 +174,30 @@ impl App {
             pending: None,
             issued: None,
             notice: None,
+        })
+    }
+
+    /// «Nombrar admin», «Quitar como admin» or «Dejar de ser admin», as the
+    /// row offers it (E18-4).
+    pub(super) fn open_change_role(
+        &mut self,
+        username: String,
+        role: OrganizationRole,
+    ) -> Vec<Command> {
+        let offered = self.organization_page_mut().is_some_and(|page| {
+            page.members.loaded().is_some_and(|members| {
+                members.iter().any(|member| {
+                    member.username == username && page.role_offer(member) == Some(role)
+                })
+            })
+        });
+        if !offered {
+            return Vec::new();
+        }
+        self.open_organization_dialog(OrganizationDialog::ChangeRole {
+            username,
+            role,
+            pending: None,
         })
     }
 
@@ -191,6 +277,19 @@ impl App {
                     username.clone(),
                 )]
             }
+            OrganizationDialog::ChangeRole {
+                username,
+                role,
+                pending,
+            } => {
+                *pending = Some(ticket);
+                vec![Command::ChangeOrganizationRole(
+                    ticket,
+                    organization,
+                    username.clone(),
+                    *role,
+                )]
+            }
             OrganizationDialog::RegenerateTeamCode { pending } => {
                 *pending = Some(ticket);
                 vec![Command::RegenerateTeamCode(ticket, organization)]
@@ -258,6 +357,7 @@ impl App {
             Some(
                 OrganizationDialog::Expel { pending, .. }
                 | OrganizationDialog::ResetCode { pending, .. }
+                | OrganizationDialog::ChangeRole { pending, .. }
                 | OrganizationDialog::RegenerateTeamCode { pending },
             ) => *pending == Some(ticket),
             None => false,
@@ -310,6 +410,66 @@ impl App {
             }
             Err(error) => self.dialog_failed(&error),
         }
+    }
+
+    pub(super) fn organization_role_changed(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<(), GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Some(OrganizationDialog::ChangeRole { username, role, .. }) = self.sent_dialog(ticket)
+        else {
+            return Vec::new();
+        };
+        let Some(page) = self.organization_page_mut() else {
+            return Vec::new();
+        };
+        let error = match answer {
+            Ok(()) => None,
+            // Someone did it first: it is done all the same.
+            Err(error) if error.code() == Some("same_organization_role") => None,
+            Err(error) => Some(error),
+        };
+        let Some(error) = error else {
+            page.dialog = None;
+            let own = username == page.me;
+            page.notice = Some(OrganizationNotice::RoleChanged { username, role });
+            // One's own role is known already, whether or not the list can
+            // be read again.
+            let mut commands = if own {
+                self.follow_own_role(role)
+            } else {
+                Vec::new()
+            };
+            commands.extend(self.reload_members());
+            return commands;
+        };
+        if error.outcome_unknown() {
+            page.dialog = None;
+            page.notice = None;
+            page.unconfirmed = Some(UnconfirmedRole {
+                username,
+                role,
+                failure: error.failure(),
+            });
+            return self.reload_members();
+        }
+        let refusal = match error.code() {
+            Some("owner_deactivated") => RoleRefusal::OwnerDeactivated,
+            Some("account_deactivated") => RoleRefusal::AccountDeactivated,
+            Some("member_expelled") => RoleRefusal::MemberExpelled,
+            Some("target_is_owner") => RoleRefusal::TargetIsOwner,
+            Some("account_not_found") => RoleRefusal::AccountNotFound,
+            _ => return self.dialog_failed(&error),
+        };
+        page.dialog = None;
+        page.notice = Some(OrganizationNotice::RoleRefused { username, refusal });
+        self.reload_members()
     }
 
     pub(super) fn readmitted(
@@ -397,6 +557,10 @@ impl App {
             Ok(code) => {
                 if let Some(page) = self.organization_page_mut() {
                     page.dialog = None;
+                    // The role may have been lost while it was on its way.
+                    if !page.manages() {
+                        return Vec::new();
+                    }
                     page.team_code = Some(code);
                     page.copied = None;
                     // A load still on its way would bring the old code back.

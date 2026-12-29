@@ -33,11 +33,11 @@ use crate::gateway::{
     IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
     Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
     NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter, SavedPlugins, SearchResult,
-    Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
-    Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
+    OrganizationPlugins, OrganizationRole, Placement, PluginChoice, PluginInfo, Priority,
+    ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
+    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter,
+    SavedPlugins, SearchResult, Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
+    StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -219,6 +219,8 @@ pub enum Msg {
     MemberFilterChosen(MemberFilter),
     ExpelPressed(String),
     ReadmitPressed(String),
+    /// Appoint or remove an admin, or step down: the role asked for (E18-4).
+    OrganizationRolePressed(String, OrganizationRole),
     ResetCodePressed(String),
     RegenerateTeamCodePressed,
     CopyPressed(CopyTarget),
@@ -508,6 +510,7 @@ pub enum Msg {
     ResetCodeIssued(Ticket, Result<IssuedResetCode, GatewayError>),
     Expelled(Ticket, Result<(), GatewayError>),
     Readmitted(Ticket, Result<(), GatewayError>),
+    OrganizationRoleChanged(Ticket, Result<(), GatewayError>),
     /// What was copied, and whether it reached the clipboard.
     Copied(CopyTarget, String, bool),
     ProjectMembersLoaded(
@@ -765,6 +768,7 @@ pub enum Command {
     IssueResetCode(Ticket, OrganizationId, String),
     Expel(Ticket, OrganizationId, String),
     Readmit(Ticket, OrganizationId, String),
+    ChangeOrganizationRole(Ticket, OrganizationId, String, OrganizationRole),
     Copy(CopyTarget, String),
     LoadProjectMembers(Ticket, OrganizationId, ProjectId),
     LoadProjectCode(Ticket, OrganizationId, ProjectId),
@@ -1309,6 +1313,10 @@ impl App {
             }
             Msg::ExpelPressed(username) => self.open_expel(username),
             Msg::ReadmitPressed(username) => self.readmit(username),
+            Msg::OrganizationRolePressed(username, role) => self.open_change_role(username, role),
+            Msg::OrganizationRoleChanged(ticket, answer) => {
+                self.organization_role_changed(ticket, answer)
+            }
             Msg::ResetCodePressed(username) => self.open_reset_code(username),
             Msg::RegenerateTeamCodePressed => self.open_regenerate_team_code(),
             Msg::Expelled(ticket, answer) => self.expelled(ticket, answer),

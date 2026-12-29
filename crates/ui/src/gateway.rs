@@ -1724,6 +1724,15 @@ pub trait Gateway {
         username: &str,
     ) -> Result<(), GatewayError>;
 
+    /// `PUT /organizations/{org}/members/{username}/role` (E18-4, D101):
+    /// appoints an admin or takes the role away.
+    async fn change_organization_role(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+        role: OrganizationRole,
+    ) -> Result<(), GatewayError>;
+
     /// `GET /me`: who the session belongs to; `invalid_session` without one.
     async fn me(&self) -> Result<Me, GatewayError>;
 
