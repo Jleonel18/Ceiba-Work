@@ -60,6 +60,9 @@ fn server_status(world: &UiWorld, key: &str, name: &str) -> StatusId {
 #[given(
     regex = r#"^que los estados "([^"]*)" y "([^"]*)" del proyecto "([^"]*)" están en la columna "([^"]*)"$"#
 )]
+#[when(
+    regex = r#"^otra persona junta en el servidor los estados "([^"]*)" y "([^"]*)" del proyecto "([^"]*)" en la columna "([^"]*)"$"#
+)]
 fn joined(world: &mut UiWorld, first: String, second: String, key: String, name: String) {
     let statuses = vec![
         server_status(world, &key, &first),
@@ -164,10 +167,10 @@ fn asked_to_configure(world: &mut UiWorld, step: &Step) {
         })
         .collect();
     let changes = world.server.workflow_changes.borrow();
-    assert_eq!(
-        changes.last(),
-        Some(&WorkflowChange::ConfigureColumns(expected))
-    );
+    let Some(WorkflowChange::ConfigureColumns { columns, .. }) = changes.last() else {
+        panic!("expected the columns to be configured: {changes:?}");
+    };
+    assert_eq!(*columns, expected);
 }
 
 #[then(expr = "ve bajo el nombre de la columna de {string} el aviso de que falta")]

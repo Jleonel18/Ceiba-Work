@@ -1276,7 +1276,11 @@ pub enum WorkflowChange {
     Remove(StatusId),
     MakeDefaultDone(StatusId),
     /// Every column of the board, saved whole (E5-5, D98).
-    ConfigureColumns(Vec<ColumnDraft>),
+    ConfigureColumns {
+        /// The columns the draft was made from.
+        from: Vec<ColumnDraft>,
+        columns: Vec<ColumnDraft>,
+    },
 }
 
 impl WorkflowChange {
@@ -1306,7 +1310,7 @@ impl WorkflowChange {
             }
             Self::Remove(id) => status(id).is_none(),
             Self::MakeDefaultDone(id) => workflow.default_done == *id,
-            Self::ConfigureColumns(asked) => {
+            Self::ConfigureColumns { columns: asked, .. } => {
                 // The layout of the statuses named, among those still there.
                 let named = |id: &&StatusId| asked.iter().any(|c| c.statuses.contains(id));
                 let read: Vec<(Vec<&StatusId>, &str)> = workflow

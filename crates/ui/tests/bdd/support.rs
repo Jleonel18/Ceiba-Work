@@ -20,8 +20,8 @@ use ceiba_ui::gateway::{
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Burndown, Reports};
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardColumn, BoardIssue, BoardStatus,
-    FileContent, IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
-    ProjectAi, StatusGroup, StatusId, Workflow, WorkflowChange,
+    ColumnDraft, FileContent, IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType,
+    NewIssue, Placement, ProjectAi, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::gateway::{ChangedIssues, DeletedIssues, IssuesChange, RefusedIssue};
 use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportReport, Separator};
@@ -3412,7 +3412,18 @@ impl Gateway for FakeServer {
                     position(status, workflow)?;
                     workflow.default_done = status.clone();
                 }
-                WorkflowChange::ConfigureColumns(columns) => {
+                WorkflowChange::ConfigureColumns { from, columns } => {
+                    let now: Vec<ColumnDraft> = shown(workflow)
+                        .columns
+                        .into_iter()
+                        .map(|column| ColumnDraft {
+                            name: (column.statuses.len() > 1).then_some(column.name),
+                            statuses: column.statuses,
+                        })
+                        .collect();
+                    if *from != now {
+                        return Err(Self::code("changed_meanwhile"));
+                    }
                     let named: Vec<&StatusId> =
                         columns.iter().flat_map(|column| &column.statuses).collect();
                     if named.len() != workflow.statuses.len()

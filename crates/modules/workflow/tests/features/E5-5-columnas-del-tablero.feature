@@ -104,6 +104,18 @@ Característica: Configurar las columnas del tablero
       | con una columna vacía           | una columna se quedaría sin estados    |
       | como ya estaban                 | las columnas ya están así              |
 
+  Esquema del escenario: Unas columnas que cambiaron desde que se leyeron no se pisan
+    Dado que "marta" juntó en el proyecto "APP" los estados "En curso" y "En revisión" en la columna "Desarrollo"
+    Cuando "marta" separa todas las columnas del proyecto "APP" <caso>
+    Entonces la operación se rechaza porque el flujo cambió mientras tanto
+    Y el tablero del proyecto "APP" tiene las columnas "Por hacer", "Desarrollo" y "Hecho"
+    Y no se emite ningún evento del flujo del proyecto "APP"
+
+    Ejemplos:
+      | caso                                       |
+      | viéndolas aún separadas                    |
+      | creyendo que "Desarrollo" se llama "Antes" |
+
   Esquema del escenario: Solo el admin del proyecto configura las columnas
     Cuando "<persona>" configura las columnas del proyecto "APP" juntando "En curso" y "En revisión"
     Entonces la operación se rechaza porque no tiene permiso

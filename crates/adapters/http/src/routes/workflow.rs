@@ -224,6 +224,9 @@ pub(crate) async fn reorder<P: WorkflowPorts>(
 
 #[derive(Deserialize)]
 pub(crate) struct ColumnsRequest {
+    /// The columns as they were read; if they are others by now, the answer
+    /// is `changed_meanwhile`.
+    from: Vec<ColumnRequest>,
     columns: Vec<ColumnRequest>,
 }
 
@@ -233,16 +236,8 @@ struct ColumnRequest {
     statuses: Vec<String>,
 }
 
-/// `PUT /organizations/{org}/projects/{project}/workflow/columns` (E5-5):
-/// every column of the board, from left to right, naming each status once.
-pub(crate) async fn configure_columns<P: WorkflowPorts>(
-    State(state): State<AppState<P>>,
-    actor: Actor,
-    PathParams((organization, project)): PathParams<(String, String)>,
-    JsonBody(request): JsonBody<ColumnsRequest>,
-) -> Result<Answer, ApiError> {
-    let columns = request
-        .columns
+fn layout(columns: Vec<ColumnRequest>) -> Result<Vec<ColumnLayout>, ApiError> {
+    columns
         .into_iter()
         .map(|column| {
             Ok(ColumnLayout {
@@ -254,8 +249,21 @@ pub(crate) async fn configure_columns<P: WorkflowPorts>(
                     .collect::<Result<_, _>>()?,
             })
         })
-        .collect::<Result<_, ApiError>>()?;
-    let configured = WorkflowChange::ConfigureColumns { columns };
+        .collect()
+}
+
+/// `PUT /organizations/{org}/projects/{project}/workflow/columns` (E5-5):
+/// every column of the board, from left to right, naming each status once.
+pub(crate) async fn configure_columns<P: WorkflowPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+    PathParams((organization, project)): PathParams<(String, String)>,
+    JsonBody(request): JsonBody<ColumnsRequest>,
+) -> Result<Answer, ApiError> {
+    let configured = WorkflowChange::ConfigureColumns {
+        from: layout(request.from)?,
+        columns: layout(request.columns)?,
+    };
     change(&state, &actor, &organization, &project, configured).await
 }
 

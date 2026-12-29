@@ -1092,8 +1092,12 @@ impl WorkflowBody {
 }
 
 /// What `PUT …/workflow/columns` sends: no name for a column of one status.
-fn columns_body(columns: &[ColumnDraft]) -> serde_json::Value {
-    let columns: Vec<serde_json::Value> = columns
+fn columns_body(from: &[ColumnDraft], columns: &[ColumnDraft]) -> serde_json::Value {
+    serde_json::json!({ "from": layout_body(from), "columns": layout_body(columns) })
+}
+
+fn layout_body(columns: &[ColumnDraft]) -> Vec<serde_json::Value> {
+    columns
         .iter()
         .map(|column| {
             let statuses: Vec<&str> = column.statuses.iter().map(|s| s.0.as_str()).collect();
@@ -1103,8 +1107,7 @@ fn columns_body(columns: &[ColumnDraft]) -> serde_json::Value {
             }
             body
         })
-        .collect();
-    serde_json::json!({ "columns": columns })
+        .collect()
 }
 
 fn status_group(group: &str) -> Result<StatusGroup, GatewayError> {
@@ -2017,10 +2020,10 @@ impl Gateway for HttpGateway {
                 format!("{base}/default-done"),
                 Some(serde_json::json!({ "status_id": status.0 })),
             ),
-            WorkflowChange::ConfigureColumns(columns) => (
+            WorkflowChange::ConfigureColumns { from, columns } => (
                 "PUT",
                 format!("{base}/columns"),
-                Some(columns_body(columns)),
+                Some(columns_body(from, columns)),
             ),
         };
         let body = body.map(|body| body.to_string());
@@ -3851,8 +3854,8 @@ mod tests {
             },
         ];
         assert_eq!(
-            columns_body(&drafts),
-            serde_json::json!({ "columns": [
+            columns_body(&drafts[1..], &drafts),
+            serde_json::json!({ "from": [{ "statuses": ["c"] }], "columns": [
                 { "name": "Todo", "statuses": ["a", "b"] },
                 { "statuses": ["c"] },
             ]})

@@ -117,6 +117,17 @@ Característica: Configurar las columnas del tablero en la interfaz
     Y ve el aviso de que alguien cambió el tablero mientras tanto
     Y el tablero se vuelve a pedir
 
+  Escenario: Si otra persona cambió las columnas mientras tanto, no se pisa su cambio
+    Dado que "lucia.m" ya inició sesión en el navegador
+    Cuando abre el proyecto "PC"
+    Y otra persona junta en el servidor los estados "En curso" y "En revisión" del proyecto "PC" en la columna "Desarrollo"
+    Y pulsa «Columnas» en el tablero
+    Y pasa el estado "En curso" a la columna de "Por hacer"
+    Y guarda las columnas
+    Entonces la ventana de las columnas se cierra
+    Y ve el aviso de que alguien cambió el tablero mientras tanto
+    Y ve el tablero con las columnas "Por hacer", "Desarrollo" y "Hecho"
+
   Escenario: Si la respuesta se pierde, el tablero muestra lo que sí se guardó
     Dado que "lucia.m" ya inició sesión en el navegador
     Y que se pierde la respuesta al siguiente cambio del flujo

@@ -1157,8 +1157,19 @@ async fn configures(
     key: &str,
     columns: Vec<ColumnLayout>,
 ) {
+    let from = current_layout(world, key).await;
+    configures_from(world, username, key, from, columns).await;
+}
+
+async fn configures_from(
+    world: &mut WorkflowWorld,
+    username: &str,
+    key: &str,
+    from: Vec<ColumnLayout>,
+    columns: Vec<ColumnLayout>,
+) {
     world.events_before = world.events.published().len();
-    let change = WorkflowChange::ConfigureColumns { columns };
+    let change = WorkflowChange::ConfigureColumns { from, columns };
     world.changed = Some(configure(world, username, key, change).await);
 }
 
@@ -1179,10 +1190,44 @@ async fn had_joined(
     second: String,
     name: String,
 ) {
+    let from = current_layout(world, &key).await;
     let columns = joined(world, &key, [&first, &second], &name).await;
-    let change = WorkflowChange::ConfigureColumns { columns };
+    let change = WorkflowChange::ConfigureColumns { from, columns };
     configure(world, &username, &key, change).await.unwrap();
     world.events_before = world.events.published().len();
+}
+
+#[when(
+    regex = r#"^"([^"]+)" separa todas las columnas del proyecto "([^"]+)" (viéndolas aún separadas|creyendo que "([^"]+)" se llama "([^"]+)")$"#
+)]
+async fn separates_from_a_stale_copy(
+    world: &mut WorkflowWorld,
+    username: String,
+    key: String,
+    _case: String,
+    name: String,
+    believed: String,
+) {
+    let current = current_layout(world, &key).await;
+    let apart: Vec<ColumnLayout> = current
+        .iter()
+        .flat_map(|column| &column.statuses)
+        .map(|status| ColumnLayout {
+            name: None,
+            statuses: vec![*status],
+        })
+        .collect();
+    let mut from = if name.is_empty() {
+        apart.clone()
+    } else {
+        current
+    };
+    for column in &mut from {
+        if column.name.as_deref() == Some(name.as_str()) {
+            column.name = Some(believed.clone());
+        }
+    }
+    configures_from(world, &username, &key, from, apart).await;
 }
 
 #[when(

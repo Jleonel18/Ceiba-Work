@@ -461,7 +461,11 @@ impl App {
             return Vec::new();
         }
         draft.pending = Some(ticket);
-        self.send_change(ticket, WorkflowChange::ConfigureColumns(layout))
+        let change = WorkflowChange::ConfigureColumns {
+            from: draft.opened.clone(),
+            columns: layout,
+        };
+        self.send_change(ticket, change)
     }
 
     pub(super) fn open_new_status(&mut self) -> Vec<Command> {

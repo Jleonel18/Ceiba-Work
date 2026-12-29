@@ -2334,6 +2334,39 @@ async fn reorders_statuses(world: &mut HttpWorld, username: String, key: String,
 #[given(regex = r#"^que "([^"]+)" configuró así las columnas del proyecto "([^"]+)":$"#)]
 #[when(regex = r#"^"([^"]+)" configura así las columnas del proyecto "([^"]+)":$"#)]
 async fn configures_columns(world: &mut HttpWorld, username: String, key: String, step: &Step) {
+    let from = columns_read_by(world, &username, &key).await;
+    send_columns(world, &username, &key, from, step).await;
+}
+
+#[when(
+    regex = r#"^"([^"]+)" configura las columnas del proyecto "([^"]+)" a partir de las que leyó antes:$"#
+)]
+async fn configures_stale_columns(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    step: &Step,
+) {
+    // One column per status, as before anyone joined them.
+    let read = columns_read_by(world, &username, &key).await;
+    let from = read
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|column| column["statuses"].as_array().unwrap())
+        .map(|status| json!({ "statuses": [status] }))
+        .collect();
+    send_columns(world, &username, &key, from, step).await;
+}
+
+/// The columns as the API gives them.
+async fn columns_read_by(world: &mut HttpWorld, username: &str, key: &str) -> Value {
+    let call = Call::new(Method::GET, workflow_path(world, key));
+    let answer = send_from(world, username, call).await;
+    answer.json.unwrap()["board"]["columns"].clone()
+}
+
+async fn send_columns(world: &mut HttpWorld, username: &str, key: &str, from: Value, step: &Step) {
     let mut columns = Vec::new();
     for row in step.table.as_ref().expect("a table").rows.iter().skip(1) {
         let mut statuses = Vec::new();
@@ -2342,19 +2375,19 @@ async fn configures_columns(world: &mut HttpWorld, username: String, key: String
             .map(str::trim)
             .filter(|name| !name.is_empty())
         {
-            statuses.push(status_id_of(world, &key, name).await);
+            statuses.push(status_id_of(world, key, name).await);
         }
         let name = (!row[0].is_empty()).then(|| row[0].clone());
         columns.push(json!({ "name": name, "statuses": statuses }));
     }
     let call = Call {
-        body: Some(json!({ "columns": columns })),
+        body: Some(json!({ "from": from, "columns": columns })),
         ..Call::new(
             Method::PUT,
-            format!("{}/columns", workflow_path(world, &key)),
+            format!("{}/columns", workflow_path(world, key)),
         )
     };
-    world.last = Some(send_from(world, &username, call).await);
+    world.last = Some(send_from(world, username, call).await);
 }
 
 #[when(expr = "{string} quita el estado {string} del proyecto {string}")]

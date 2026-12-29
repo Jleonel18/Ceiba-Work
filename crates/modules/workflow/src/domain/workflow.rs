@@ -306,6 +306,25 @@ impl Workflow {
         }
     }
 
+    /// Whether the columns are the ones of `layout`. The name of a column of
+    /// one status is not looked at: it is the one of its status (D98).
+    pub fn has_columns(&self, layout: &[ColumnLayout]) -> bool {
+        self.columns.len() == layout.len()
+            && self
+                .columns_with_statuses()
+                .zip(layout)
+                .all(|((column, statuses), seen)| {
+                    statuses
+                        .iter()
+                        .map(Status::id)
+                        .eq(seen.statuses.iter().copied())
+                        && column
+                            .name
+                            .as_ref()
+                            .is_none_or(|name| seen.name.as_deref() == Some(name.as_str()))
+                })
+    }
+
     /// Groups the statuses into the columns of `layout`, from left to right,
     /// which names each status exactly once: their order becomes the one of
     /// the layout. A column of one status keeps no name of its own (D98).

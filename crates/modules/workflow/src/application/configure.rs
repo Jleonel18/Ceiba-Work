@@ -32,6 +32,9 @@ pub enum WorkflowChange {
     },
     /// Every column of the board, from left to right (E5-5).
     ConfigureColumns {
+        /// The columns the change was made from: if they are others by now,
+        /// nothing is saved.
+        from: Vec<ColumnLayout>,
         columns: Vec<ColumnLayout>,
     },
     RemoveStatus {
@@ -165,7 +168,10 @@ where
                 workflow.change_category(status, category, context)
             }
             WorkflowChange::Reorder { order } => workflow.reorder(&order, context),
-            WorkflowChange::ConfigureColumns { columns } => {
+            WorkflowChange::ConfigureColumns { from, columns } => {
+                if !workflow.has_columns(&from) {
+                    return Err(ConfigureWorkflowError::Changed);
+                }
                 workflow.configure_columns(&columns, context)
             }
             WorkflowChange::SetDefaultDone { status } => workflow.set_default_done(status, context),

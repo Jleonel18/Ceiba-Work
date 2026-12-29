@@ -6,7 +6,8 @@ Característica: Configurar las columnas del tablero desde el navegador
 
   `PUT /organizations/{org}/projects/{project}/workflow/columns` recibe todas
   las columnas a la vez, cada una con sus estados y, si tiene varios, su
-  nombre (D98). Responde con el flujo como quedó guardado. Al mover una tarea,
+  nombre (D98), y en `from` las que se leyeron: si ya son otras, no guarda
+  nada. Responde con el flujo como quedó guardado. Al mover una tarea,
   `neighbour_status` dice en qué estado se ve la vecina.
 
   Antecedentes:
@@ -64,6 +65,19 @@ Característica: Configurar las columnas del tablero desde el navegador
       |         | Hecho       |
       |         | En revisión |
     Entonces el servidor responde 409 con el error "columns_unchanged"
+
+  Escenario: Unas columnas que otra persona cambió después de leerlas no se pisan
+    Dado que "luis" configuró así las columnas del proyecto "APP":
+      | columna    | estados               |
+      |            | Por hacer             |
+      | Desarrollo | En curso, En revisión |
+      |            | Hecho                 |
+    Cuando "luis" configura las columnas del proyecto "APP" a partir de las que leyó antes:
+      | columna | estados             |
+      | Inicio  | Por hacer, En curso |
+      |         | En revisión         |
+      |         | Hecho               |
+    Entonces el servidor responde 409 con el error "changed_meanwhile"
 
   Escenario: Un orden que parte una columna se rechaza
     Dado que "luis" configuró así las columnas del proyecto "APP":
