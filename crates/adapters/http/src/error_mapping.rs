@@ -637,6 +637,7 @@ impl From<WorkflowViolation> for ApiError {
                 unprocessable("column_name_invalid_character")
             }
             WorkflowViolation::EmptyColumn => unprocessable("column_without_statuses"),
+            WorkflowViolation::ColumnLimitOutOfRange => unprocessable("column_limit_out_of_range"),
             WorkflowViolation::SameColumns => conflict("columns_unchanged"),
             // Neither renamed, nor regrouped, nor the default done while
             // it is being removed (D42).

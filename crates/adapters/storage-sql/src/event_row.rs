@@ -390,6 +390,7 @@ pub(crate) fn workflow_event_row(event: &WorkflowEvent) -> EventRow {
                 .iter()
                 .map(|column| json!({
                     "name": column.name.as_ref().map(|name| name.as_str()),
+                    "wip_limit": column.wip_limit.map(|limit| limit.get()),
                     "statuses": column
                         .statuses
                         .iter()

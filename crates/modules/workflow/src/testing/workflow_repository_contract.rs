@@ -11,8 +11,8 @@ use ceiba_kernel::{Id, Language, Timestamp};
 
 use crate::application::ports::{SaveNewOutcome, SaveOutcome, WorkflowRepository};
 use crate::domain::{
-    AccountId, Change, ColumnLayout, OrganizationId, ProjectId, StatusCategory, StatusId, Workflow,
-    WorkflowTemplate,
+    AccountId, Change, ColumnLayout, OrganizationId, ProjectId, StatusCategory, StatusId, WipLimit,
+    Workflow, WorkflowTemplate,
 };
 
 fn now() -> Timestamp {
@@ -220,14 +220,17 @@ pub async fn the_columns_of_the_board_are_kept<R: WorkflowRepository>(
                 ColumnLayout {
                     name: None,
                     statuses: vec![ids[2]],
+                    wip_limit: Some(999),
                 },
                 ColumnLayout {
                     name: Some("Desarrollo".to_owned()),
                     statuses: vec![ids[3], ids[1]],
+                    wip_limit: Some(1),
                 },
                 ColumnLayout {
                     name: None,
                     statuses: vec![ids[0]],
+                    wip_limit: None,
                 },
             ],
             change(),
@@ -267,6 +270,13 @@ pub async fn the_columns_of_the_board_are_kept<R: WorkflowRepository>(
             .iter()
             .all(|column| column.name.is_none())
     );
+    // Each limit stays with its column (E5-2).
+    let limits: Vec<Option<u32>> = found
+        .column_runs()
+        .iter()
+        .map(|column| column.wip_limit.map(WipLimit::get))
+        .collect();
+    assert_eq!(limits, [Some(999), Some(1), None]);
 }
 
 pub async fn a_save_from_a_stale_copy_stores_nothing<R: WorkflowRepository>(

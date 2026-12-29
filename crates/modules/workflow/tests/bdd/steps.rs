@@ -10,7 +10,7 @@ use ceiba_workflow::application::{
 };
 use ceiba_workflow::domain::{
     AccountId, BoardMode, Change, ColumnLayout, ProjectId, RetirementMark, StatusCategory,
-    StatusId, Workflow, WorkflowEvent, WorkflowTemplate,
+    StatusId, WipLimit, Workflow, WorkflowEvent, WorkflowTemplate,
 };
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
@@ -1099,7 +1099,7 @@ async fn reaction_cancels_first(world: &mut WorkflowWorld, _name: String, userna
 // The columns of the board (E5-5)
 
 /// The layout of a table of columns: an empty name is no name, and quotes
-/// keep the spaces at the sides.
+/// keep the spaces at the sides. A third column, if any, is the limit.
 async fn layout_of_table(world: &WorkflowWorld, key: &str, step: &Step) -> Vec<ColumnLayout> {
     let mut columns = Vec::new();
     for row in step.table.as_ref().expect("a table").rows.iter().skip(1) {
@@ -1111,9 +1111,16 @@ async fn layout_of_table(world: &WorkflowWorld, key: &str, step: &Step) -> Vec<C
         columns.push(ColumnLayout {
             name: (!name.is_empty()).then(|| name.to_owned()),
             statuses,
+            wip_limit: limit_of_row(row),
         });
     }
     columns
+}
+
+/// The limit written in the third cell of a row of columns.
+fn limit_of_row(row: &[String]) -> Option<u32> {
+    let cell = row.get(2).filter(|cell| !cell.is_empty())?;
+    Some(cell.parse().expect("a limit is a number"))
 }
 
 /// The columns as they are now.
@@ -1127,6 +1134,7 @@ async fn current_layout(world: &WorkflowWorld, key: &str) -> Vec<ColumnLayout> {
         .map(|(column, run)| ColumnLayout {
             name: run.name.as_ref().map(|name| name.as_str().to_owned()),
             statuses: column.statuses,
+            wip_limit: run.wip_limit.map(WipLimit::get),
         })
         .collect()
 }
@@ -1173,6 +1181,38 @@ async fn configures_from(
     world.changed = Some(configure(world, username, key, change).await);
 }
 
+#[given(regex = r#"^que "([^"]+)" configuró así las columnas del proyecto "([^"]+)":$"#)]
+async fn had_configured(world: &mut WorkflowWorld, username: String, key: String, step: &Step) {
+    let from = current_layout(world, &key).await;
+    let columns = layout_of_table(world, &key, step).await;
+    let change = WorkflowChange::ConfigureColumns { from, columns };
+    configure(world, &username, &key, change).await.unwrap();
+    world.events_before = world.events.published().len();
+}
+
+#[when(
+    regex = r#"^"([^"]+)" quita todos los límites del proyecto "([^"]+)" creyendo que el de "([^"]+)" es (\d+)$"#
+)]
+async fn removes_limits_from_a_stale_copy(
+    world: &mut WorkflowWorld,
+    username: String,
+    key: String,
+    name: String,
+    believed: u32,
+) {
+    let mut from = current_layout(world, &key).await;
+    let mut columns = from.clone();
+    for column in &mut from {
+        if column.name.as_deref() == Some(name.as_str()) {
+            column.wip_limit = Some(believed);
+        }
+    }
+    for column in &mut columns {
+        column.wip_limit = None;
+    }
+    configures_from(world, &username, &key, from, columns).await;
+}
+
 #[when(regex = r#"^"([^"]+)" configura así las columnas del proyecto "([^"]+)":$"#)]
 async fn configures_table(world: &mut WorkflowWorld, username: String, key: String, step: &Step) {
     let columns = layout_of_table(world, &key, step).await;
@@ -1215,6 +1255,7 @@ async fn separates_from_a_stale_copy(
         .map(|status| ColumnLayout {
             name: None,
             statuses: vec![*status],
+            wip_limit: None,
         })
         .collect();
     let mut from = if name.is_empty() {
@@ -1263,12 +1304,14 @@ async fn configures_wrongly(
             columns.push(ColumnLayout {
                 name: None,
                 statuses: vec![status],
+                wip_limit: None,
             });
         }
     } else if case == "con una columna vacía" {
         columns.push(ColumnLayout {
             name: None,
             statuses: Vec::new(),
+            wip_limit: None,
         });
     }
     configures(world, &username, &key, columns).await;
@@ -1277,7 +1320,7 @@ async fn configures_wrongly(
 #[then(regex = r#"^el tablero del proyecto "([^"]+)" tiene estas columnas:$"#)]
 async fn has_columns(world: &mut WorkflowWorld, key: String, step: &Step) {
     let workflow = stored(world, &key).await;
-    let expected: Vec<(String, Vec<String>)> = step
+    let expected: Vec<(String, Vec<String>, Option<u32>)> = step
         .table
         .as_ref()
         .expect("a table")
@@ -1286,10 +1329,10 @@ async fn has_columns(world: &mut WorkflowWorld, key: String, step: &Step) {
         .skip(1)
         .map(|row| {
             let statuses = row[1].split(',').map(|name| name.trim().to_owned());
-            (row[0].clone(), statuses.collect())
+            (row[0].clone(), statuses.collect(), limit_of_row(row))
         })
         .collect();
-    let actual: Vec<(String, Vec<String>)> = workflow
+    let actual: Vec<(String, Vec<String>, Option<u32>)> = workflow
         .board()
         .columns
         .iter()
@@ -1298,7 +1341,8 @@ async fn has_columns(world: &mut WorkflowWorld, key: String, step: &Step) {
                 .statuses
                 .iter()
                 .map(|id| workflow.status(*id).unwrap().name().as_str().to_owned());
-            (column.name.as_str().to_owned(), statuses.collect())
+            let limit = column.wip_limit.map(WipLimit::get);
+            (column.name.as_str().to_owned(), statuses.collect(), limit)
         })
         .collect();
     assert_eq!(actual, expected);
@@ -1322,6 +1366,7 @@ async fn columns_configured(world: &mut WorkflowWorld, key: String, username: St
         .map(|column| ColumnLayout {
             name: column.name.map(|name| name.as_str().to_owned()),
             statuses: column.statuses,
+            wip_limit: column.wip_limit.map(WipLimit::get),
         })
         .collect();
     assert_eq!(told, current_layout(world, &key).await);

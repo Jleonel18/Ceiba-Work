@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_workflow::application::{ConfigureWorkflow, ViewWorkflow, WorkflowChange};
-use ceiba_workflow::domain::{ColumnLayout, Workflow};
+use ceiba_workflow::domain::{ColumnLayout, WipLimit, Workflow};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -42,6 +42,8 @@ pub(crate) struct BoardResponse {
 pub(crate) struct ColumnResponse {
     name: String,
     statuses: Vec<String>,
+    /// The limit of issues of the column, if it has one (E5-2, D99).
+    wip_limit: Option<u32>,
 }
 
 impl From<&Workflow> for WorkflowResponse {
@@ -66,6 +68,7 @@ impl From<&Workflow> for WorkflowResponse {
                     .into_iter()
                     .map(|column| ColumnResponse {
                         name: column.name.as_str().to_owned(),
+                        wip_limit: column.wip_limit.map(WipLimit::get),
                         statuses: column
                             .statuses
                             .into_iter()
@@ -234,6 +237,7 @@ pub(crate) struct ColumnsRequest {
 struct ColumnRequest {
     name: Option<String>,
     statuses: Vec<String>,
+    wip_limit: Option<u32>,
 }
 
 fn layout(columns: Vec<ColumnRequest>) -> Result<Vec<ColumnLayout>, ApiError> {
@@ -242,6 +246,7 @@ fn layout(columns: Vec<ColumnRequest>) -> Result<Vec<ColumnLayout>, ApiError> {
         .map(|column| {
             Ok(ColumnLayout {
                 name: column.name,
+                wip_limit: column.wip_limit,
                 statuses: column
                     .statuses
                     .iter()

@@ -38,6 +38,8 @@ pub enum WorkflowViolation {
     ColumnName(StatusNameViolation),
     /// A column without statuses.
     EmptyColumn,
+    /// The limit of a column is not from 1 to 999 (E5-2, D99).
+    ColumnLimitOutOfRange,
     /// The columns are already like that.
     SameColumns,
     /// The status is being removed: it can be neither renamed, nor moved to
@@ -63,41 +65,72 @@ pub struct Change {
     pub now: Timestamp,
 }
 
+/// The most issues a column of the board is meant to hold (E5-2, D99): going
+/// over it is only marked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WipLimit(u16);
+
+impl WipLimit {
+    const MAX: u16 = 999;
+
+    pub fn new(limit: u32) -> Result<Self, WorkflowViolation> {
+        u16::try_from(limit)
+            .ok()
+            .filter(|limit| (1..=Self::MAX).contains(limit))
+            .map(Self)
+            .ok_or(WorkflowViolation::ColumnLimitOutOfRange)
+    }
+
+    pub fn get(self) -> u32 {
+        u32::from(self.0)
+    }
+}
+
 /// A column of the board as it is shown: with its own name, or with the one
 /// of its only status (E5-5, D98).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardColumn {
     pub name: ColumnName,
     pub statuses: Vec<StatusId>,
+    pub wip_limit: Option<WipLimit>,
 }
 
 /// A column as the workflow keeps it: the next `len` statuses in order. It
-/// has a name of its own only when it has several.
+/// has a name of its own only when it has several, and may have a limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnRun {
     pub len: usize,
     pub name: Option<ColumnName>,
+    pub wip_limit: Option<WipLimit>,
 }
 
 impl ColumnRun {
     /// The column of one status.
     fn single() -> Self {
-        Self { len: 1, name: None }
+        Self {
+            len: 1,
+            name: None,
+            wip_limit: None,
+        }
     }
 }
 
-/// A column as it is asked for: its statuses, and its name if it has several.
+/// A column as it is asked for: its statuses, its name if it has several and
+/// its limit if it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnLayout {
     pub name: Option<String>,
     pub statuses: Vec<StatusId>,
+    pub wip_limit: Option<u32>,
 }
 
-/// A column as it was configured, with its own name if it has one.
+/// A column as it was configured, with its own name and its limit if it has
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfiguredColumn {
     pub name: Option<ColumnName>,
     pub statuses: Vec<StatusId>,
+    pub wip_limit: Option<WipLimit>,
 }
 
 /// Stored columns that do not match the statuses: an empty one, statuses
@@ -301,6 +334,7 @@ impl Workflow {
                         // A column without a name has exactly one status.
                         .unwrap_or_else(|| ColumnName::from(statuses[0].name())),
                     statuses: statuses.iter().map(Status::id).collect(),
+                    wip_limit: column.wip_limit,
                 })
                 .collect(),
         }
@@ -322,6 +356,7 @@ impl Workflow {
                             .name
                             .as_ref()
                             .is_none_or(|name| seen.name.as_deref() == Some(name.as_str()))
+                        && column.wip_limit.map(WipLimit::get) == seen.wip_limit
                 })
     }
 
@@ -349,7 +384,12 @@ impl Workflow {
                     .then(|| ColumnName::new(column.name.as_deref().unwrap_or_default()))
                     .transpose()
                     .map_err(WorkflowViolation::ColumnName)?;
-                Ok(ColumnRun { len, name })
+                let wip_limit = column.wip_limit.map(WipLimit::new).transpose()?;
+                Ok(ColumnRun {
+                    len,
+                    name,
+                    wip_limit,
+                })
             })
             .collect::<Result<Vec<_>, WorkflowViolation>>()?;
         if statuses == self.statuses && columns == self.columns {
@@ -366,6 +406,7 @@ impl Workflow {
                 .map(|(column, statuses)| ConfiguredColumn {
                     name: column.name.clone(),
                     statuses: statuses.iter().map(Status::id).collect(),
+                    wip_limit: column.wip_limit,
                 })
                 .collect(),
             account_id: change.actor,
@@ -1013,6 +1054,7 @@ mod tests {
             .map(|(name, statuses)| ColumnLayout {
                 name: name.map(str::to_owned),
                 statuses: statuses.iter().map(|one| id_of(workflow, one)).collect(),
+                wip_limit: None,
             })
             .collect()
     }
@@ -1264,6 +1306,7 @@ mod tests {
         let run = |len, name: Option<&str>| ColumnRun {
             len,
             name: name.map(|name| ColumnName::new(name).unwrap()),
+            wip_limit: None,
         };
         assert_eq!(
             restore(workflow.column_runs().to_vec()),
@@ -1278,5 +1321,37 @@ mod tests {
         ] {
             assert_eq!(restore(broken), Err(BrokenColumns));
         }
+    }
+
+    #[test]
+    fn a_limit_is_from_1_to_999() {
+        for limit in [1, 999] {
+            assert_eq!(WipLimit::new(limit).map(WipLimit::get), Ok(limit));
+        }
+        for limit in [0, 1000, 65_537, u32::MAX] {
+            assert_eq!(
+                WipLimit::new(limit),
+                Err(WorkflowViolation::ColumnLimitOutOfRange)
+            );
+        }
+    }
+
+    #[test]
+    fn the_limit_of_a_column_of_one_status_is_compared_too() {
+        let mut workflow = grouped();
+        let mut columns = layout(
+            &workflow,
+            &[
+                (None, &["Por hacer"]),
+                (Some("Desarrollo"), &["En curso", "En revisión"]),
+                (None, &["Hecho"]),
+            ],
+        );
+        columns[0].wip_limit = Some(2);
+        assert!(!workflow.has_columns(&columns));
+        workflow.configure_columns(&columns, change()).unwrap();
+        assert!(workflow.has_columns(&columns));
+        columns[0].wip_limit = None;
+        assert!(!workflow.has_columns(&columns));
     }
 }

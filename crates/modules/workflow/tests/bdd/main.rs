@@ -141,6 +141,7 @@ impl Rejection {
             }
             "una columna se quedaría sin estados" => Self::Violation(V::EmptyColumn),
             "las columnas ya están así" => Self::Violation(V::SameColumns),
+            "el límite está fuera de rango" => Self::Violation(V::ColumnLimitOutOfRange),
             "el grupo por hacer se quedaría sin estados" => {
                 Self::Violation(V::CategoryLeftEmpty(StatusCategory::ToDo))
             }

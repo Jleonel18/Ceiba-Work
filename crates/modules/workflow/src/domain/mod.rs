@@ -16,6 +16,6 @@ pub use status::{
 };
 pub use template::{BoardMode, WorkflowTemplate};
 pub use workflow::{
-    Board, BoardColumn, BrokenColumns, Change, ColumnLayout, ColumnRun, ConfiguredColumn, Workflow,
-    WorkflowViolation,
+    Board, BoardColumn, BrokenColumns, Change, ColumnLayout, ColumnRun, ConfiguredColumn, WipLimit,
+    Workflow, WorkflowViolation,
 };
