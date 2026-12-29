@@ -8,7 +8,7 @@
 use ceiba_ui::Language;
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
-    AiProvider, AiReply, AiTurn, ChangedIssues, DeletedIssues, EmailSettings, Gateway,
+    AiProvider, AiReply, AiTurn, ChangedIssues, ColumnDraft, DeletedIssues, EmailSettings, Gateway,
     GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
     IssuedResetCode, IssuesChange, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
@@ -21,7 +21,7 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Happened};
 use ceiba_ui::gateway::{
-    BoardIssue, BoardStatus, FileContent, IssueAttachment, IssueComment, IssueEdit,
+    BoardColumn, BoardIssue, BoardStatus, FileContent, IssueAttachment, IssueComment, IssueEdit,
     IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
     NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
@@ -1036,6 +1036,18 @@ fn template(template: ProjectTemplate) -> &'static str {
 struct WorkflowBody {
     statuses: Vec<StatusBody>,
     default_done: String,
+    board: BoardBody,
+}
+
+#[derive(Deserialize)]
+struct BoardBody {
+    columns: Vec<ColumnBody>,
+}
+
+#[derive(Deserialize)]
+struct ColumnBody {
+    name: String,
+    statuses: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -1062,11 +1074,37 @@ impl WorkflowBody {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let columns = self
+            .board
+            .columns
+            .into_iter()
+            .map(|column| BoardColumn {
+                name: column.name,
+                statuses: column.statuses.into_iter().map(StatusId).collect(),
+            })
+            .collect();
         Ok(Workflow {
             statuses,
+            columns,
             default_done: StatusId(self.default_done),
         })
     }
+}
+
+/// What `PUT …/workflow/columns` sends: no name for a column of one status.
+fn columns_body(columns: &[ColumnDraft]) -> serde_json::Value {
+    let columns: Vec<serde_json::Value> = columns
+        .iter()
+        .map(|column| {
+            let statuses: Vec<&str> = column.statuses.iter().map(|s| s.0.as_str()).collect();
+            let mut body = serde_json::json!({ "statuses": statuses });
+            if let Some(name) = &column.name {
+                body["name"] = name.as_str().into();
+            }
+            body
+        })
+        .collect();
+    serde_json::json!({ "columns": columns })
 }
 
 fn status_group(group: &str) -> Result<StatusGroup, GatewayError> {
@@ -1979,6 +2017,11 @@ impl Gateway for HttpGateway {
                 format!("{base}/default-done"),
                 Some(serde_json::json!({ "status_id": status.0 })),
             ),
+            WorkflowChange::ConfigureColumns(columns) => (
+                "PUT",
+                format!("{base}/columns"),
+                Some(columns_body(columns)),
+            ),
         };
         let body = body.map(|body| body.to_string());
         fetch(method, &path, body, |text| {
@@ -2151,6 +2194,7 @@ impl Gateway for HttpGateway {
         from: &StatusId,
         to: &StatusId,
         placement: &Placement,
+        neighbour_status: Option<&StatusId>,
     ) -> Result<BoardIssue, GatewayError> {
         let path = format!(
             "{}/{}/status",
@@ -2162,6 +2206,9 @@ impl Gateway for HttpGateway {
             Placement::Keep => {}
             Placement::After(neighbour) => body["after"] = neighbour.0.clone().into(),
             Placement::Before(neighbour) => body["before"] = neighbour.0.clone().into(),
+        }
+        if let Some(status) = neighbour_status {
+            body["neighbour_status"] = status.0.clone().into();
         }
         fetch("PUT", &path, Some(body.to_string()), |text| {
             read::<IssueBody>(&text)?.issue()
@@ -3774,6 +3821,43 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// The columns of the board (E5-5, D98), as the server writes them and
+    /// as they are saved.
+    #[test]
+    fn reads_and_writes_the_columns_of_the_board() {
+        let body = r#"{"statuses":[
+            {"status_id":"a","name":"Uno","category":"to_do"},
+            {"status_id":"b","name":"Dos","category":"done"}],
+            "board":{"mode":"sprint","columns":[{"name":"Todo","statuses":["a","b"]}]},
+            "default_done":"b"}"#;
+        let workflow = read::<WorkflowBody>(body).unwrap().workflow().unwrap();
+        let statuses = vec![StatusId("a".into()), StatusId("b".into())];
+        assert_eq!(
+            workflow.columns,
+            vec![BoardColumn {
+                name: "Todo".into(),
+                statuses: statuses.clone(),
+            }]
+        );
+        let drafts = [
+            ColumnDraft {
+                name: Some("Todo".into()),
+                statuses,
+            },
+            ColumnDraft {
+                name: None,
+                statuses: vec![StatusId("c".into())],
+            },
+        ];
+        assert_eq!(
+            columns_body(&drafts),
+            serde_json::json!({ "columns": [
+                { "name": "Todo", "statuses": ["a", "b"] },
+                { "statuses": ["c"] },
+            ]})
+        );
+    }
 
     #[test]
     fn the_activity_is_read_as_the_api_writes_it() {

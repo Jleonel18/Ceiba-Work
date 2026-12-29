@@ -2086,6 +2086,8 @@ a.btn {
 /* the issues on the board (E4-1, D44) */
 .board-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: flex-end;
   margin: -4px 0 12px;
 }
@@ -2209,6 +2211,62 @@ a.btn {
   white-space: nowrap;
   color: var(--ink);
 }
+/* the status of a card, in a column of several (E5-5, D98) */
+.card-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+/* the «Board columns» window: one box per column */
+dialog form.columns-form {
+  width: 560px;
+  max-width: 100%;
+}
+.draft,
+.draft ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.draft {
+  gap: 12px;
+}
+.draft-column {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel);
+  min-width: 0;
+}
+.draft ul li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.draft-status {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.draft .select {
+  flex: 1 1 160px;
+  min-width: 0;
+  height: 44px;
+  padding-left: 12px;
+}
+.draft .btn.small {
+  min-height: 44px;
+}
+.menu [role="menuitem"] .tag {
+  margin-left: auto;
+}
+
 /* a column being removed (D42): dimmed, with its label */
 .kcol.retiring {
   opacity: 0.7;
@@ -4830,4 +4888,12 @@ dialog.issue-panel .dlg-body {
   align-items: center;
   gap: 10px;
   cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .columns-form .x {
+    width: 44px;
+    height: 44px;
+    margin: -8px -10px 0 0;
+  }
 }
