@@ -1796,6 +1796,19 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **El dibujo:** sin biblioteca de gráficos, por el peso. Las barras están en las tablas que dicen sus números; el burndown se lee con el puntero, con las flechas y en su tabla por días. Solo tinta y gris: el naranja es para la acción principal (`DESIGN.es.md`).
 - **Descartado:** una tabla con una foto de cada sprint, que repetiría lo guardado y podría contradecirlo; una línea con el alcance del sprint; la distribución en puntos; informes para proyectos sin sprints, más allá de la distribución.
 
+## D98 · Las columnas del tablero (E5-5)
+
+- **Decisión (2026-12-29):** el admin del proyecto junta varios estados en una columna, le pone nombre y decide su orden (`ConfigureProject`). Mientras no toque nada, sigue habiendo una columna por estado.
+- **Una columna es un tramo seguido de estados.** El orden de los estados es el de las columnas, de izquierda a derecha y, dentro de cada una, de arriba abajo. Cada estado está en una columna y ninguna está vacía, así que ninguna tarea se queda fuera del tablero.
+- **El nombre:** una columna de un solo estado se llama como él, y se renombra renombrándolo. Una de varios tiene nombre propio, con las reglas del de un estado (de 1 a 40 caracteres, sin espacios a los lados), que puede coincidir con el de otra columna o con el de un estado.
+- **Los demás cambios del flujo:** un estado nuevo llega en una columna propia, al final. Ordenar los estados mueve columnas enteras: un orden que parta una se rechaza (`column_split`). Al quitar un estado, su columna se queda con los demás; si le queda uno, vuelve a llamarse como él, y si no le queda ninguno, desaparece.
+- **Los grupos se pueden mezclar** en una columna. El grupo sigue siendo de cada estado: los informes, el avance de las épicas y lo que está hecho no cambian. La cabecera lleva la marca del primer estado.
+- **Soltar una tarjeta** en otra columna la pasa al primer estado de esa columna que no se esté retirando. Dentro de su columna conserva el estado y solo cambia de orden. En una columna de varios estados cada tarjeta dice el suyo, y se cambia desde su panel.
+- **La vecina** (D54.6) puede estar en otro estado de la misma columna. Mover una tarea acepta `neighbour_status`, el estado en que quien la suelta ve a la vecina; si falta, es el de destino. El servidor sigue rechazando una vecina que ya no está ahí, e `issues` no sabe nada de columnas.
+- **Un solo cambio:** la ventana «Columnas del tablero» edita un borrador y lo guarda entero: `PUT /organizations/{org}/projects/{project}/workflow/columns` con `{"columns": [{"name"?, "statuses": [...]}]}`. Tiene que nombrar cada estado una vez, así que un estado añadido o quitado mientras tanto hace que se rechace. Emite `BoardColumnsConfigured`, que no sale en la actividad del proyecto, como ordenar los estados (D96).
+- **Almacenamiento:** migración `0050_board_columns`: `BOARD_COLUMN (project_id, position, name)`, con `name` nulo si la columna tiene un solo estado, y `STATUS.board_column`, la posición de su columna. Una columna no tiene identificador: es parte del flujo y se guarda con él. Los proyectos que ya existían reciben una columna por estado. Deshacerla vuelve a una columna por estado.
+- **Descartado:** estados fuera del tablero, que esconderían tareas; un identificador por columna, que nada necesita (el límite de E5-2 irá en el mismo borrador); una petición por cada estado que se mueve, que dejaría ver tableros a medias; exigir que los estados de una columna sean del mismo grupo; elegir el estado al soltar la tarjeta, con una zona por estado, que en un teléfono no cabe.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

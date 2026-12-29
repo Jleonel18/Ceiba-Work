@@ -1797,6 +1797,19 @@ Date of this round: November 10, 2026.
 - **Drawing:** without a chart library, for the weight. The bars live in the tables that say their numbers; the burndown is read with the pointer, with the arrow keys and in its table by day. Only ink and grey: orange is for the main action (`DESIGN.md`).
 - **Discarded:** a table with a snapshot of each sprint, which would repeat what is stored and could contradict it; a line with the scope of the sprint; the distribution in points; reports for projects without sprints, beyond the distribution.
 
+## D98 · The columns of the board (E5-5)
+
+- **Decision (2026-12-29):** the project admin puts several statuses together in one column, names it and decides its order (`ConfigureProject`). Until they touch anything, there is still one column per status.
+- **A column is a run of consecutive statuses.** The order of the statuses is that of the columns, from left to right and, inside each one, from top to bottom. Every status is in one column and none is empty, so no issue is left off the board.
+- **The name:** a column with a single status is called like it, and is renamed by renaming it. One with several has a name of its own, with the rules of a status name (1 to 40 characters, no spaces around it), which may match that of another column or of a status.
+- **The other changes of the workflow:** a new status arrives in a column of its own, at the end. Ordering the statuses moves whole columns: an order that splits one is refused (`column_split`). When a status is removed, its column keeps the others; if one is left, the column is called like it again, and if none is, it disappears.
+- **Groups may be mixed** in a column. The group still belongs to each status: the reports, the progress of the epics and what is done do not change. The header carries the mark of the first status.
+- **Dropping a card** in another column moves it to the first status of that column that is not being removed. Inside its column it keeps its status and only changes its order. In a column with several statuses each card says its own, and it is changed from its panel.
+- **The neighbour** (D54.6) may be in another status of the same column. Moving an issue accepts `neighbour_status`, the status in which whoever drops it sees the neighbour; if it is missing, it is the destination. The server still refuses a neighbour that is no longer there, and `issues` knows nothing about columns.
+- **A single change:** the "Board columns" window edits a draft and saves it whole: `PUT /organizations/{org}/projects/{project}/workflow/columns` with `{"columns": [{"name"?, "statuses": [...]}]}`. It has to name every status once, so a status added or removed meanwhile makes it be refused. It emits `BoardColumnsConfigured`, which does not appear in the activity of the project, like ordering the statuses (D96).
+- **Storage:** migration `0050_board_columns`: `BOARD_COLUMN (project_id, position, name)`, with a null `name` if the column has a single status, and `STATUS.board_column`, the position of its column. A column has no identifier: it is part of the workflow and is saved with it. The projects that already existed get one column per status. Undoing it goes back to one column per status.
+- **Discarded:** statuses off the board, which would hide issues; an identifier per column, which nothing needs (the limit of E5-2 will go in the same draft); one request per status moved, which would let half-done boards be seen; requiring the statuses of a column to be of the same group; choosing the status when dropping the card, with an area per status, which does not fit on a phone.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.
