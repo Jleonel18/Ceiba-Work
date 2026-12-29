@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_workflow::application::{ConfigureWorkflow, ViewWorkflow, WorkflowChange};
-use ceiba_workflow::domain::Workflow;
+use ceiba_workflow::domain::{ColumnLayout, Workflow};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -220,6 +220,43 @@ pub(crate) async fn reorder<P: WorkflowPorts>(
         .collect::<Result<Vec<_>, _>>()?;
     let reordered = WorkflowChange::Reorder { order };
     change(&state, &actor, &organization, &project, reordered).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ColumnsRequest {
+    columns: Vec<ColumnRequest>,
+}
+
+#[derive(Deserialize)]
+struct ColumnRequest {
+    name: Option<String>,
+    statuses: Vec<String>,
+}
+
+/// `PUT /organizations/{org}/projects/{project}/workflow/columns` (E5-5):
+/// every column of the board, from left to right, naming each status once.
+pub(crate) async fn configure_columns<P: WorkflowPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+    PathParams((organization, project)): PathParams<(String, String)>,
+    JsonBody(request): JsonBody<ColumnsRequest>,
+) -> Result<Answer, ApiError> {
+    let columns = request
+        .columns
+        .into_iter()
+        .map(|column| {
+            Ok(ColumnLayout {
+                name: column.name,
+                statuses: column
+                    .statuses
+                    .iter()
+                    .map(|status| wire::status_id(status))
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
+    let configured = WorkflowChange::ConfigureColumns { columns };
+    change(&state, &actor, &organization, &project, configured).await
 }
 
 #[derive(Deserialize)]

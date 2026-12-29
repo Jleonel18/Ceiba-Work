@@ -285,6 +285,10 @@ pub(crate) struct TransitionIssueRequest {
     /// An optional neighboring issue placed before or after this issue.
     after: Option<String>,
     before: Option<String>,
+    /// The status in which the client sees the neighbour, `to` if missing
+    /// (D98). Read as text so that one that is not a UUID is answered like a
+    /// neighbour that is not one.
+    neighbour_status: Option<String>,
 }
 
 /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/status`
@@ -299,6 +303,10 @@ pub(crate) async fn transition<P: IssuePorts>(
         (Some(_), Some(_)) => return Err(ApiError::malformed_request()),
         (Some(after), None) => Placement::After(wire::issue_neighbour_id(after)),
         (None, Some(before)) => Placement::Before(wire::issue_neighbour_id(before)),
+        // A status of a neighbour that is not given.
+        (None, None) if request.neighbour_status.is_some() => {
+            return Err(ApiError::malformed_request());
+        }
         (None, None) => Placement::Keep,
     };
     let (actor, organization, project) =
@@ -322,6 +330,10 @@ pub(crate) async fn transition<P: IssuePorts>(
             from: wire::issue_status_id(&request.from),
             to: wire::issue_status_id(&request.to),
             placement,
+            neighbour_status: request
+                .neighbour_status
+                .as_deref()
+                .map(wire::issue_status_id),
         },
     )
     .await?;

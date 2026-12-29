@@ -419,6 +419,10 @@ fn with_actor<P: EmailPorts>() -> Router<AppState<P>> {
             put(workflow::reorder::<P>),
         )
         .route(
+            "/organizations/{org}/projects/{project}/workflow/columns",
+            put(workflow::configure_columns::<P>),
+        )
+        .route(
             "/organizations/{org}/projects/{project}/workflow/default-done",
             put(workflow::set_default_done::<P>),
         )
