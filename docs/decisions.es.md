@@ -1838,6 +1838,23 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Descartado:** borrar o vaciar los sprints planificados, que perdería trabajo con un cambio que se puede deshacer; una pestaña «Sprints» de solo lectura, que ahí no sirve; elegirlo en «Reglas», lejos de lo que cambia.
 - **Fuera:** ocultar lo terminado hace tiempo, que en un tablero continuo se acumula en la última columna.
 
+## D101 · Nombrar y quitar admins (E18-4)
+
+- **Decisión (aprobada por el responsable del producto, 2026-12-29):** el owner y los admins nombran y quitan admins (`OrganizationAction::ManageAdmins`), como ya decía D22. El papel del owner no se toca: solo cambia al transferir la propiedad (E18-5).
+- **Dónde:** en la pestaña «Organización», en el menú de cada persona: «Nombrar admin» o «Quitar como admin». Las dos abren una ventana que explica qué podrá o dejará de poder hacer la persona, porque un admin puede expulsar a otros y quitar admins, incluido quien lo nombró.
+- **Dejar de serlo uno mismo:** un admin puede quitarse el papel, porque siempre queda el owner; su fila solo ofrece eso, y la ventana avisa de que no podrá deshacerlo. Mientras la cuenta del owner esté desactivada (solo puede pasar en servidores convertidos por `0008_organizations`), nadie renuncia: la organización se quedaría sin quien la administre.
+- **Efecto:** inmediato, en la siguiente petición, sin cerrar sesiones. La persona conserva sus proyectos y su papel en cada uno; `admission_revision` no cambia (D25). El código del equipo no se regenera: la ventana recuerda que quien deja de ser admin puede conservarlo.
+- **Qué se rechaza:** cambiar al owner, dar el papel de owner, dar el papel que la persona ya tiene, cambiar a alguien expulsado (antes se le readmite) y nombrar a alguien con la cuenta desactivada, que volvería con más poder sin que nadie lo recuerde. Quitarle el papel a una cuenta desactivada sí se puede.
+- **A la vez:** el guardado comprueba la revisión del miembro y la de quien actúa, como en todo cambio de un miembro (D22). De dos admins que se quitan el papel a la vez solo se guarda uno, y nombrar a alguien mientras lo expulsan conserva lo que llegó primero; el otro recibe `changed_meanwhile`.
+- **Códigos de contraseña de un solo uso (E1-6):** un código solo sirve mientras quien lo generó pueda seguir generándolos en una organización de la persona. Antes, alguien podía generar uno, perder el papel o ser expulsado, y entrar en la cuenta de esa persona dentro de las 24 horas. Un código legítimo pendiente también deja de servir, y otro admin da uno nuevo. No hace falta guardar nada nuevo.
+- **Pantalla desactualizada:** la interfaz toma el papel propio de la lista de miembros cada vez que la carga, y oculta el código del equipo y las acciones si ya no administra. Si se pierde la respuesta a un cambio, se vuelve a leer la lista, y no se muestra un error si el cambio ya estaba hecho.
+- **API:** `PUT /organizations/{org}/members/{username}/role` con `{"role": "admin" | "member"}`; responde 204 y no existe en modo local. Errores: `unknown_organization_role`, `owner_by_transfer`, `target_is_owner` y `account_deactivated` (422); `member_expelled`, `same_organization_role`, `owner_deactivated` y `changed_meanwhile` (409).
+- **Evento:** `OrganizationRoleChanged`, con el papel nuevo y quién lo cambió.
+- **Almacenamiento:** sin migración; el papel ya admitía `admin`.
+- **Aceptado:** una petición de los plugins o de la IA ya autorizada puede terminar aunque se quite el papel en ese instante; la siguiente se rechaza. Un admin puede quitar a los demás: el owner puede expulsarlo y volver a nombrarlos.
+- **Descartado:** que solo el owner quite admins, que haría depender todo de una persona; regenerar solo el código del equipo, que rompería las invitaciones ya enviadas.
+- **Fuera:** transferir la propiedad (E18-5), administrar cualquier proyecto (E3-4), avisar a la persona de su nuevo papel y mostrar un historial de estos cambios.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

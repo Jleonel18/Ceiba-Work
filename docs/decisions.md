@@ -1839,6 +1839,23 @@ Date of this round: November 10, 2026.
 - **Discarded:** deleting or emptying the planned sprints, which would lose work with a change that can be undone; a read-only "Sprints" tab, which is no use there; choosing it in "Rules", far from what changes.
 - **Out:** hiding what was finished long ago, which in a continuous board piles up in the last column.
 
+## D101 · Appointing and removing admins (E18-4)
+
+- **Decision (approved by the product owner, 2026-12-29):** the owner and the admins appoint and remove admins (`OrganizationAction::ManageAdmins`), as D22 already said. The owner's role is never touched: it only changes by transferring the ownership (E18-5).
+- **Where:** in the "Organization" tab, in the menu of each person: "Make admin" or "Remove as admin". Both open a window that explains what the person will or will no longer be able to do, because an admin can expel others and remove admins, including whoever appointed them.
+- **Stepping down:** an admin may remove themselves, because the owner always remains; their row only offers that, and the window warns that they cannot undo it. While the owner's account is deactivated (it can only happen in servers converted by `0008_organizations`), nobody steps down: the organization would be left with nobody to run it.
+- **Effect:** immediate, on the next request, without closing sessions. The person keeps their projects and their role in each one; `admission_revision` does not change (D25). The team code is not regenerated: the window reminds that whoever stops being an admin may still have it.
+- **What is refused:** changing the owner, giving the owner role, giving the role the person already has, changing someone expelled (they are readmitted first) and appointing someone whose account is deactivated, who would come back with more power without anybody remembering. Removing the role from a deactivated account is possible.
+- **At the same time:** the save checks the revision of the member and that of who acts, as in every change of a member (D22). Of two admins who remove each other at once only one is saved, and appointing someone while they are expelled keeps whichever was first; the other gets `changed_meanwhile`.
+- **One-time password codes (E1-6):** a code only works while whoever generated it may still generate codes in an organization of the person. Before, someone could generate one, lose the role or be expelled, and enter that person's account within 24 hours. A legitimate code that was pending also stops working, and another admin gives a new one. It needs nothing new stored.
+- **Stale screen:** the interface takes one's own role from the list of members each time it loads it, and hides the team code and the actions if it no longer manages. If the answer to a change is lost, the list is read again, and no error is shown if the change was already made.
+- **API:** `PUT /organizations/{org}/members/{username}/role` with `{"role": "admin" | "member"}`; it answers 204 and does not exist in local mode. Errors: `unknown_organization_role`, `owner_by_transfer`, `target_is_owner` and `account_deactivated` (422); `member_expelled`, `same_organization_role`, `owner_deactivated` and `changed_meanwhile` (409).
+- **Event:** `OrganizationRoleChanged`, with the new role and who changed it.
+- **Storage:** no migration; the role already admitted `admin`.
+- **Accepted:** a request of the plugins or of the AI that was already authorized may finish although the role is removed at that instant; the next one is refused. An admin may remove the others: the owner can expel them and appoint the others again.
+- **Discarded:** only the owner removing admins, which would leave everything depending on one person; regenerating the team code by itself, which would break the invitations already sent.
+- **Out:** transferring the ownership (E18-5), administering any project (E3-4), telling the person about their new role and showing a history of these changes.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.
