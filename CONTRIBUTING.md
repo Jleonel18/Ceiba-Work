@@ -222,10 +222,10 @@ To release a version, first raise the `version` of the root `Cargo.toml` and cre
 The desktop downloads GitHub and the AI as separate programs, and only runs those signed with the key of Ceiba (D93). Whoever publishes creates it once, on their own computer:
 
 ```bash
-cargo run -p ceiba-plugin-programs --example sign_programs -- new-key ceiba-plugins.key
+cargo run -p ceiba-plugin-programs --example sign_programs -- new-key ~/ceiba-plugins.key
 ```
 
-It prints the public key, which goes in `crates/adapters/plugin-programs/ceiba-plugins.pub` with a pull request. The content of `ceiba-plugins.key` is the private one: save it in GitHub as the secret `CEIBA_PLUGIN_SIGNING_KEY` and keep a copy in a safe place, outside the repository. Whoever has it can make the application run any program. If it is lost, or somebody else gets it, create another: only the versions of the application published from then on will use it.
+It prints the public key, which goes in `crates/adapters/plugin-programs/ceiba-plugins.pub` with a pull request. The content of `~/ceiba-plugins.key` is the private one, outside the repository so that nobody commits it: save it in GitHub as the secret `CEIBA_PLUGIN_SIGNING_KEY` and keep a copy in a safe place. Whoever has it can make the application run any program. If it is lost, or somebody else gets it, create another: only the versions of the application published from then on will use it.
 
 To try them without publishing, build the application with a key of your own and tell it where the programs are:
 

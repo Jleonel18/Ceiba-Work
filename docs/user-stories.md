@@ -49,7 +49,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S17 · Finding and changing in bulk**: E8-1, E8-2 and E8-3 (done, D87): searching with a query language, saved filters and the list with its columns. E8-4 (done, D88): changing or deleting many issues at once. And E8-5 (done, D89): exporting and importing CSV.
 
-**S18 · Installing the desktop and downloading its plugins**: first E13-6 (started, D92), which creates the place everything is downloaded from, and then E11-5 to E11-9 (done, D93). The desktop application stops carrying the plugins that are not used: they are downloaded from the "Plugins" page. Before publishing it, the key that signs the plugins has to be created ("The key of the plugins", in [CONTRIBUTING.md](../CONTRIBUTING.md)). The server stays the same, and other people's plugins are left for later.
+**S18 · Installing the desktop and downloading its plugins**: first E13-6 (started, D92), which creates the place everything is downloaded from, and then E11-5 to E11-9 (done, D93). The desktop application stops carrying the plugins that are not used: they are downloaded from the "Plugins" page. The server stays the same, and other people's plugins are left for later.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 

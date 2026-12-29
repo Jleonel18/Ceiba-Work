@@ -49,7 +49,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S17 · Encontrar y cambiar en bloque**: E8-1, E8-2 y E8-3 (hechas, D87): buscar con un lenguaje de consultas, los filtros guardados y la lista con sus columnas. E8-4 (hecha, D88): cambiar o borrar muchas tareas a la vez. Y E8-5 (hecha, D89): exportar e importar CSV.
 
-**S18 · Instalar el escritorio y descargar sus plugins**: primero E13-6 (empezada, D92), que crea el sitio desde el que se descarga todo, y después E11-5 a E11-9 (hechas, D93). La aplicación de escritorio deja de llevar dentro los plugins que no se usan: se descargan desde la página «Plugins». Antes de publicarlo falta crear la clave que firma los plugins («La clave de los plugins», en [CONTRIBUTING.es.md](../CONTRIBUTING.es.md)). El servidor sigue igual, y los plugins de otras personas quedan para más adelante.
+**S18 · Instalar el escritorio y descargar sus plugins**: primero E13-6 (empezada, D92), que crea el sitio desde el que se descarga todo, y después E11-5 a E11-9 (hechas, D93). La aplicación de escritorio deja de llevar dentro los plugins que no se usan: se descargan desde la página «Plugins». El servidor sigue igual, y los plugins de otras personas quedan para más adelante.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 

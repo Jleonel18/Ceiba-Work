@@ -222,10 +222,10 @@ Para publicar una versión, sube antes la `version` del `Cargo.toml` raíz y cre
 El escritorio descarga GitHub y la IA como programas aparte, y solo ejecuta los firmados con la clave de Ceiba (D93). Quien publica la crea una vez, en su propio equipo:
 
 ```bash
-cargo run -p ceiba-plugin-programs --example sign_programs -- new-key ceiba-plugins.key
+cargo run -p ceiba-plugin-programs --example sign_programs -- new-key ~/ceiba-plugins.key
 ```
 
-Muestra la clave pública, que va en `crates/adapters/plugin-programs/ceiba-plugins.pub` con un pull request. El contenido de `ceiba-plugins.key` es la privada: guárdala en GitHub como el secreto `CEIBA_PLUGIN_SIGNING_KEY` y conserva una copia en un sitio seguro, fuera del repositorio. Quien la tenga puede hacer que la aplicación ejecute cualquier programa. Si se pierde, o la consigue otra persona, crea otra: solo la usarán las versiones de la aplicación publicadas desde entonces.
+Muestra la clave pública, que va en `crates/adapters/plugin-programs/ceiba-plugins.pub` con un pull request. El contenido de `~/ceiba-plugins.key` es la privada, fuera del repositorio para que nadie la suba: guárdala en GitHub como el secreto `CEIBA_PLUGIN_SIGNING_KEY` y conserva una copia en un sitio seguro. Quien la tenga puede hacer que la aplicación ejecute cualquier programa. Si se pierde, o la consigue otra persona, crea otra: solo la usarán las versiones de la aplicación publicadas desde entonces.
 
 Para probarlos sin publicar, compila la aplicación con una clave tuya y dile dónde están los programas:
 
