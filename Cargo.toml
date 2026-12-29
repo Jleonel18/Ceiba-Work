@@ -5,6 +5,7 @@ members = [
     "crates/integration",
     "crates/wiring",
     "crates/modules/identity",
+    "crates/modules/insights",
     "crates/modules/issues",
     "crates/modules/projects",
     "crates/modules/planning",
@@ -74,6 +75,7 @@ ceiba-github-api = { path = "crates/adapters/github-api" }
 ceiba-http = { path = "crates/adapters/http" }
 ceiba-integration = { path = "crates/integration" }
 ceiba-identity = { path = "crates/modules/identity" }
+ceiba-insights = { path = "crates/modules/insights" }
 ceiba-issues = { path = "crates/modules/issues" }
 ceiba-kernel = { path = "crates/kernel" }
 ceiba-mcp = { path = "crates/plugins/mcp" }

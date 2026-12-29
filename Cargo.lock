@@ -653,6 +653,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-insights"
+version = "0.1.0"
+dependencies = [
+ "ceiba-insights",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
 name = "ceiba-integration"
 version = "0.1.0"
 dependencies = [
