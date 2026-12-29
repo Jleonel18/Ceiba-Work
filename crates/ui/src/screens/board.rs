@@ -2,7 +2,7 @@
 //! each status is a column, as approved in `docs/mockups/proyecto-flujo.html`
 //! (D39). The issues on the board come with E4 and E5-4.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::app::Ticket;
 use crate::gateway::{
@@ -11,6 +11,7 @@ use crate::gateway::{
     StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
+use crate::screens::timeline::Progress;
 
 /// How many times the board is asked for again, a moment apart, while the
 /// server is still preparing it (`workflow_not_prepared`, D39).
@@ -272,6 +273,36 @@ pub enum BoardScope {
     All,
 }
 
+/// Which issues the backlog view shows by their epic (E6-4, D95).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum EpicFilter {
+    #[default]
+    All,
+    /// Only the children of this epic.
+    Epic(IssueId),
+    /// Only the issues without an epic.
+    Without,
+}
+
+impl EpicFilter {
+    /// Whether a row of the backlog view is seen with this choice.
+    pub(crate) fn lets_through(&self, issue: &BoardIssue) -> bool {
+        match self {
+            Self::All => true,
+            Self::Epic(epic) => issue.parent.as_ref() == Some(epic),
+            Self::Without => issue.parent.is_none(),
+        }
+    }
+}
+
+/// An epic of the panel of the backlog view and how many of its children
+/// are done (E6-4, D95).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpicSummary<'a> {
+    pub issue: &'a BoardIssue,
+    pub progress: Progress,
+}
+
 /// The active sprint of the project, as the board shows it (E6-2, D55).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveSprint {
@@ -358,6 +389,9 @@ pub struct Board {
     pub(crate) released: Option<(String, u8)>,
     /// The wait before that read.
     pub(crate) release_wait: Option<Ticket>,
+    /// The epic chosen in the backlog view (E6-4, D95). Read it with
+    /// [`Board::epic_filter`]: that epic may be gone.
+    pub(crate) epic: EpicFilter,
 }
 
 impl Board {
@@ -396,6 +430,7 @@ impl Board {
             issues_read: None,
             released: None,
             release_wait: None,
+            epic: EpicFilter::All,
         }
     }
 
@@ -743,17 +778,26 @@ impl Board {
     }
 
     /// Whether the backlog view lists the issue (E6-4, D57): stories, tasks
-    /// and bugs. Epics wait for their own panel, and a subtask is where its
-    /// parent is.
+    /// and bugs. Epics have their own panel (D95), and a subtask is where
+    /// its parent is.
     pub fn listed_in_backlog(issue: &BoardIssue) -> bool {
         !matches!(issue.issue_type, IssueType::Epic | IssueType::Subtask)
     }
 
-    /// The rows of a section of the backlog view (E6-4, D57): the stories,
+    /// The rows of a section of the backlog view that its epic lets through
+    /// (E6-4, D57, D95), in the order of the section.
+    pub fn backlog_issues(&self, sprint: Option<&str>) -> Vec<&BoardIssue> {
+        let mut rows = self.section_rows(sprint);
+        let epic = self.epic_filter();
+        rows.retain(|issue| epic.lets_through(issue));
+        rows
+    }
+
+    /// Every row of a section of the backlog view (E6-4, D57): the stories,
     /// tasks and bugs in `sprint`, or in none for the backlog, by rank and
     /// then by number, as the columns (D54). A row dropped whose order is
     /// on its way is drawn where it was dropped.
-    pub fn backlog_issues(&self, sprint: Option<&str>) -> Vec<&BoardIssue> {
+    fn section_rows(&self, sprint: Option<&str>) -> Vec<&BoardIssue> {
         let dropped = self.card_move.as_ref().filter(|dropped| dropped.in_backlog);
         let mut rows: Vec<&BoardIssue> = self
             .issues()
@@ -771,6 +815,55 @@ impl Board {
             rows.insert(at, issue);
         }
         rows
+    }
+
+    /// The epic chosen in the backlog view (E6-4, D95), or all of them once
+    /// the one chosen is no longer there.
+    pub fn epic_filter(&self) -> &EpicFilter {
+        match &self.epic {
+            EpicFilter::Epic(epic)
+                if self
+                    .issue(epic)
+                    .is_none_or(|issue| issue.issue_type != IssueType::Epic) =>
+            {
+                &EpicFilter::All
+            }
+            chosen => chosen,
+        }
+    }
+
+    /// The epics of the panel of the backlog view (E6-4, D95), by rank and
+    /// then by number. One that is done with nothing left to do below it is
+    /// left out, unless it is the one chosen.
+    pub fn epics(&self) -> Vec<EpicSummary<'_>> {
+        let mut progress: HashMap<&IssueId, Progress> = HashMap::new();
+        for issue in self.issues() {
+            if let Some(parent) = &issue.parent {
+                let progress = progress.entry(parent).or_default();
+                progress.total += 1;
+                progress.done += usize::from(self.is_done(issue));
+            }
+        }
+        let chosen = self.epic_filter();
+        let mut epics: Vec<EpicSummary<'_>> = self
+            .issues()
+            .iter()
+            .filter(|issue| issue.issue_type == IssueType::Epic)
+            .map(|issue| EpicSummary {
+                issue,
+                progress: progress.get(&issue.id).copied().unwrap_or_default(),
+            })
+            .filter(|epic| {
+                !self.is_done(epic.issue)
+                    || epic.progress.done < epic.progress.total
+                    || matches!(chosen, EpicFilter::Epic(chosen) if *chosen == epic.issue.id)
+            })
+            .collect();
+        epics.sort_by(|a, b| {
+            let (a, b) = (a.issue, b.issue);
+            a.rank.cmp(&b.rank).then(a.number.cmp(&b.number))
+        });
+        epics
     }
 
     /// Where a row dropped in the gap `gap` of its own section lands (E6-4,
@@ -826,7 +919,9 @@ impl Board {
         let Some(issue) = self.issue(&dropped.issue) else {
             return false;
         };
-        let rows = self.backlog_issues(issue.sprint.as_deref());
+        // Every row, whichever epic is chosen now: the server placed it
+        // right next to its neighbour.
+        let rows = self.section_rows(issue.sprint.as_deref());
         let Some(at) = rows.iter().position(|row| row.id == dropped.issue) else {
             return false;
         };

@@ -11,7 +11,7 @@ use crate::gateway::{
 };
 use crate::screens::account::Loadable;
 use crate::screens::ai::AiTab;
-use crate::screens::board::Board;
+use crate::screens::board::{Board, EpicSummary};
 use crate::screens::bulk::DrawnSelection;
 use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
@@ -651,6 +651,15 @@ impl ProjectPage {
             issues: self.board.backlog_issues(None),
         });
         Some(sections)
+    }
+
+    /// The epics of the panel of the backlog view (E6-4, D95); none until
+    /// its sections are read.
+    pub fn backlog_epics(&self) -> Vec<EpicSummary<'_>> {
+        if self.backlog_sections().is_none() {
+            return Vec::new();
+        }
+        self.board.epics()
     }
 
     /// Whether a row of the backlog view may be dragged (E6-4, D57): as a

@@ -40,7 +40,7 @@ use crate::gateway::{
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
 use crate::screens::bell::Bell;
-use crate::screens::board::{BoardScope, IssueAttachmentNotice, IssuePanelTab};
+use crate::screens::board::{BoardScope, EpicFilter, IssueAttachmentNotice, IssuePanelTab};
 use crate::screens::bulk::{BulkDialog, ChangeForm};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::csv::ImportError;
@@ -312,6 +312,8 @@ pub enum Msg {
         issue: IssueId,
         gap: usize,
     },
+    /// An epic, «Todas» or «Sin épica» in the backlog view (E6-4, D95).
+    BacklogEpicChosen(EpicFilter),
     /// «Subir» and «Bajar» of a row of the backlog view (E6-4, D57).
     BacklogMoveUpPressed(IssueId),
     BacklogMoveDownPressed(IssueId),
@@ -1494,6 +1496,12 @@ impl App {
             Msg::IssueStatusChosen(status) => self.move_issue(status),
             Msg::IssueMoved(ticket, answer) => self.issue_moved(ticket, answer),
             Msg::CardDropped { issue, to, gap } => self.drop_card(issue, to, gap),
+            Msg::BacklogEpicChosen(epic) => {
+                if let Some(board) = self.board_mut() {
+                    board.epic = epic;
+                }
+                Vec::new()
+            }
             Msg::BacklogRowDropped { issue, gap } => self.drop_backlog_row(issue, gap),
             Msg::BacklogMoveUpPressed(issue) => self.move_backlog_row(issue, false),
             Msg::BacklogMoveDownPressed(issue) => self.move_backlog_row(issue, true),

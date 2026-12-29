@@ -138,7 +138,7 @@ pub struct Bar {
 }
 
 /// How many of the children of an issue are done.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Progress {
     pub done: usize,
     pub total: usize,
