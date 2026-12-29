@@ -1,4 +1,4 @@
-//! Step definitions of the scenarios of the workflow module (E5-1).
+//! Step definitions of the scenarios of the workflow module (E5-1, E5-5).
 
 use ceiba_kernel::{Clock as _, IdGenerator, Language, Timestamp};
 use ceiba_workflow::application::ports::{
@@ -9,8 +9,8 @@ use ceiba_workflow::application::{
     RemovalOutcome, ResumeStatusRemoval, ResumeStatusRemovalError, ViewWorkflow, WorkflowChange,
 };
 use ceiba_workflow::domain::{
-    AccountId, BoardMode, Change, ProjectId, RetirementMark, StatusCategory, StatusId, Workflow,
-    WorkflowEvent, WorkflowTemplate,
+    AccountId, BoardMode, Change, ColumnLayout, ProjectId, RetirementMark, StatusCategory,
+    StatusId, Workflow, WorkflowEvent, WorkflowTemplate,
 };
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
@@ -291,9 +291,28 @@ async fn board_columns(world: &mut WorkflowWorld, key: String, list: String) {
         .map(|column| column.name.as_str().to_owned())
         .collect();
     assert_eq!(columns, quoted(&list));
-    // One column per status, holding that status.
-    for (column, status) in board.columns.iter().zip(workflow.statuses()) {
-        assert_eq!(column.statuses, [status.id()]);
+    // Every status, in order, in one column.
+    let held: Vec<StatusId> = board
+        .columns
+        .iter()
+        .flat_map(|column| column.statuses.clone())
+        .collect();
+    let all: Vec<StatusId> = workflow.statuses().iter().map(|one| one.id()).collect();
+    assert_eq!(held, all);
+    // Until someone configures the columns, there is one per status.
+    let configured = world
+        .events
+        .published()
+        .iter()
+        .any(|event| event.name() == "BoardColumnsConfigured");
+    if !configured {
+        assert!(
+            board
+                .columns
+                .iter()
+                .all(|column| column.statuses.len() == 1),
+            "{board:?}"
+        );
     }
 }
 
@@ -638,6 +657,7 @@ async fn no_change_event(world: &mut WorkflowWorld, key: String) {
         .events
         .published()
         .into_iter()
+        .skip(world.events_before)
         .filter(|event| {
             event.project_id() == project && !matches!(event, WorkflowEvent::WorkflowCreated { .. })
         })
@@ -1074,4 +1094,197 @@ async fn reaction_cancels_first(world: &mut WorkflowWorld, _name: String, userna
     // status back.
     let actor = account(world, &username);
     world.workflows.cancel_after_next_save(actor);
+}
+
+// The columns of the board (E5-5)
+
+/// The layout of a table of columns: an empty name is no name, and quotes
+/// keep the spaces at the sides.
+async fn layout_of_table(world: &WorkflowWorld, key: &str, step: &Step) -> Vec<ColumnLayout> {
+    let mut columns = Vec::new();
+    for row in step.table.as_ref().expect("a table").rows.iter().skip(1) {
+        let mut statuses = Vec::new();
+        for name in row[1].split(',') {
+            statuses.push(status_named(world, key, name.trim()).await);
+        }
+        let name = row[0].trim_matches('"');
+        columns.push(ColumnLayout {
+            name: (!name.is_empty()).then(|| name.to_owned()),
+            statuses,
+        });
+    }
+    columns
+}
+
+/// The columns as they are now.
+async fn current_layout(world: &WorkflowWorld, key: &str) -> Vec<ColumnLayout> {
+    let workflow = stored(world, key).await;
+    workflow
+        .board()
+        .columns
+        .into_iter()
+        .zip(workflow.column_runs())
+        .map(|(column, run)| ColumnLayout {
+            name: run.name.as_ref().map(|name| name.as_str().to_owned()),
+            statuses: column.statuses,
+        })
+        .collect()
+}
+
+/// The columns as they are, with the columns of `statuses` made into one.
+async fn joined(
+    world: &WorkflowWorld,
+    key: &str,
+    statuses: [&str; 2],
+    name: &str,
+) -> Vec<ColumnLayout> {
+    let first = status_named(world, key, statuses[0]).await;
+    let second = status_named(world, key, statuses[1]).await;
+    let mut layout = current_layout(world, key).await;
+    layout.retain(|column| column.statuses != [second]);
+    for column in &mut layout {
+        if column.statuses == [first] {
+            column.statuses.push(second);
+            column.name = Some(name.to_owned());
+        }
+    }
+    layout
+}
+
+async fn configures(
+    world: &mut WorkflowWorld,
+    username: &str,
+    key: &str,
+    columns: Vec<ColumnLayout>,
+) {
+    world.events_before = world.events.published().len();
+    let change = WorkflowChange::ConfigureColumns { columns };
+    world.changed = Some(configure(world, username, key, change).await);
+}
+
+#[when(regex = r#"^"([^"]+)" configura así las columnas del proyecto "([^"]+)":$"#)]
+async fn configures_table(world: &mut WorkflowWorld, username: String, key: String, step: &Step) {
+    let columns = layout_of_table(world, &key, step).await;
+    configures(world, &username, &key, columns).await;
+}
+
+#[given(
+    regex = r#"^que "([^"]+)" juntó en el proyecto "([^"]+)" los estados "([^"]+)" y "([^"]+)" en la columna "([^"]+)"$"#
+)]
+async fn had_joined(
+    world: &mut WorkflowWorld,
+    username: String,
+    key: String,
+    first: String,
+    second: String,
+    name: String,
+) {
+    let columns = joined(world, &key, [&first, &second], &name).await;
+    let change = WorkflowChange::ConfigureColumns { columns };
+    configure(world, &username, &key, change).await.unwrap();
+    world.events_before = world.events.published().len();
+}
+
+#[when(
+    regex = r#"^"([^"]+)" configura las columnas del proyecto "([^"]+)" juntando "([^"]+)" y "([^"]+)"$"#
+)]
+async fn joins(
+    world: &mut WorkflowWorld,
+    username: String,
+    key: String,
+    first: String,
+    second: String,
+) {
+    let columns = joined(world, &key, [&first, &second], "Juntas").await;
+    configures(world, &username, &key, columns).await;
+}
+
+#[when(
+    regex = r#"^"([^"]+)" configura las columnas del proyecto "([^"]+)" (sin el estado "[^"]+"|con el estado "[^"]+" dos veces|con una columna vacía|como ya estaban)$"#
+)]
+async fn configures_wrongly(
+    world: &mut WorkflowWorld,
+    username: String,
+    key: String,
+    case: String,
+) {
+    let mut columns = current_layout(world, &key).await;
+    let named = quoted(&case);
+    if let Some(name) = named.first() {
+        let status = status_named(world, &key, name).await;
+        if case.starts_with("sin") {
+            columns.retain(|column| column.statuses != [status]);
+        } else {
+            columns.push(ColumnLayout {
+                name: None,
+                statuses: vec![status],
+            });
+        }
+    } else if case == "con una columna vacía" {
+        columns.push(ColumnLayout {
+            name: None,
+            statuses: Vec::new(),
+        });
+    }
+    configures(world, &username, &key, columns).await;
+}
+
+#[then(regex = r#"^el tablero del proyecto "([^"]+)" tiene estas columnas:$"#)]
+async fn has_columns(world: &mut WorkflowWorld, key: String, step: &Step) {
+    let workflow = stored(world, &key).await;
+    let expected: Vec<(String, Vec<String>)> = step
+        .table
+        .as_ref()
+        .expect("a table")
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| {
+            let statuses = row[1].split(',').map(|name| name.trim().to_owned());
+            (row[0].clone(), statuses.collect())
+        })
+        .collect();
+    let actual: Vec<(String, Vec<String>)> = workflow
+        .board()
+        .columns
+        .iter()
+        .map(|column| {
+            let statuses = column
+                .statuses
+                .iter()
+                .map(|id| workflow.status(*id).unwrap().name().as_str().to_owned());
+            (column.name.as_str().to_owned(), statuses.collect())
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[then(regex = r#"^los estados del proyecto "([^"]+)" están en este orden: (.+)$"#)]
+async fn in_this_order(world: &mut WorkflowWorld, key: String, list: String) {
+    assert_eq!(names(&stored(world, &key).await), quoted(&list));
+}
+
+#[then(
+    regex = r#"^se emite el evento "BoardColumnsConfigured" del proyecto "([^"]+)" por "([^"]+)"$"#
+)]
+async fn columns_configured(world: &mut WorkflowWorld, key: String, username: String) {
+    let event = event_by(world, "BoardColumnsConfigured", &key, &username);
+    let WorkflowEvent::BoardColumnsConfigured { columns, .. } = event else {
+        panic!("expected BoardColumnsConfigured: {event:?}");
+    };
+    let told: Vec<ColumnLayout> = columns
+        .into_iter()
+        .map(|column| ColumnLayout {
+            name: column.name.map(|name| name.as_str().to_owned()),
+            statuses: column.statuses,
+        })
+        .collect();
+    assert_eq!(told, current_layout(world, &key).await);
+}
+
+#[given(expr = "que el estado {string} del proyecto {string} tiene tareas")]
+async fn status_has_issues(world: &mut WorkflowWorld, name: String, key: String) {
+    let status = status_named(world, &key, &name).await;
+    let project = project_id(world, &key);
+    world.issues.add_issue(project, status);
 }

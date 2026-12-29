@@ -7,8 +7,8 @@ use super::ports::{
 };
 use super::removal::{RemovalOutcome, ResumeStatusRemoval, ResumeStatusRemovalError};
 use crate::domain::{
-    AccountId, Change, OrganizationId, ProjectId, RetirementMark, StatusCategory, StatusId,
-    Workflow, WorkflowEvent, WorkflowViolation,
+    AccountId, Change, ColumnLayout, OrganizationId, ProjectId, RetirementMark, StatusCategory,
+    StatusId, Workflow, WorkflowEvent, WorkflowViolation,
 };
 
 /// A change of the workflow an admin of the project asks for (E5-1).
@@ -29,6 +29,10 @@ pub enum WorkflowChange {
     /// Every status, in the new order.
     Reorder {
         order: Vec<StatusId>,
+    },
+    /// Every column of the board, from left to right (E5-5).
+    ConfigureColumns {
+        columns: Vec<ColumnLayout>,
     },
     RemoveStatus {
         status: StatusId,
@@ -82,8 +86,9 @@ impl From<WorkflowViolation> for ConfigureWorkflowError {
 }
 
 /// Use case: an admin of the project changes its workflow (E5-1): adds,
-/// renames, regroups, reorders or removes statuses, or chooses the default
-/// done status. Returns the workflow as it was saved.
+/// renames, regroups, reorders or removes statuses, chooses the default done
+/// status or groups the statuses into the columns of the board (E5-5).
+/// Returns the workflow as it was saved.
 ///
 /// Removing a status has three steps (D42): it is saved as retiring, the
 /// issues module decides whether it can go, and it leaves the workflow or
@@ -160,6 +165,9 @@ where
                 workflow.change_category(status, category, context)
             }
             WorkflowChange::Reorder { order } => workflow.reorder(&order, context),
+            WorkflowChange::ConfigureColumns { columns } => {
+                workflow.configure_columns(&columns, context)
+            }
             WorkflowChange::SetDefaultDone { status } => workflow.set_default_done(status, context),
         }?;
         self.save(&workflow, event).await?;

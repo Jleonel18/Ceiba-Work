@@ -36,6 +36,9 @@ pub struct WorkflowWorld {
     pub ids: UuidV7Generator<SystemClock>,
     /// The organization every project of the scenarios belongs to.
     pub organization: OrganizationId,
+    /// How many events were published before the change of the columns the
+    /// scenario is about.
+    pub events_before: usize,
     /// The accounts of the scenario, by username.
     pub accounts: HashMap<String, AccountId>,
     /// The projects of the scenario, by key, with the notice their creation
@@ -77,6 +80,7 @@ impl Default for WorkflowWorld {
             clock,
             organization: OrganizationId::new(ceiba_kernel::IdGenerator::generate(&ids)),
             ids,
+            events_before: 0,
             accounts: HashMap::new(),
             projects: HashMap::new(),
             viewed: None,
@@ -128,6 +132,15 @@ impl Rejection {
             "el estado ya tiene ese nombre" => Self::Violation(V::SameName),
             "el estado ya está en ese grupo" => Self::Violation(V::SameCategory),
             "los estados ya están en ese orden" => Self::Violation(V::SameOrder),
+            "ese orden parte una columna" => Self::Violation(V::SplitColumn),
+            "el nombre de la columna está vacío" => {
+                Self::Violation(V::ColumnName(StatusNameViolation::Empty))
+            }
+            "el nombre de la columna tiene más de 40 caracteres" => {
+                Self::Violation(V::ColumnName(StatusNameViolation::TooLong))
+            }
+            "una columna se quedaría sin estados" => Self::Violation(V::EmptyColumn),
+            "las columnas ya están así" => Self::Violation(V::SameColumns),
             "el grupo por hacer se quedaría sin estados" => {
                 Self::Violation(V::CategoryLeftEmpty(StatusCategory::ToDo))
             }

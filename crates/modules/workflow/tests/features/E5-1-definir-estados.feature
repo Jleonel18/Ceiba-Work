@@ -14,9 +14,9 @@ Característica: Definir los estados del flujo
   solo tiene el admin del proyecto; verlo pide `ViewProject`. El permiso se
   pregunta a `projects` con `CheckProjectPermission` (D26).
 
-  Mientras no exista E5-5, el tablero tiene una columna por estado, en el
-  orden de los estados. Que no se borre un estado con tareas llega con el
-  módulo `issues` (E4-1).
+  Mientras no se configuren sus columnas (E5-5), el tablero tiene una columna
+  por estado, en el orden de los estados. Que no se borre un estado con
+  tareas llega con el módulo `issues` (E4-1).
 
   Antecedentes:
     Dado que "marta" creó el proyecto "APP" con la plantilla Scrum en español
