@@ -3,7 +3,7 @@ use ceiba_kernel::{Id, Timestamp};
 use super::access_token::{AccessLevel, AccessTokenId};
 use super::account::{AccountId, Username};
 use super::known_device::KnownDeviceId;
-use super::organization::{OrganizationId, OrganizationName};
+use super::organization::{OrganizationId, OrganizationName, OrganizationRole};
 use super::password_reset::PasswordResetId;
 use super::session::SessionId;
 
@@ -59,6 +59,16 @@ pub enum IdentityEvent {
         organization_id: OrganizationId,
         account_id: AccountId,
         readmitted_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// The Owner or an Admin appointed an admin or removed one (E18-4).
+    OrganizationRoleChanged {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        /// The role the member has from then on.
+        role: OrganizationRole,
+        changed_by: AccountId,
         occurred_at: Timestamp,
     },
     /// Carries neither the password nor its hash: an event is kept forever
@@ -161,6 +171,7 @@ impl IdentityEvent {
             Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
             Self::MemberExpelled { .. } => "MemberExpelled",
             Self::MemberReadmitted { .. } => "MemberReadmitted",
+            Self::OrganizationRoleChanged { .. } => "OrganizationRoleChanged",
             Self::PasswordChanged { .. } => "PasswordChanged",
             Self::PasswordResetIssued { .. } => "PasswordResetIssued",
             Self::PasswordResetCompleted { .. } => "PasswordResetCompleted",
@@ -183,6 +194,7 @@ impl IdentityEvent {
             | Self::MemberJoinedOrganization { event_id, .. }
             | Self::MemberExpelled { event_id, .. }
             | Self::MemberReadmitted { event_id, .. }
+            | Self::OrganizationRoleChanged { event_id, .. }
             | Self::PasswordChanged { event_id, .. }
             | Self::PasswordResetIssued { event_id, .. }
             | Self::PasswordResetCompleted { event_id, .. }
@@ -205,6 +217,7 @@ impl IdentityEvent {
             | Self::MemberJoinedOrganization { account_id, .. }
             | Self::MemberExpelled { account_id, .. }
             | Self::MemberReadmitted { account_id, .. }
+            | Self::OrganizationRoleChanged { account_id, .. }
             | Self::PasswordChanged { account_id, .. }
             | Self::PasswordResetIssued { account_id, .. }
             | Self::PasswordResetCompleted { account_id, .. }
@@ -226,6 +239,7 @@ impl IdentityEvent {
             | Self::MemberJoinedOrganization { occurred_at, .. }
             | Self::MemberExpelled { occurred_at, .. }
             | Self::MemberReadmitted { occurred_at, .. }
+            | Self::OrganizationRoleChanged { occurred_at, .. }
             | Self::PasswordChanged { occurred_at, .. }
             | Self::PasswordResetIssued { occurred_at, .. }
             | Self::PasswordResetCompleted { occurred_at, .. }
@@ -255,6 +269,9 @@ impl IdentityEvent {
                 organization_id, ..
             }
             | Self::MemberReadmitted {
+                organization_id, ..
+            }
+            | Self::OrganizationRoleChanged {
                 organization_id, ..
             }
             | Self::PasswordResetIssued {

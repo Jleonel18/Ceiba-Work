@@ -1105,6 +1105,36 @@ async fn organization_simultaneous_saves_of_one_member_by_one_actor_save_exactly
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn organization_admins_removing_each_other_at_once_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::admins_removing_each_other_at_once_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_appointing_and_expelling_one_member_at_once_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::appointing_and_expelling_one_member_at_once_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_stepping_down_while_being_expelled_saves_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::stepping_down_while_being_expelled_saves_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reset_a_code_issued_by_someone_who_changed_is_not_stored() {
     let database = TestDatabase::create().await;
     reset_contract::a_code_issued_by_someone_who_changed_is_not_stored(

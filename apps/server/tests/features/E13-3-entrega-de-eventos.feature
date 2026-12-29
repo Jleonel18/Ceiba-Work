@@ -205,3 +205,23 @@ Característica: Entregar los eventos de un módulo a otro sin perderlos
     Y "ana" expulsa a "marta" de "Acme"
     Y se hacen 3 pasadas de entrega seguidas
     Entonces "marta" no es miembro del proyecto "APP"
+
+  # --- Nombrar y quitar admins no cambia quién puede trabajar (E18-4, D101) ---
+
+  @E18-4
+  Escenario: Cambiar el rol en la organización no toca los proyectos ni sus papeles
+    Cuando "ana" nombra admin a "luis" en "Acme"
+    Y "ana" nombra admin a "marta" en "Acme"
+    Y "ana" quita como admin a "marta" en "Acme"
+    Entonces no queda ningún evento pendiente para "projects.organization-standing"
+    Cuando se entregan los eventos pendientes
+    Entonces "marta" es admin del proyecto "APP"
+    Y "luis" sigue siendo miembro del proyecto "APP", no admin
+
+  @E18-4
+  Escenario: Una expulsión posterior a un cambio de rol llega igual a projects
+    Cuando "ana" nombra admin a "luis" en "Acme"
+    Y "ana" expulsa a "luis" de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y la copia de projects dice que "luis" no puede trabajar en "Acme"

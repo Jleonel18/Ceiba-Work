@@ -5,13 +5,13 @@ use std::sync::atomic::Ordering;
 
 use ceiba_identity::application::ports::AccountRepository;
 use ceiba_identity::application::{
-    ChangePassword, ChangePasswordCommand, ExpelMember, FoundOrganization,
+    ChangeOrganizationRole, ChangePassword, ChangePasswordCommand, ExpelMember, FoundOrganization,
     FoundOrganizationCommand, LogIn, LogInCommand, ReadmitMember, RegisterWithTeamCode,
     RegisterWithTeamCodeCommand,
 };
 use ceiba_identity::domain::{
     AccountId as IdentityAccountId, IdentityEvent, LoginThrottlePolicy, OrganizationId,
-    SessionPolicy, Username,
+    OrganizationRole, SessionPolicy, Username,
 };
 use ceiba_kernel::{
     Clock, DeliverPendingEvents, EventHandler, EventInbox, Id, IdGenerator, Language, Subscription,
@@ -499,6 +499,61 @@ async fn many_pending(world: &mut ServerWorld, count: usize, _subscriber: String
 }
 
 // --- When ---
+
+async fn change_organization_role(
+    world: &ServerWorld,
+    actor: &str,
+    member: &str,
+    role: OrganizationRole,
+) {
+    let actor = identity_account(world, actor).await;
+    let organizations = world.accounts.organizations();
+    ChangeOrganizationRole::new(
+        &world.accounts,
+        &organizations,
+        &DiscardedEvents,
+        &world.clock,
+        &ids(world),
+    )
+    .execute(actor, organization(world), member, role)
+    .await
+    .unwrap();
+}
+
+#[when(expr = "{string} nombra admin a {string} en {string}")]
+async fn appoints_admin(
+    world: &mut ServerWorld,
+    actor: String,
+    member: String,
+    _organization: String,
+) {
+    change_organization_role(world, &actor, &member, OrganizationRole::Admin).await;
+}
+
+#[when(expr = "{string} quita como admin a {string} en {string}")]
+async fn removes_admin(
+    world: &mut ServerWorld,
+    actor: String,
+    member: String,
+    _organization: String,
+) {
+    change_organization_role(world, &actor, &member, OrganizationRole::Member).await;
+}
+
+#[then(expr = "{string} sigue siendo miembro del proyecto {string}, no admin")]
+async fn is_still_a_project_member(world: &mut ServerWorld, username: String, key: String) {
+    let project = project(world, &key).await;
+    let membership = world
+        .projects
+        .find_membership(project.id(), account(world, &username).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        membership.map(|membership| membership.role()),
+        Some(Role::Member),
+        "{username} is not a plain member of {key}"
+    );
+}
 
 #[when(expr = "{string} expulsa a {string} de {string}")]
 async fn expels(world: &mut ServerWorld, actor: String, member: String, _organization: String) {

@@ -80,6 +80,8 @@ pub enum OrganizationAction {
     IssuePasswordReset,
     /// Expel a member and readmit them, and see who is expelled (E1-7).
     ExpelMembers,
+    /// Appoint and remove admins (E18-4).
+    ManageAdmins,
     /// Replace the team code with a new one, so the previous one no longer
     /// admits anybody (E1-8).
     RegenerateTeamCode,
@@ -105,8 +107,9 @@ impl OrganizationRole {
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
-            ConfigureAi, CreateProjects, ExpelMembers, IssuePasswordReset, ManagePlugins,
-            RegenerateTeamCode, UseProjects, ViewMemberEmails, ViewMembers, ViewTeamCode,
+            ConfigureAi, CreateProjects, ExpelMembers, IssuePasswordReset, ManageAdmins,
+            ManagePlugins, RegenerateTeamCode, UseProjects, ViewMemberEmails, ViewMembers,
+            ViewTeamCode,
         };
         match self {
             Self::Owner => true,
@@ -118,6 +121,7 @@ impl OrganizationRole {
                     | RegenerateTeamCode
                     | IssuePasswordReset
                     | ExpelMembers
+                    | ManageAdmins
                     | CreateProjects
                     | UseProjects
                     | ManagePlugins
@@ -158,6 +162,18 @@ pub enum ExpelViolation {
     /// Nobody expels themselves.
     OwnAccount,
     AlreadyExpelled,
+}
+
+/// Why the role of a member was not changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeRoleViolation {
+    /// The Owner's role only changes by transferring the ownership (E18-5).
+    IsOwner,
+    /// Nobody becomes the Owner by a change of role (E18-5).
+    OwnerByTransfer,
+    /// An expelled member is readmitted first.
+    Expelled,
+    SameRole,
 }
 
 /// Why a member was not readmitted.
@@ -461,6 +477,41 @@ impl OrganizationMember {
             organization_id: self.organization_id,
             account_id: self.account_id,
             readmitted_by,
+            occurred_at: now,
+        })
+    }
+
+    /// Appoints the member an Admin or removes it as one (E18-4).
+    /// `changed_by` is who does it, possibly the member itself; whether
+    /// they may is the use case's to check. The admission does not change:
+    /// what was granted to the member elsewhere still counts (D25).
+    pub fn change_role(
+        &mut self,
+        event_id: Id,
+        role: OrganizationRole,
+        changed_by: AccountId,
+        now: Timestamp,
+    ) -> Result<IdentityEvent, ChangeRoleViolation> {
+        if self.role == OrganizationRole::Owner {
+            return Err(ChangeRoleViolation::IsOwner);
+        }
+        if role == OrganizationRole::Owner {
+            return Err(ChangeRoleViolation::OwnerByTransfer);
+        }
+        if self.is_expelled() {
+            return Err(ChangeRoleViolation::Expelled);
+        }
+        if role == self.role {
+            return Err(ChangeRoleViolation::SameRole);
+        }
+        self.role = role;
+        self.changed(now);
+        Ok(IdentityEvent::OrganizationRoleChanged {
+            event_id,
+            organization_id: self.organization_id,
+            account_id: self.account_id,
+            role,
+            changed_by,
             occurred_at: now,
         })
     }
@@ -909,6 +960,97 @@ mod tests {
         assert_eq!(member.admission_revision(), before.admission_revision());
         assert_eq!(member.role(), before.role());
         assert_eq!(member.updated_at(), now);
+    }
+
+    /// A member of a new organization, and its owner.
+    fn member_and_owner() -> (OrganizationMember, AccountId) {
+        let (organization, owner, _) = founded();
+        let (member, _) = organization
+            .admit_with_code(
+                organization.team_code(),
+                AccountId::new(new_id()),
+                new_id(),
+                at("2026-11-11T10:00:00Z"),
+            )
+            .unwrap();
+        (member, owner.account_id())
+    }
+
+    #[test]
+    fn a_member_is_appointed_admin_and_removed_keeping_its_admission() {
+        let (mut member, owner) = member_and_owner();
+        let now = at("2026-11-12T10:00:00Z");
+        let event_id = new_id();
+
+        let event = member
+            .change_role(event_id, OrganizationRole::Admin, owner, now)
+            .unwrap();
+
+        assert_eq!(member.role(), OrganizationRole::Admin);
+        assert_eq!(member.revision(), 2);
+        assert_eq!(member.admission_revision(), 1);
+        assert_eq!(member.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::OrganizationRoleChanged {
+                event_id,
+                organization_id: member.organization_id(),
+                account_id: member.account_id(),
+                role: OrganizationRole::Admin,
+                changed_by: owner,
+                occurred_at: now,
+            }
+        );
+        let own = member.account_id();
+        member
+            .change_role(new_id(), OrganizationRole::Member, own, now)
+            .unwrap();
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.admission_revision(), 1);
+    }
+
+    #[test]
+    fn a_refused_change_of_role_changes_nothing() {
+        let now = at("2026-11-12T10:00:00Z");
+        let (_, mut owner, _) = founded();
+        let actor = owner.account_id();
+        for role in [
+            OrganizationRole::Owner,
+            OrganizationRole::Admin,
+            OrganizationRole::Member,
+        ] {
+            let before = owner.clone();
+            assert_eq!(
+                owner.change_role(new_id(), role, actor, now),
+                Err(ChangeRoleViolation::IsOwner)
+            );
+            assert_eq!(owner, before);
+        }
+
+        let (mut member, actor) = member_and_owner();
+        let before = member.clone();
+        assert_eq!(
+            member.change_role(new_id(), OrganizationRole::Owner, actor, now),
+            Err(ChangeRoleViolation::OwnerByTransfer)
+        );
+        assert_eq!(
+            member.change_role(new_id(), OrganizationRole::Member, actor, now),
+            Err(ChangeRoleViolation::SameRole)
+        );
+        assert_eq!(member, before);
+
+        member.expel(new_id(), actor, now).unwrap();
+        let before = member.clone();
+        assert_eq!(
+            member.change_role(new_id(), OrganizationRole::Owner, actor, now),
+            Err(ChangeRoleViolation::OwnerByTransfer)
+        );
+        // Expelled comes before the role it already has.
+        assert_eq!(
+            member.change_role(new_id(), OrganizationRole::Member, actor, now),
+            Err(ChangeRoleViolation::Expelled)
+        );
+        assert_eq!(member, before);
     }
 
     #[test]

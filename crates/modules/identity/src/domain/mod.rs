@@ -23,8 +23,9 @@ pub use events::IdentityEvent;
 pub use known_device::{KnownDevice, KnownDeviceId};
 pub use login_attempts::{AttemptCounter, AttemptDecision, LoginAttempts, LoginThrottlePolicy};
 pub use organization::{
-    ExpelViolation, Organization, OrganizationAction, OrganizationId, OrganizationMember,
-    OrganizationName, OrganizationNameViolation, OrganizationRole, ReadmitViolation, WrongTeamCode,
+    ChangeRoleViolation, ExpelViolation, Organization, OrganizationAction, OrganizationId,
+    OrganizationMember, OrganizationName, OrganizationNameViolation, OrganizationRole,
+    ReadmitViolation, WrongTeamCode,
 };
 pub use password::{Password, PasswordHash, PasswordPolicyViolation};
 pub use password_reset::{PasswordReset, PasswordResetId};

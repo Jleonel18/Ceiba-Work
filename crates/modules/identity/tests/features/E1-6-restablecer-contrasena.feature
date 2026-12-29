@@ -196,6 +196,54 @@ Característica: Restablecer la contraseña de un miembro
     Y no se guarda ningún código para restablecer la contraseña de "luis"
     Y no se emite el evento "PasswordResetIssued"
 
+  # El código solo sirve mientras quien lo generó pueda seguir generándolos en
+  # una organización de la persona (D101).
+
+  @E18-4
+  Escenario: El código de quien dejó de ser admin no sirve
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Y que "marta" generó un código para restablecer la contraseña de "luis"
+    Y que "ana" quitó como admin a "marta"
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+    Y "luis" puede iniciar sesión con la contraseña "Clave-de-Prueba"
+
+  @E18-4
+  Escenario: El código de quien fue expulsado no sirve
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Y que "marta" generó un código para restablecer la contraseña de "luis"
+    Y que "ana" expulsó a "marta"
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+
+  @E18-4
+  Escenario: El código de quien tiene la cuenta desactivada no sirve
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Y que "marta" generó un código para restablecer la contraseña de "luis"
+    Y que la cuenta "marta" está desactivada
+    Cuando "luis" intenta usar el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces el código se rechaza porque no sirve
+
+  @E18-4
+  Escenario: Si quien generó el código vuelve a ser admin, el código vuelve a servir
+    Dado que "marta" ya se registró con el código del equipo "K7QM-2XRD-9TFA"
+    Y que "marta" es admin de la organización
+    Y que "marta" generó un código para restablecer la contraseña de "luis"
+    Y que "ana" quitó como admin a "marta"
+    Y que "ana" nombró admin a "marta"
+    Cuando "luis" usa el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces "luis" puede iniciar sesión con la contraseña "Clave-Nueva-1"
+
+  @E18-4
+  Escenario: Expulsar a quien va a usar el código no lo invalida
+    Dado que "ana" generó un código para restablecer la contraseña de "luis"
+    Y que "ana" expulsó a "luis"
+    Cuando "luis" usa el código para elegir la contraseña "Clave-Nueva-1"
+    Entonces "luis" puede iniciar sesión con la contraseña "Clave-Nueva-1"
+
   # Limpieza (D67)
 
   Escenario: Los códigos usados o vencidos hace 90 días se olvidan del almacenamiento

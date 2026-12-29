@@ -18,7 +18,7 @@ pub(crate) fn role_to_text(role: OrganizationRole) -> &'static str {
     }
 }
 
-fn role_from_text(text: &str) -> Result<OrganizationRole, StorageError> {
+pub(crate) fn role_from_text(text: &str) -> Result<OrganizationRole, StorageError> {
     match text {
         "owner" => Ok(OrganizationRole::Owner),
         "admin" => Ok(OrganizationRole::Admin),

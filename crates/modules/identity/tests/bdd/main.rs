@@ -79,6 +79,11 @@ pub struct IdentityWorld {
     /// Result of the last attempt to expel or to readmit a member (E1-7).
     pub expulsion: Option<Result<(), ceiba_identity::application::ExpelMemberError>>,
     pub readmission: Option<Result<(), ceiba_identity::application::ReadmitMemberError>>,
+    /// Result of the last attempt to change a role (E18-4).
+    pub role_change: Option<Result<(), ceiba_identity::application::ChangeOrganizationRoleError>>,
+    /// Results of two changes of role attempted at the same time.
+    pub simultaneous_role_changes:
+        Vec<Result<(), ceiba_identity::application::ChangeOrganizationRoleError>>,
     /// Results of two expulsions attempted at the same time.
     pub simultaneous_expulsions: Vec<Result<(), ceiba_identity::application::ExpelMemberError>>,
     /// Results of the password changes attempted at the same time.

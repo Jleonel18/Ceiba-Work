@@ -21,6 +21,7 @@ use serde_json::json;
 
 use crate::error::issue_storage_error;
 use crate::issue_row::type_to_text;
+use crate::organization_row::role_to_text as organization_role_to_text;
 use crate::project_row::{role_to_text, template_to_text};
 use crate::workflow_row::{board_mode_to_text, category_to_text, workflow_template_to_text};
 
@@ -97,6 +98,19 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "organization_id": organization_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
             "readmitted_by": readmitted_by.as_id().to_string(),
+        }),
+        IdentityEvent::OrganizationRoleChanged {
+            organization_id,
+            account_id,
+            role,
+            changed_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "role": organization_role_to_text(*role),
+            "changed_by": changed_by.as_id().to_string(),
         }),
         // Never the password nor its hash.
         IdentityEvent::PasswordChanged {

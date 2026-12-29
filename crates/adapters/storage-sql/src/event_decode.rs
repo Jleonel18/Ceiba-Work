@@ -21,6 +21,7 @@ use ceiba_workflow::domain::{
 use serde_json::Value;
 
 use crate::error::delivery_error;
+use crate::organization_row::role_from_text as organization_role_from_text;
 use crate::project_row::{role_from_text, template_from_text};
 
 /// The values of one row of `change_event`, as read.
@@ -88,6 +89,21 @@ pub(crate) fn decode_identity_event(
             readmitted_by: account("readmitted_by")?,
             occurred_at,
         },
+        "OrganizationRoleChanged" => {
+            let role = payload
+                .get("role")
+                .and_then(Value::as_str)
+                .and_then(|text| organization_role_from_text(text).ok())
+                .ok_or_else(|| malformed(stored, "field \"role\" is not a role".to_owned()))?;
+            IdentityEvent::OrganizationRoleChanged {
+                event_id,
+                organization_id: organization()?,
+                account_id: account("account_id")?,
+                role,
+                changed_by: account("changed_by")?,
+                occurred_at,
+            }
+        }
         other => {
             return Err(delivery_error(format!(
                 "event {}: kind {other:?} cannot be delivered",
@@ -700,6 +716,23 @@ mod tests {
             readmitted_by: account(),
             occurred_at: now(),
         });
+    }
+
+    #[test]
+    fn a_role_changed_event_survives_the_row() {
+        for role in [
+            ceiba_identity::domain::OrganizationRole::Admin,
+            ceiba_identity::domain::OrganizationRole::Member,
+        ] {
+            round_trip(IdentityEvent::OrganizationRoleChanged {
+                event_id: new_id(),
+                organization_id: OrganizationId::new(new_id()),
+                account_id: account(),
+                role,
+                changed_by: account(),
+                occurred_at: now(),
+            });
+        }
     }
 
     fn stored(kind: &str, payload: &str) -> StoredEvent {
