@@ -385,6 +385,19 @@ pub(crate) fn workflow_event_row(event: &WorkflowEvent) -> EventRow {
         WorkflowEvent::StatusesReordered { order, .. } => json!({
             "order": order.iter().map(|id| id.as_id().to_string()).collect::<Vec<_>>(),
         }),
+        WorkflowEvent::BoardColumnsConfigured { columns, .. } => json!({
+            "columns": columns
+                .iter()
+                .map(|column| json!({
+                    "name": column.name.as_ref().map(|name| name.as_str()),
+                    "statuses": column
+                        .statuses
+                        .iter()
+                        .map(|id| id.as_id().to_string())
+                        .collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>(),
+        }),
         WorkflowEvent::StatusRetiring {
             status_id,
             name,

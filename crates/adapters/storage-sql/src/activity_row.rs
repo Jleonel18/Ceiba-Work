@@ -29,7 +29,7 @@ pub(crate) const ACTIVITY_KINDS: &str = r#"[
 /// The kinds of event the reports count (E10-1, D97), as a JSON array.
 pub(crate) const REPORT_KINDS: &str = r#"[
     "WorkflowCreated", "StatusAdded", "StatusRenamed", "StatusCategoryChanged",
-    "StatusesReordered", "StatusRemoved",
+    "StatusesReordered", "BoardColumnsConfigured", "StatusRemoved",
     "IssueCreated", "IssueTransitioned", "IssueFieldChanged", "IssueDeleted",
     "SprintStarted", "SprintEdited", "SprintClosed"
 ]"#;
@@ -311,6 +311,18 @@ pub(crate) fn change_from_columns(
                     .ok_or_else(|| payload.invalid("order"))
             });
             Change::StatusesReordered(order.collect::<Result<_, _>>()?)
+        }
+        // Configuring the columns may order the statuses too (D98).
+        "BoardColumnsConfigured" => {
+            let mut order = Vec::new();
+            for column in payload.list("columns")? {
+                let statuses = column.get("statuses").and_then(Value::as_array);
+                for status in statuses.ok_or_else(|| payload.invalid("columns"))? {
+                    let id = status.as_str().and_then(|status| status.parse().ok());
+                    order.push(StatusId::new(id.ok_or_else(|| payload.invalid("columns"))?));
+                }
+            }
+            Change::StatusesReordered(order)
         }
         "StatusRemoved" => Change::StatusRemoved(status("status_id")?),
         "IssueCreated" => Change::IssueCreated {
@@ -943,6 +955,25 @@ mod tests {
                     occurred_at,
                 },
                 Change::StatusesReordered(vec![StatusId::new(other), status]),
+            ),
+            (
+                workflow::WorkflowEvent::BoardColumnsConfigured {
+                    event_id,
+                    project_id,
+                    columns: vec![
+                        workflow::ConfiguredColumn {
+                            name: None,
+                            statuses: vec![status_id],
+                        },
+                        workflow::ConfiguredColumn {
+                            name: Some(workflow::ColumnName::new("Desarrollo").unwrap()),
+                            statuses: vec![workflow::StatusId::new(other)],
+                        },
+                    ],
+                    account_id,
+                    occurred_at,
+                },
+                Change::StatusesReordered(vec![status, StatusId::new(other)]),
             ),
             (
                 workflow::WorkflowEvent::StatusRemoved {

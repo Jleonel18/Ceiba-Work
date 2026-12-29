@@ -211,12 +211,13 @@ pub fn change_row_of(project: ProjectId, change: &Change) -> (&'static str, Stri
 
 /// The events of a project that are no news for its activity (D96): what
 /// happens to the order, to who watches, and what only the admins may see.
-pub const LEFT_OUT: [&str; 13] = [
+pub const LEFT_OUT: [&str; 14] = [
     "IssueRanked",
     "IssueWatched",
     "IssueUnwatched",
     "WorkflowCreated",
     "StatusesReordered",
+    "BoardColumnsConfigured",
     "StatusRetiring",
     "StatusRetirementCancelled",
     "DefaultDoneStatusChanged",

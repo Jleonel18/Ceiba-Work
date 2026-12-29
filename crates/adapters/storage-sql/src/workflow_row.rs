@@ -4,8 +4,8 @@
 use ceiba_kernel::{Id, Timestamp};
 use ceiba_workflow::application::ports::StorageError;
 use ceiba_workflow::domain::{
-    BoardMode, OrganizationId, ProjectId, RetirementMark, Status, StatusCategory, StatusId,
-    StatusName, Workflow, WorkflowTemplate,
+    BoardMode, ColumnName, ColumnRun, OrganizationId, ProjectId, RetirementMark, Status,
+    StatusCategory, StatusId, StatusName, Workflow, WorkflowTemplate,
 };
 
 use crate::error::workflow_storage_error;
@@ -63,6 +63,8 @@ pub(crate) struct WorkflowColumns<'a> {
     pub organization_id: &'a str,
     pub default_done: &'a str,
     pub board_mode: &'a str,
+    /// How many `board_column` rows the project has.
+    pub column_count: i64,
     pub revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -75,6 +77,47 @@ pub(crate) struct StatusColumns {
     pub category: String,
     /// The mark of its removal, while it is being removed (D42).
     pub retiring_since: Option<i64>,
+    /// The position of its column of the board.
+    pub board_column: i64,
+    /// The `board_column` row of that position, if there is one.
+    pub column_position: Option<i64>,
+    pub column_name: Option<String>,
+}
+
+/// The columns of the board, from the column of each status in order: the
+/// positions go from 0 with no gaps, and each one has its row.
+fn column_runs(
+    statuses: &[StatusColumns],
+    column_count: i64,
+) -> Result<Vec<ColumnRun>, StorageError> {
+    let mut runs: Vec<ColumnRun> = Vec::new();
+    for status in statuses {
+        let next = i64::try_from(runs.len()).unwrap_or(i64::MAX);
+        if status.column_position != Some(status.board_column) {
+            return Err(broken_columns());
+        }
+        match runs.last_mut() {
+            Some(run) if status.board_column == next - 1 => run.len += 1,
+            _ if status.board_column == next => {
+                let name = status
+                    .column_name
+                    .as_deref()
+                    .map(ColumnName::new)
+                    .transpose()
+                    .map_err(|_| broken_columns())?;
+                runs.push(ColumnRun { len: 1, name });
+            }
+            _ => return Err(broken_columns()),
+        }
+    }
+    if i64::try_from(runs.len()).ok() != Some(column_count) {
+        return Err(broken_columns());
+    }
+    Ok(runs)
+}
+
+fn broken_columns() -> StorageError {
+    workflow_storage_error("stored board columns do not match the statuses")
 }
 
 /// Rebuilds a workflow from its row and the rows of its statuses, already
@@ -83,6 +126,7 @@ pub(crate) fn workflow_from_columns(
     columns: WorkflowColumns<'_>,
     statuses: Vec<StatusColumns>,
 ) -> Result<Workflow, StorageError> {
+    let runs = column_runs(&statuses, columns.column_count)?;
     let statuses = statuses
         .into_iter()
         .map(|status| {
@@ -120,23 +164,45 @@ pub(crate) fn workflow_from_columns(
                 columns.revision
             ))
         })?;
-    Ok(Workflow::restore(
+    Workflow::restore(
         ProjectId::new(id_from_text(columns.project_id, "project")?),
         OrganizationId::new(id_from_text(columns.organization_id, "organization")?),
         statuses,
+        runs,
         StatusId::new(id_from_text(columns.default_done, "status")?),
         board_mode_from_text(columns.board_mode)?,
         revision,
         columns.created_at,
         columns.updated_at,
-    ))
+    )
+    .map_err(|_| broken_columns())
 }
 
-/// The position of each status: its index in the workflow.
-pub(crate) fn positioned(workflow: &Workflow) -> impl Iterator<Item = (i64, &Status)> {
+/// The position of each status, its index in the workflow, and the one of
+/// its column.
+pub(crate) fn positioned(workflow: &Workflow) -> impl Iterator<Item = (i64, i64, &Status)> {
+    let columns = workflow
+        .column_runs()
+        .iter()
+        .enumerate()
+        .flat_map(|(index, run)| std::iter::repeat_n(position(index), run.len));
     workflow
         .statuses()
         .iter()
+        .zip(columns)
         .enumerate()
-        .map(|(index, status)| (i64::try_from(index).unwrap_or(i64::MAX), status))
+        .map(|(index, (status, column))| (position(index), column, status))
+}
+
+/// The position of each column of the board, with its own name.
+pub(crate) fn positioned_columns(workflow: &Workflow) -> impl Iterator<Item = (i64, Option<&str>)> {
+    workflow
+        .column_runs()
+        .iter()
+        .enumerate()
+        .map(|(index, run)| (position(index), run.name.as_ref().map(ColumnName::as_str)))
+}
+
+fn position(index: usize) -> i64 {
+    i64::try_from(index).unwrap_or(i64::MAX)
 }
