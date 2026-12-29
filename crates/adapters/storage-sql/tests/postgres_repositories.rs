@@ -25,6 +25,9 @@ use ceiba_identity::testing::login_attempt_repository_contract as login_contract
 use ceiba_identity::testing::organization_repository_contract as organization_contract;
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
+use ceiba_insights::application::ports::ProjectLog;
+use ceiba_insights::domain::{Activity, Happening, ProjectId as LoggedProject};
+use ceiba_insights::testing::project_log_contract as log_contract;
 use ceiba_issues::application::ports::{CreateOutcome, IssueRepository, SavedTransition};
 use ceiba_issues::domain::{
     AccountId, Creation, Issue, IssueEvent, IssueId, IssueType, NewIssue, OrganizationId,
@@ -43,6 +46,8 @@ use ceiba_search::testing::saved_filter_repository_contract as filter_contract;
 use ceiba_storage_sql::postgres::PostgresStorage;
 use ceiba_workflow::testing::workflow_repository_contract as workflow_contract;
 use sqlx::{AssertSqlSafe, PgPool};
+
+mod project_log;
 
 const URL_VARIABLE: &str = "CEIBA_TEST_POSTGRES_URL";
 
@@ -4787,4 +4792,132 @@ async fn filter_events_are_stored_with_their_change() {
         database.stored_event_ids(),
     )
     .await;
+}
+
+// The activity of a project (E10-2, D96).
+
+/// The log of the storage, with a connection to write what it reads.
+struct PostgresLog<'a> {
+    database: &'a TestDatabase,
+    writer: PgPool,
+}
+
+impl<'a> PostgresLog<'a> {
+    async fn of(database: &'a TestDatabase) -> Self {
+        let writer = PgPool::connect(&database.url).await.unwrap();
+        Self { database, writer }
+    }
+
+    async fn write(&self, kind: &str, payload: String, entry: &Activity) {
+        sqlx::query(
+            "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3::jsonb, $4::timestamptz, $4::timestamptz, $4::timestamptz)",
+        )
+        .bind(entry.id.to_string())
+        .bind(kind)
+        .bind(payload)
+        .bind(entry.at.to_string())
+        .execute(&self.writer)
+        .await
+        .unwrap();
+    }
+}
+
+impl log_contract::Recorder for PostgresLog<'_> {
+    async fn record(&self, project: LoggedProject, entry: &Activity) {
+        let (kind, payload) = project_log::row_of(project, entry);
+        self.write(kind, payload, entry).await;
+    }
+}
+
+impl ProjectLog for PostgresLog<'_> {
+    async fn activity(
+        &self,
+        project: LoggedProject,
+        after: Option<Id>,
+        limit: usize,
+    ) -> Result<Vec<Activity>, ceiba_insights::application::ports::StorageError> {
+        self.database
+            .storage
+            .project_log()
+            .activity(project, after, limit)
+            .await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_everything_comes_back_newest_first() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let log = PostgresLog::of(&database).await;
+    log_contract::everything_comes_back_newest_first(&log).await;
+    log.writer.close().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_entries_of_one_instant_go_by_identifier() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let log = PostgresLog::of(&database).await;
+    log_contract::entries_of_one_instant_go_by_identifier(&log).await;
+    log.writer.close().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_a_page_starts_after_its_cursor() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let log = PostgresLog::of(&database).await;
+    log_contract::a_page_starts_after_its_cursor(&log).await;
+    log.writer.close().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_each_project_has_its_own() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let log = PostgresLog::of(&database).await;
+    log_contract::each_project_has_its_own(&log).await;
+    log.writer.close().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_a_deleted_issue_leaves_only_its_deletion() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let log = PostgresLog::of(&database).await;
+    log_contract::a_deleted_issue_leaves_only_its_deletion(&log).await;
+    log.writer.close().await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_leaves_out_what_is_no_news() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    let log = PostgresLog::of(&database).await;
+    let project = LoggedProject::new(Id::new_v7(Timestamp::UNIX_EPOCH));
+    for kind in project_log::LEFT_OUT {
+        let entry = Activity {
+            id: Id::new_v7(Timestamp::UNIX_EPOCH),
+            actor: ceiba_insights::domain::AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)),
+            at: Timestamp::UNIX_EPOCH,
+            what: Happening::ProjectEdited,
+        };
+        let (_, payload) = project_log::row_of(project, &entry);
+        log.write(kind, payload, &entry).await;
+    }
+    assert_eq!(log.activity(project, None, 100).await.unwrap(), []);
+    log.writer.close().await;
+    database.drop().await;
 }
