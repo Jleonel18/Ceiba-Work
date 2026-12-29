@@ -1610,7 +1610,7 @@ Date of this round: November 10, 2026.
 
   In bold, the default done status. In Spanish: «Pendiente», «Listo para empezar», «En curso», «En revisión» and «Hecho»; «Nuevo», «Confirmado», «En curso», «Por verificar», «Resuelto» and «Descartado». Issues start in the first one.
 - **Why these:** Kanban tells what is only noted down from what is ready to be taken, and has a step to review; tracking bugs needs to know whether someone reproduced them, to verify the fix, and to close what will not be fixed without saying it was.
-- **Only the statuses change.** The board, the types of issue and the tabs are the same with the three. The board is still the one by sprints, which without an active sprint shows every issue, so a Kanban project just does not create any. Choosing the continuous board, and what then happens to the sprints, is E5-3; the limits per column, E5-2.
+- **Only the statuses change.** The board, the types of issue and the tabs are the same with the three. The board is still the one by sprints, which without an active sprint shows every issue, so a Kanban project just does not create any. Choosing the continuous board, and what then happens to the sprints, is E5-3 (D100, with which the Kanban template starts continuous); the limits per column, E5-2.
 - **Afterwards it is a project like any other:** its admin changes the statuses (E5-1). A project does not change template, and those already created stay as they are.
 - **In the interface,** the dialog to create a project offers the three, with the statuses of each one; Scrum comes chosen. It takes the place of the single option of D32.
 - **API:** `template` is `scrum`, `kanban` or `bugs`; any other is still `template_not_available`.

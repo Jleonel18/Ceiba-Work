@@ -1609,7 +1609,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 
   En negrita, el estado hecho por defecto. En inglés: «Pending», «Ready to start», «In progress», «In review» y «Done»; «New», «Confirmed», «In progress», «To verify», «Resolved» y «Discarded». Las tareas empiezan en el primero.
 - **Por qué estos:** Kanban separa lo que solo está apuntado de lo que ya se puede tomar, y tiene un paso para revisar; seguir errores pide saber si alguien los reprodujo, verificar el arreglo, y cerrar lo que no se va a arreglar sin decir que se arregló.
-- **Solo cambian los estados.** El tablero, los tipos de tarea y las pestañas son los mismos con las tres. El tablero sigue siendo el de sprints, que sin sprint activo muestra todas las tareas, así que un proyecto Kanban simplemente no crea ninguno. Elegir el tablero continuo, y qué pasa entonces con los sprints, es E5-3; los límites por columna, E5-2.
+- **Solo cambian los estados.** El tablero, los tipos de tarea y las pestañas son los mismos con las tres. El tablero sigue siendo el de sprints, que sin sprint activo muestra todas las tareas, así que un proyecto Kanban simplemente no crea ninguno. Elegir el tablero continuo, y qué pasa entonces con los sprints, es E5-3 (D100, con la que la plantilla Kanban empieza con el tablero continuo); los límites por columna, E5-2.
 - **Después es un proyecto como cualquier otro:** su admin cambia los estados (E5-1). Un proyecto no cambia de plantilla, y los que ya existían se quedan como están.
 - **En la interfaz,** el modal para crear un proyecto ofrece las tres, con los estados de cada una; Scrum viene elegida. Sustituye a la opción única de D32.
 - **API:** `template` es `scrum`, `kanban` o `bugs`; cualquier otra sigue siendo `template_not_available`.
