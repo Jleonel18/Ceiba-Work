@@ -1,5 +1,5 @@
 use super::ports::{SprintRepository, StorageError};
-use crate::domain::{ProjectId, Sprint, SprintId};
+use crate::domain::{ProjectId, Sprint, SprintId, SprintState};
 
 /// Query use case for the other modules (E6-2, D55): a sprint of a project,
 /// as it is now. The issues module asks it through a port of its own before
@@ -31,5 +31,30 @@ where
             .find(sprint)
             .await?
             .filter(|sprint| sprint.project_id() == project))
+    }
+}
+
+/// Query use case for the workflow module (E5-3, D100): whether a project has
+/// any active sprint, which keeps its board by sprints. Like [`FindSprint`],
+/// it does not authorize.
+pub struct HasActiveSprint<'a, R> {
+    sprints: &'a R,
+}
+
+impl<'a, R> HasActiveSprint<'a, R>
+where
+    R: SprintRepository,
+{
+    pub fn new(sprints: &'a R) -> Self {
+        Self { sprints }
+    }
+
+    pub async fn execute(&self, project: ProjectId) -> Result<bool, StorageError> {
+        Ok(self
+            .sprints
+            .list(project)
+            .await?
+            .iter()
+            .any(|sprint| sprint.state() == SprintState::Active))
     }
 }

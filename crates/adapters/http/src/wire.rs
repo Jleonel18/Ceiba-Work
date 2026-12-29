@@ -302,7 +302,8 @@ pub(crate) fn issue_version_id(text: &str) -> ceiba_issues::domain::VersionId {
     ceiba_issues::domain::VersionId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
-/// The sprint in the body of an edit of an issue (E6-2, D55). Text that is
+/// The sprint in the body of an edit of an issue (E6-2, D55), or the one a
+/// neighbour is seen in when ordering (D100). Text that is
 /// not a UUID becomes the nil UUID, which no sprint has: the use case answers
 /// it after the permission, like a sprint of another project.
 pub(crate) fn issue_sprint_id(text: &str) -> ceiba_issues::domain::SprintId {
@@ -333,6 +334,16 @@ pub(crate) fn status_category(category: StatusCategory) -> &'static str {
     }
 }
 
+/// A mode of the board as written in a body; another word is
+/// `unknown_board_mode`.
+pub(crate) fn parse_board_mode(mode: &str) -> Result<BoardMode, ApiError> {
+    match mode {
+        "sprint" => Ok(BoardMode::Sprint),
+        "kanban" => Ok(BoardMode::Kanban),
+        _ => Err(error_mapping::unknown_board_mode()),
+    }
+}
+
 /// A group as written in a body; another word is `unknown_status_category`.
 pub(crate) fn parse_status_category(text: &str) -> Result<StatusCategory, ApiError> {
     match text {
@@ -346,6 +357,7 @@ pub(crate) fn parse_status_category(text: &str) -> Result<StatusCategory, ApiErr
 pub(crate) fn board_mode(mode: BoardMode) -> &'static str {
     match mode {
         BoardMode::Sprint => "sprint",
+        BoardMode::Kanban => "kanban",
     }
 }
 

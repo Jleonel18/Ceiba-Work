@@ -16,7 +16,7 @@ use ceiba_integration::{
     NotificationsCore, OpenIssuesOfVersions, PlanningSprints, PlanningVersions,
     ProjectImportTarget, ProjectSearchableIssues, ProjectsInsightsAccess, ProjectsIssueAccess,
     ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess,
-    RulesOfProjects, WorkflowInitialStatus, WorkflowStatuses,
+    RulesOfProjects, WorkflowInitialStatus, WorkflowSprintBoard, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -407,6 +407,7 @@ pub struct Ports<E: Engine, O> {
     issue_versions: PlanningVersions<E::Versions>,
     rules: RulesOfProjects<E::Projects>,
     open_issues: OpenIssuesOfVersions<E::Issues, E::Workflows>,
+    sprint_board: WorkflowSprintBoard<E::Workflows>,
     hasher: YieldingPasswordHasher<Argon2idPasswordHasher>,
     tokens: RandomSessionTokens,
     team_codes: RandomTeamCodeGenerator,
@@ -531,6 +532,7 @@ impl<E: Engine, O: Outside> Ports<E, O> {
             issue_versions: PlanningVersions::new(storage.versions()),
             rules: RulesOfProjects::new(storage.projects()),
             open_issues: OpenIssuesOfVersions::new(storage.issues(), storage.workflows()),
+            sprint_board: WorkflowSprintBoard::new(storage.workflows()),
             hasher: YieldingPasswordHasher::new(Argon2idPasswordHasher::default()),
             tokens: RandomSessionTokens,
             team_codes: RandomTeamCodeGenerator,
@@ -644,6 +646,7 @@ impl<E: Engine, O: Outside> WorkflowPorts for Ports<E, O> {
     >;
     type StatusRetirement = IssuesStatusRetirement<E::Issues>;
     type WorkflowEvents = DeliveryWaker;
+    type ActiveSprints = PlanningSprints<E::Sprints>;
 
     fn workflows(&self) -> &Self::Workflows {
         &self.workflows
@@ -656,6 +659,9 @@ impl<E: Engine, O: Outside> WorkflowPorts for Ports<E, O> {
     }
     fn workflow_events(&self) -> &Self::WorkflowEvents {
         &self.events
+    }
+    fn active_sprints(&self) -> &Self::ActiveSprints {
+        &self.issue_sprints
     }
 }
 
@@ -705,6 +711,7 @@ impl<E: Engine, O: Outside> PlanningPorts for Ports<E, O> {
     >;
     type PlanningRules = RulesOfProjects<E::Projects>;
     type OpenIssues = OpenIssuesOfVersions<E::Issues, E::Workflows>;
+    type SprintBoard = WorkflowSprintBoard<E::Workflows>;
     type PlanningEvents = DeliveryWaker;
     type VersionEvents = DeliveryWaker;
 
@@ -722,6 +729,9 @@ impl<E: Engine, O: Outside> PlanningPorts for Ports<E, O> {
     }
     fn open_issues(&self) -> &Self::OpenIssues {
         &self.open_issues
+    }
+    fn sprint_board(&self) -> &Self::SprintBoard {
+        &self.sprint_board
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.events

@@ -32,12 +32,14 @@ fn category_from_text(text: &str) -> Result<StatusCategory, StorageError> {
 pub(crate) fn board_mode_to_text(mode: BoardMode) -> &'static str {
     match mode {
         BoardMode::Sprint => "sprint",
+        BoardMode::Kanban => "kanban",
     }
 }
 
 fn board_mode_from_text(text: &str) -> Result<BoardMode, StorageError> {
     match text {
         "sprint" => Ok(BoardMode::Sprint),
+        "kanban" => Ok(BoardMode::Kanban),
         other => Err(workflow_storage_error(format!(
             "unknown board mode {other:?}"
         ))),

@@ -349,12 +349,17 @@ pub(crate) struct RankIssueRequest {
     /// permission: as a neighbour that is not there, `changed_meanwhile`.
     after: Option<String>,
     before: Option<String>,
+    /// The sprint in which the client sees the neighbour, `null` for none;
+    /// if missing, the one of the issue (E5-3, D100). Read as text so that
+    /// one that is not a UUID is answered like a neighbour that is not one.
+    #[serde(default, deserialize_with = "present")]
+    neighbour_sprint: Option<Option<String>>,
 }
 
 /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/rank`
-/// (E6-4, D57): orders the issue next to another of its sprint, or of the
-/// backlog, and answers it as it was stored. Its status and revision do not
-/// change.
+/// (E6-4, D57): orders the issue next to another of its sprint, of the
+/// backlog, or of the sprint the client names (E5-3), and answers it as it
+/// was stored. Its status and revision do not change.
 pub(crate) async fn rank<P: IssuePorts>(
     State(state): State<AppState<P>>,
     actor: Actor,
@@ -383,7 +388,13 @@ pub(crate) async fn rank<P: IssuePorts>(
         actor,
         organization,
         project,
-        RankIssueCommand { issue, placement },
+        RankIssueCommand {
+            issue,
+            placement,
+            neighbour_sprint: request
+                .neighbour_sprint
+                .map(|sprint| sprint.as_deref().map(wire::issue_sprint_id)),
+        },
     )
     .await?;
     Ok(([session::no_store()], Json(IssueResponse::from(&ranked))))

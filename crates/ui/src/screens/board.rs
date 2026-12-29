@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, ColumnDraft, Failure, IssueAttachment, IssueComment,
-    IssueGitHub, IssueHistoryEntry, IssueId, IssueType, IssueWatcher, Placement, Priority,
-    StatusGroup, StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardMode, BoardStatus, ColumnDraft, Failure, IssueAttachment,
+    IssueComment, IssueGitHub, IssueHistoryEntry, IssueId, IssueType, IssueWatcher, Placement,
+    Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 use crate::screens::timeline::Progress;
@@ -418,6 +418,37 @@ impl Arranging {
     }
 }
 
+/// The dialog that changes how the board works (E5-3, D100).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangingMode {
+    pub(crate) to: BoardMode,
+    /// `sprint_active`, until the sprints are read again.
+    pub(crate) refused: bool,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl ChangingMode {
+    pub(crate) fn to_other_than(mode: BoardMode) -> Self {
+        Self {
+            to: match mode {
+                BoardMode::Sprint => BoardMode::Kanban,
+                BoardMode::Kanban => BoardMode::Sprint,
+            },
+            refused: false,
+            pending: None,
+        }
+    }
+
+    /// How the board would work.
+    pub fn to(&self) -> BoardMode {
+        self.to
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
 /// What is wrong with the title of a new issue, shown under its field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueTitleError {
@@ -671,6 +702,8 @@ pub struct Board {
     pub(crate) status_menu: Option<StatusId>,
     /// The «Board columns» window, while it is open (E5-5).
     pub(crate) arranging: Option<Arranging>,
+    /// The dialog that changes the board mode, while it is open (E5-3).
+    pub(crate) changing_mode: Option<ChangingMode>,
     pub(crate) adding: Option<NewStatus>,
     pub(crate) renaming: Option<Renaming>,
     pub(crate) removing: Option<Removing>,
@@ -753,6 +786,7 @@ impl Board {
             menu: None,
             status_menu: None,
             arranging: None,
+            changing_mode: None,
             adding: None,
             renaming: None,
             removing: None,
@@ -809,18 +843,66 @@ impl Board {
         self.scope
     }
 
+    /// How the board works, once the workflow is read (E5-3, D100).
+    pub fn mode(&self) -> Option<BoardMode> {
+        self.workflow.loaded().map(|workflow| workflow.mode)
+    }
+
+    /// A continuous board knows no sprints (E5-3, D100).
+    pub(crate) fn is_continuous(&self) -> bool {
+        self.mode() == Some(BoardMode::Kanban)
+    }
+
     /// The active sprint the board shows, if the sprints were read and there
-    /// is one: the one chosen while it is active, or the first.
+    /// is one: the one chosen while it is active, or the first. None in a
+    /// continuous board, even if one started at the very moment it became so
+    /// (E5-3, D100).
     pub fn active_sprint(&self) -> Option<&ActiveSprint> {
-        self.active_sprints
+        self.active_sprints()
             .iter()
             .find(|sprint| Some(&sprint.id) == self.chosen_sprint.as_ref())
-            .or_else(|| self.active_sprints.first())
+            .or_else(|| self.active_sprints().first())
     }
 
     /// The active sprints of the project, to choose which one is shown.
     pub fn active_sprints(&self) -> &[ActiveSprint] {
-        &self.active_sprints
+        if self.is_continuous() {
+            &[]
+        } else {
+            &self.active_sprints
+        }
+    }
+
+    /// The dialog that changes the board mode, while it is open (E5-3).
+    pub fn changing_mode(&self) -> Option<&ChangingMode> {
+        self.changing_mode.as_ref()
+    }
+
+    /// The names of the active sprints that keep the board from becoming
+    /// continuous, if that is what the dialog asks and there are any: they
+    /// are closed first (D100). Empty while the server says there are and
+    /// they are not read yet.
+    pub fn blocking_sprints(&self) -> Option<Vec<&str>> {
+        let changing = self.changing_mode.as_ref()?;
+        let blocked = changing.to == BoardMode::Kanban
+            && (changing.refused || !self.active_sprints.is_empty());
+        blocked.then(|| {
+            self.active_sprints
+                .iter()
+                .map(|sprint| sprint.name.as_str())
+                .collect()
+        })
+    }
+
+    /// Closes the dialog of the board mode, unless its change is on its way.
+    pub(crate) fn leave_mode_dialog(&mut self) {
+        if !self
+            .changing_mode
+            .as_ref()
+            .is_some_and(ChangingMode::is_sending)
+        {
+            self.changing_mode = None;
+        }
     }
 
     /// The subtasks of an issue, which are deleted with it (E2-6).
@@ -1164,6 +1246,24 @@ impl Board {
         rows
     }
 
+    /// Whether a row goes in the section of `sprint`. A continuous board has
+    /// a single one, with every issue that is not in a closed sprint (E5-3,
+    /// D100).
+    fn in_section(&self, issue: &BoardIssue, sprint: Option<&str>) -> bool {
+        if !Self::listed_in_backlog(issue) {
+            false
+        } else if self.is_continuous() {
+            sprint.is_none() && !self.in_closed_sprint(issue)
+        } else {
+            issue.sprint.as_deref() == sprint
+        }
+    }
+
+    /// The section of the backlog view a row is in.
+    fn section_of<'a>(&self, issue: &'a BoardIssue) -> Option<&'a str> {
+        issue.sprint.as_deref().filter(|_| !self.is_continuous())
+    }
+
     /// Every row of a section of the backlog view (E6-4, D57): the stories,
     /// tasks and bugs in `sprint`, or in none for the backlog, by rank and
     /// then by number, as the columns (D54). A row dropped whose order is
@@ -1173,14 +1273,13 @@ impl Board {
         let mut rows: Vec<&BoardIssue> = self
             .issues()
             .iter()
-            .filter(|issue| Self::listed_in_backlog(issue) && issue.sprint.as_deref() == sprint)
+            .filter(|issue| self.in_section(issue, sprint))
             .filter(|issue| dropped.is_none_or(|dropped| dropped.issue != issue.id))
             .collect();
         rows.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
         if let Some(dropped) = dropped
             && let Some(issue) = self.issue(&dropped.issue)
-            && Self::listed_in_backlog(issue)
-            && issue.sprint.as_deref() == sprint
+            && self.in_section(issue, sprint)
         {
             let at = Self::landing(&rows, issue, &dropped.placement);
             rows.insert(at, issue);
@@ -1247,7 +1346,7 @@ impl Board {
         if !Self::listed_in_backlog(row) {
             return None;
         }
-        let rows = self.backlog_issues(row.sprint.as_deref());
+        let rows = self.backlog_issues(self.section_of(row));
         let others: Vec<&BoardIssue> = rows
             .iter()
             .copied()
@@ -1274,7 +1373,7 @@ impl Board {
         if !Self::listed_in_backlog(row) {
             return None;
         }
-        let rows = self.backlog_issues(row.sprint.as_deref());
+        let rows = self.backlog_issues(self.section_of(row));
         let at = rows.iter().position(|other| other.id == *issue)?;
         let other = if below {
             at.checked_add(1)?
@@ -1292,7 +1391,7 @@ impl Board {
         };
         // Every row, whichever epic is chosen now: the server placed it
         // right next to its neighbour.
-        let rows = self.section_rows(issue.sprint.as_deref());
+        let rows = self.section_rows(self.section_of(issue));
         let Some(at) = rows.iter().position(|row| row.id == dropped.issue) else {
             return false;
         };
@@ -1534,6 +1633,14 @@ impl Board {
         {
             self.menu = None;
         }
+        // The board already works as the dialog asks.
+        if self
+            .changing_mode
+            .as_ref()
+            .is_some_and(|changing| self.mode() == Some(changing.to))
+        {
+            self.leave_mode_dialog();
+        }
     }
 
     /// While a column is being removed, the board is asked for again a few
@@ -1741,6 +1848,10 @@ impl Board {
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)
             || self.removing.as_ref().is_some_and(Removing::is_sending)
             || self.arranging.as_ref().is_some_and(Arranging::is_sending)
+            || self
+                .changing_mode
+                .as_ref()
+                .is_some_and(ChangingMode::is_sending)
     }
 }
 

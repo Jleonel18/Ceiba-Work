@@ -13,7 +13,7 @@ mod versions;
 pub use close::{CloseSprint, CloseSprintError, SprintClose};
 pub use create::{CreateSprint, CreateSprintError, SprintDraft};
 pub use edit::{EditSprint, EditSprintError, SprintEdit};
-pub use find::FindSprint;
+pub use find::{FindSprint, HasActiveSprint};
 pub use list::{ListSprints, ListSprintsError};
 pub use start::{SprintStart, StartSprint, StartSprintError};
 pub use versions::{

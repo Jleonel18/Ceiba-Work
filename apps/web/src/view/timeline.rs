@@ -751,9 +751,11 @@ fn Plan() -> impl IntoView {
         }
     };
     let sprints = Memo::new(move |_| {
-        store.project(|page| match page.sprints() {
-            Loadable::Loaded(sprints) => sprints.clone(),
-            _ => Vec::new(),
+        store.project(|page| {
+            page.timeline_sprints()
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>()
         })
     });
     let empty = move || rows.with(|rows| rows.order.is_empty());

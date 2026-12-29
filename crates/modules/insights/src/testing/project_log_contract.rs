@@ -8,8 +8,8 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::ProjectLog;
 use crate::domain::{
-    AccountId, Activity, Change, Happening, IssueId, IssueRef, IssueType, ProjectChange, ProjectId,
-    Role, SprintId, SprintPlan, Status, StatusGroup, StatusId,
+    AccountId, Activity, BoardMode, Change, Happening, IssueId, IssueRef, IssueType, ProjectChange,
+    ProjectId, Role, SprintId, SprintPlan, Status, StatusGroup, StatusId,
 };
 
 /// Writes down what happened, as the modules do in their own way: the port
@@ -94,6 +94,12 @@ fn everything() -> Vec<Happening> {
             group: StatusGroup::InProgress,
         },
         Happening::StatusRemoved { name: name() },
+        Happening::BoardModeChanged {
+            mode: BoardMode::Kanban,
+        },
+        Happening::BoardModeChanged {
+            mode: BoardMode::Sprint,
+        },
         created(issue),
         Happening::IssueChanged {
             issue,

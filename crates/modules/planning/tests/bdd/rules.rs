@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ceiba_planning::application::ports::{
-    OpenIssues, PlanningRules, ProjectRules, SprintRepository as _, StorageError,
+    OpenIssues, PlanningRules, ProjectRules, SprintBoard, SprintRepository as _, StorageError,
 };
 use ceiba_planning::domain::{ProjectId, SprintState, VersionId};
 use cucumber::{given, then};
@@ -20,6 +20,8 @@ const DEFAULT: PlanningRules = PlanningRules {
 pub struct RulesState {
     changed: HashMap<ProjectId, PlanningRules>,
     open: HashSet<(ProjectId, VersionId)>,
+    /// The projects whose board is continuous (E5-3).
+    continuous: HashSet<ProjectId>,
 }
 
 impl RulesState {
@@ -31,6 +33,12 @@ impl RulesState {
 impl ProjectRules for RulesState {
     async fn of(&self, project: ProjectId) -> Result<PlanningRules, StorageError> {
         Ok(self.changed.get(&project).copied().unwrap_or(DEFAULT))
+    }
+}
+
+impl SprintBoard for RulesState {
+    async fn takes_sprints(&self, project: ProjectId) -> Result<bool, StorageError> {
+        Ok(!self.continuous.contains(&project))
     }
 }
 
@@ -48,6 +56,18 @@ impl OpenIssues for RulesState {
 async fn parallel(world: &mut PlanningWorld, key: String, no_longer: String) {
     let project = world.project(&key);
     world.rules.of_mut(project).parallel_sprints = no_longer.is_empty();
+}
+
+#[given(expr = "que el tablero del proyecto {string} es continuo")]
+async fn continuous_board(world: &mut PlanningWorld, key: String) {
+    let project = world.project(&key);
+    world.rules.continuous.insert(project);
+}
+
+#[given(expr = "que el tablero del proyecto {string} vuelve a ser por sprints")]
+async fn sprint_board_again(world: &mut PlanningWorld, key: String) {
+    let project = world.project(&key);
+    world.rules.continuous.remove(&project);
 }
 
 #[given(expr = "que el proyecto {string} no deja publicar con tareas abiertas")]

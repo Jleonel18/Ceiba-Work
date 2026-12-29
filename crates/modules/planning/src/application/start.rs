@@ -2,7 +2,8 @@ use ceiba_kernel::{Clock, IdGenerator};
 
 use super::authorization::{self, Refusal};
 use super::ports::{
-    PlanningAction, ProjectAccess, ProjectRules, SavedSprintStart, SprintRepository, StorageError,
+    PlanningAction, ProjectAccess, ProjectRules, SavedSprintStart, SprintBoard, SprintRepository,
+    StorageError,
 };
 use crate::domain::{AccountId, OrganizationId, ProjectId, Sprint, SprintId, SprintViolation};
 
@@ -21,6 +22,8 @@ pub enum StartSprintError {
     Violation(SprintViolation),
     ChangedMeanwhile,
     AnotherSprintActive,
+    /// The board of the project is continuous (E5-3, D100).
+    BoardWithoutSprints,
     Storage(StorageError),
 }
 
@@ -36,29 +39,40 @@ impl From<SprintViolation> for StartSprintError {
     }
 }
 
-/// Starts a planned sprint if it is still at the revision the member read
-/// and, unless the rules of the project allow several, no other is active.
-pub struct StartSprint<'a, R, A, P, C, G> {
+/// Starts a planned sprint if it is still at the revision the member read,
+/// the board of the project takes sprints and, unless the rules of the
+/// project allow several, no other is active.
+pub struct StartSprint<'a, R, A, P, B, C, G> {
     sprints: &'a R,
     access: &'a A,
     rules: &'a P,
+    board: &'a B,
     clock: &'a C,
     ids: &'a G,
 }
 
-impl<'a, R, A, P, C, G> StartSprint<'a, R, A, P, C, G>
+impl<'a, R, A, P, B, C, G> StartSprint<'a, R, A, P, B, C, G>
 where
     R: SprintRepository,
     A: ProjectAccess + Sync,
     P: ProjectRules + Sync,
+    B: SprintBoard + Sync,
     C: Clock,
     G: IdGenerator,
 {
-    pub fn new(sprints: &'a R, access: &'a A, rules: &'a P, clock: &'a C, ids: &'a G) -> Self {
+    pub fn new(
+        sprints: &'a R,
+        access: &'a A,
+        rules: &'a P,
+        board: &'a B,
+        clock: &'a C,
+        ids: &'a G,
+    ) -> Self {
         Self {
             sprints,
             access,
             rules,
+            board,
             clock,
             ids,
         }
@@ -97,6 +111,9 @@ where
             return Err(StartSprintError::ChangedMeanwhile);
         }
         let (sprint, event) = current.start(self.ids.generate(), actor, self.clock.now())?;
+        if !self.board.takes_sprints(project).await? {
+            return Err(StartSprintError::BoardWithoutSprints);
+        }
         let parallel = self.rules.of(project).await?.parallel_sprints;
         match self
             .sprints

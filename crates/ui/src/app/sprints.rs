@@ -90,6 +90,10 @@ impl App {
                 .map(|sprint| sprint.id.clone())
                 .collect();
             newly_closed = page.board.sprints_read(ticket, open);
+            // The dialog of the board mode goes by this list from now on.
+            if let Some(changing) = page.board.changing_mode.as_mut() {
+                changing.refused = false;
+            }
         }
         if let (Some(form), Loadable::Loaded(sprints)) = (page.sprint_form.as_mut(), &page.sprints)
             && form.notice == Some(SprintFormNotice::ChangedMeanwhile)
@@ -554,6 +558,13 @@ impl App {
             Some("sprint_dates_required") => {
                 self.set_sprint_start_notice(SprintStartNotice::DatesRequired);
                 self.load_sprints()
+            }
+            // The board became continuous meanwhile (E5-3, D100).
+            Some("board_without_sprints") => {
+                self.set_sprint_start_notice(SprintStartNotice::BoardWithoutSprints);
+                let mut commands = self.load_sprints();
+                commands.extend(self.read_board_mode_again());
+                commands
             }
             Some("another_sprint_active") => {
                 self.set_sprint_start_notice(SprintStartNotice::AnotherSprintActive);

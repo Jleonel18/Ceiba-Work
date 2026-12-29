@@ -1,15 +1,16 @@
 //! The sprints of a project and their create/edit dialog (E6-1).
 
-use ceiba_ui::Msg;
-use ceiba_ui::gateway::{Sprint, SprintState};
+use ceiba_ui::gateway::{ProjectId, Sprint, SprintState};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::sprints::{SprintFormError, SprintFormNotice, SprintStartNotice};
+use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 
 use super::dialogs::{CloseButton, Modal};
 use super::{FailureNotice, NoticeBox, PlusIcon, Spinner, store};
+use crate::address;
 use crate::texts::{Notice, SprintsTexts, Texts};
 use crate::time;
 
@@ -53,6 +54,13 @@ pub fn SprintsTab() -> impl IntoView {
     let manages = move || store.project(|page| page.manages_planning());
     let can_create =
         move || manages() && store.project(|page| matches!(page.sprints(), Loadable::Loaded(_)));
+    // Opened by its address in a continuous board: the sprints are kept,
+    // and the board is where to go (E5-3, D100).
+    let continuous = Memo::new(move |_| store.project(|page| !page.shows_sprints()));
+    let board = move || {
+        let project = store.project(|page| page.project().id.0.clone());
+        Route::Project(ProjectId(project))
+    };
     let list = move || {
         match store.project(|page| page.sprints().clone()) {
         Loadable::Loading => view! {
@@ -80,7 +88,7 @@ pub fn SprintsTab() -> impl IntoView {
         <section class="section sprint-section">
             <div class="section-head">
                 <h2>{move || t().sprints.tab}</h2>
-                {move || manages().then(|| view! {
+                {move || (manages() && !continuous.get()).then(|| view! {
                     <button class="btn go" type="button" disabled=move || !can_create()
                         on:click=move |_| store.send(Msg::NewSprintPressed)>
                         <PlusIcon/>{move || t().sprints.create}
@@ -94,6 +102,9 @@ pub fn SprintsTab() -> impl IntoView {
                 match notice {
                     SprintStartNotice::DatesRequired => says(|t| t.sprints.dates_required),
                     SprintStartNotice::AnotherSprintActive => says(|t| t.sprints.another_sprint_active),
+                    SprintStartNotice::BoardWithoutSprints => {
+                        says(|t| t.sprints.board_without_sprints)
+                    }
                     SprintStartNotice::AlreadyActive => says(|t| t.sprints.already_active),
                     SprintStartNotice::ChangedMeanwhile => says(|t| t.sprints.changed_meanwhile),
                     SprintStartNotice::Unreachable => says(|t| t.sprints.unreachable),
@@ -109,11 +120,31 @@ pub fn SprintsTab() -> impl IntoView {
                     }
                 }
             })}
-            <div class="status" role="status">{list}</div>
+            <div class="status" role="status">
+                {move || if continuous.get() {
+                    view! {
+                        <NoticeBox notice=move || t().sprints.continuous dot="dot ro"/>
+                        <a class="btn second" href=move || address::path(&board())
+                            on:click=move |ev: ev::MouseEvent| {
+                                if address::plain_click(&ev) {
+                                    ev.prevent_default();
+                                    store.send(Msg::Navigate(board()));
+                                }
+                            }>
+                            {move || t().sprints.go_to_board}
+                        </a>
+                    }
+                    .into_any()
+                } else {
+                    list().into_any()
+                }}
+            </div>
         </section>
-        <SprintDialog/>
-        <SprintStartDialog/>
-        <SprintCloseDialog/>
+        {move || (!continuous.get()).then(|| view! {
+            <SprintDialog/>
+            <SprintStartDialog/>
+            <SprintCloseDialog/>
+        })}
     }
 }
 

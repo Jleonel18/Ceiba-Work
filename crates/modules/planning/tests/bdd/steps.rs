@@ -112,6 +112,7 @@ pub(crate) async fn start_sprint(
         &world.sprints,
         &world.access,
         &world.rules,
+        &world.rules,
         &world.clock,
         &world.ids,
     )
@@ -749,6 +750,9 @@ async fn operation_is_rejected_for(world: &mut PlanningWorld, reason: String) {
             last_error(world),
             &Rejection::Violation(SprintViolation::DateMalformed)
         ),
+        "el tablero no usa sprints" => {
+            assert_eq!(last_error(world), &Rejection::BoardWithoutSprints)
+        }
         "el sprint cambió mientras tanto" => {
             assert_eq!(last_error(world), &Rejection::ChangedMeanwhile)
         }

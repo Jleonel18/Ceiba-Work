@@ -6,8 +6,8 @@
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, Failure, GitHubRepository, IssueId, OpenedProject, ProjectEdit,
-    ProjectId, ProjectRole, ProjectRules, Sprint, SprintState, Version,
+    AccountId, BoardIssue, BoardMode, Failure, GitHubRepository, IssueId, OpenedProject,
+    ProjectEdit, ProjectId, ProjectRole, ProjectRules, Sprint, SprintState, Version,
 };
 use crate::screens::account::Loadable;
 use crate::screens::activity::ActivityTab;
@@ -310,6 +310,10 @@ pub struct ProjectPage {
     pub(crate) project: OpenedProject,
     pub(crate) tab: ProjectTab,
     pub(crate) board: Board,
+    /// How the board works, asked for on a tab that does not read it, and
+    /// the ticket of that read (E5-3).
+    pub(crate) mode: Option<BoardMode>,
+    pub(crate) mode_read: Option<Ticket>,
     pub(crate) sprints: Loadable<Vec<Sprint>>,
     pub(crate) sprints_loading: Option<Ticket>,
     pub(crate) sprint_form: Option<SprintForm>,
@@ -353,6 +357,8 @@ impl ProjectPage {
             project,
             tab,
             board: Board::new(),
+            mode: None,
+            mode_read: None,
             sprints: Loadable::Loading,
             sprints_loading: None,
             sprint_form: None,
@@ -454,6 +460,40 @@ impl ProjectPage {
 
     pub fn board(&self) -> &Board {
         &self.board
+    }
+
+    /// How the board works, if it is known: what the board read, or else
+    /// what was asked only for this (E5-3, D100).
+    pub fn board_mode(&self) -> Option<BoardMode> {
+        self.board.mode().or(self.mode)
+    }
+
+    /// Whether the sprints are part of the project's pages: not in a
+    /// continuous board. While the mode is unknown, they are (E5-3, D100).
+    pub fn shows_sprints(&self) -> bool {
+        self.board_mode() != Some(BoardMode::Kanban)
+    }
+
+    /// The sprint a card or the panel says an issue is in (E6-2, D55; E5-3).
+    pub fn shown_sprint_of<'a>(&'a self, issue: &'a BoardIssue) -> Option<&'a str> {
+        self.board.sprint_of(issue).filter(|_| self.shows_sprints())
+    }
+
+    /// Whether the edit form of the issue offers a sprint (E6-2, D55). Where
+    /// it does not, the issue keeps the one it has (E5-3).
+    pub fn offers_sprint(&self, issue: &BoardIssue) -> bool {
+        self.shows_sprints() && Board::takes_sprint(issue)
+    }
+
+    /// The sprints drawn in the timeline, whose days their issues take: not
+    /// the planned ones of a continuous board (E5-3, D100).
+    pub fn timeline_sprints(&self) -> Vec<&Sprint> {
+        self.sprints
+            .loaded()
+            .into_iter()
+            .flatten()
+            .filter(|sprint| self.shows_sprints() || sprint.state != SprintState::Planned)
+            .collect()
     }
 
     /// The sprints an issue may go to (E6-2, D55): the planned and the
@@ -647,12 +687,12 @@ impl ProjectPage {
         if !matches!(self.board.issues, Loadable::Loaded(_)) {
             return None;
         }
+        // A continuous board has only the backlog (E5-3, D100).
+        let sprints = sprints.iter().filter(|_| !self.board.is_continuous());
         let active = sprints
-            .iter()
+            .clone()
             .filter(|sprint| sprint.state == SprintState::Active);
-        let planned = sprints
-            .iter()
-            .filter(|sprint| sprint.state == SprintState::Planned);
+        let planned = sprints.filter(|sprint| sprint.state == SprintState::Planned);
         let mut sections: Vec<BacklogSection<'_>> = active
             .chain(planned)
             .map(|sprint| BacklogSection {
@@ -767,11 +807,9 @@ impl ProjectPage {
     /// The issues in time (E7-3, D77). `None` until both the issues and
     /// the sprints are read: a sprint gives dates to its issues.
     fn plan(&self) -> Option<Plan<'_>> {
-        let Loadable::Loaded(sprints) = &self.sprints else {
-            return None;
-        };
+        self.sprints.loaded()?;
         matches!(self.board.issues, Loadable::Loaded(_))
-            .then(|| Plan::new(&self.board, sprints, &self.timeline))
+            .then(|| Plan::new(&self.board, self.timeline_sprints(), &self.timeline))
     }
 
     /// The rows of the timeline, from top to bottom.

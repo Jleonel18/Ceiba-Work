@@ -3350,6 +3350,74 @@ pub async fn a_sprint_reordering_stays_inside_its_sprint<R: IssueRepository>(
     assert_eq!(stored_event_ids().await, before);
 }
 
+/// Told where the neighbour is seen, in another sprint or in none, the issue
+/// goes next to it and keeps its own sprint; one that is no longer there is
+/// stale and changes nothing (E5-3, D100).
+pub async fn a_reordering_finds_the_neighbour_where_it_is_seen<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (own, other) = (SprintId::new(new_id()), SprintId::new(new_id()));
+    let (elsewhere, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Task of another sprint", None),
+    )
+    .await;
+    let (unplanned, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Unplanned task", None),
+    )
+    .await;
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let elsewhere = planned_in(repository, &elsewhere, Some(other)).await;
+    let moving = planned_in(repository, &moving, Some(own)).await;
+
+    // In another sprint, then in none.
+    let mut moving_now = moving.clone();
+    for (neighbour, seen) in [(&elsewhere, Some(other)), (&unplanned, None)] {
+        let reordering =
+            reordering_in_plan(&project, &moving_now, Placement::Before(neighbour.id()))
+                .with_neighbour_in_sprint(seen);
+        let SavedTransition::Moved(saved) = repository.transition(reordering, &[]).await.unwrap()
+        else {
+            panic!("the neighbour is where it is seen: {seen:?}");
+        };
+        let (ranked, events) = *saved;
+        assert!(ranked.rank() < neighbour.rank(), "{seen:?}");
+        assert_eq!(ranked.sprint_id(), Some(own));
+        assert_eq!(ranked.revision(), moving.revision());
+        assert!(matches!(&events[..], [IssueEvent::IssueRanked { .. }]));
+        moving_now = ranked;
+    }
+
+    // No longer where it was seen.
+    let before = stored_event_ids().await;
+    for (neighbour, seen) in [
+        (&elsewhere, None),
+        (&elsewhere, Some(own)),
+        (&unplanned, Some(other)),
+    ] {
+        let reordering =
+            reordering_in_plan(&project, &moving_now, Placement::After(neighbour.id()))
+                .with_neighbour_in_sprint(seen);
+        assert_eq!(
+            repository.transition(reordering, &[]).await.unwrap(),
+            SavedTransition::Stale,
+            "{seen:?}"
+        );
+    }
+    assert_eq!(
+        repository.find(moving.id()).await.unwrap(),
+        Some(moving_now)
+    );
+    assert_eq!(stored_event_ids().await, before);
+}
+
 /// Inside a sprint the neighbour may be in another status too (D57.9).
 pub async fn a_sprint_reordering_ignores_the_status_of_the_neighbour<R: IssueRepository>(
     repository: &R,

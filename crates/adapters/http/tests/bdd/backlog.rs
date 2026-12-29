@@ -17,6 +17,9 @@ fn rank_body(world: &HttpWorld, body: &str) -> Value {
     for (key, id) in &world.issue_ids {
         body = body.replace(&format!("<{key}>"), id);
     }
+    for (name, id) in &world.sprint_ids {
+        body = body.replace(&format!("<sprint {name}>"), id);
+    }
     let other = Id::new_v7(world.ports.clock.now()).to_string();
     serde_json::from_str(&body.replace("<otro uuid>", &other)).unwrap()
 }

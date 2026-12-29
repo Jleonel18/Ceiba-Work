@@ -429,10 +429,12 @@ fn ChangeDialog() -> impl IntoView {
                         send=|choice| Msg::BulkPriorityChosen(
                             choice.map(|priority| priority.as_deref().and_then(Priority::parse)),
                         )/>
-                    <Choice id="bulk-sprint" label=|| bt().sprint
-                        empty=Some(|| bt().backlog) options=sprints
-                        chosen=chosen(|change| change.sprint.clone())
-                        send=Msg::BulkSprintChosen/>
+                    {untrack(|| store.project(|page| page.shows_sprints())).then(|| view! {
+                        <Choice id="bulk-sprint" label=|| bt().sprint
+                            empty=Some(|| bt().backlog) options=sprints
+                            chosen=chosen(|change| change.sprint.clone())
+                            send=Msg::BulkSprintChosen/>
+                    })}
                     <Choice id="bulk-version" label=|| bt().version
                         empty=Some(|| bt().no_version) options=versions
                         chosen=chosen(|change| change.version.clone())

@@ -6,8 +6,8 @@ use std::str::FromStr;
 
 use ceiba_insights::application::ports::StorageError;
 use ceiba_insights::domain::{
-    AccountId, Activity, Change, Happening, IssueId, IssueRef, IssueType, ProjectChange, Role,
-    SprintId, SprintPlan, Status, StatusGroup, StatusId,
+    AccountId, Activity, BoardMode, Change, Happening, IssueId, IssueRef, IssueType, ProjectChange,
+    Role, SprintId, SprintPlan, Status, StatusGroup, StatusId,
 };
 use ceiba_kernel::{Id, Timestamp};
 use serde_json::Value;
@@ -20,6 +20,7 @@ pub(crate) const ACTIVITY_KINDS: &str = r#"[
     "ProjectCreated", "ProjectEdited", "ProjectRulesChanged",
     "MemberAdded", "MemberRoleChanged", "MemberRemoved",
     "StatusAdded", "StatusRenamed", "StatusCategoryChanged", "StatusRemoved",
+    "BoardModeChanged",
     "IssueCreated", "IssueFieldChanged", "IssueTransitioned", "CommentAdded",
     "AttachmentAdded", "AttachmentRemoved", "IssueDeleted",
     "SprintCreated", "SprintEdited", "SprintStarted", "SprintClosed",
@@ -119,6 +120,14 @@ impl Payload<'_> {
         }
     }
 
+    fn board_mode(&self) -> Result<BoardMode, StorageError> {
+        match self.text("mode")?.as_str() {
+            "sprint" => Ok(BoardMode::Sprint),
+            "kanban" => Ok(BoardMode::Kanban),
+            _ => Err(self.invalid("mode")),
+        }
+    }
+
     fn issue_type(&self) -> Result<IssueType, StorageError> {
         match self.text("type")?.as_str() {
             "epic" => Ok(IssueType::Epic),
@@ -192,6 +201,9 @@ pub(crate) fn activity_from_columns(columns: &ActivityColumns) -> Result<Activit
             group: payload.group()?,
         },
         "StatusRemoved" => Happening::StatusRemoved { name: name()? },
+        "BoardModeChanged" => Happening::BoardModeChanged {
+            mode: payload.board_mode()?,
+        },
         "IssueCreated" => Happening::IssueCreated {
             issue: issue()?,
             issue_type: payload.issue_type()?,
@@ -388,8 +400,8 @@ mod tests {
         workflow_event_row,
     };
     use ceiba_insights::domain::{
-        AccountId, Change, Happening, IssueId, IssueRef, IssueType, Role, SprintId, SprintPlan,
-        Status, StatusGroup, StatusId,
+        AccountId, BoardMode, Change, Happening, IssueId, IssueRef, IssueType, Role, SprintId,
+        SprintPlan, Status, StatusGroup, StatusId,
     };
 
     fn now() -> Timestamp {
@@ -528,6 +540,18 @@ mod tests {
                     occurred_at,
                 },
                 Happening::StatusAdded { name: name.clone() },
+            ),
+            (
+                workflow::WorkflowEvent::BoardModeChanged {
+                    event_id,
+                    project_id,
+                    mode: workflow::BoardMode::Kanban,
+                    account_id,
+                    occurred_at,
+                },
+                Happening::BoardModeChanged {
+                    mode: BoardMode::Kanban,
+                },
             ),
             (
                 workflow::WorkflowEvent::StatusRenamed {

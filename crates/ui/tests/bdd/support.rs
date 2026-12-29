@@ -17,7 +17,7 @@ use ceiba_ui::gateway::{
     SavedPlugins, SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
     SprintEdit, SprintState, Version, VersionDraft, VersionState,
 };
-use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Burndown, Reports};
+use ceiba_ui::gateway::{ActivityEntry, ActivityPage, BoardMode, Burndown, Reports};
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardColumn, BoardIssue, BoardStatus,
     ColumnDraft, FileContent, IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType,
@@ -225,6 +225,7 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
         statuses,
         columns: Vec::new(),
         default_done,
+        mode: BoardMode::Sprint,
     }
 }
 
@@ -347,6 +348,8 @@ pub struct FakeServer {
     /// Every order of an issue in the backlog asked for, refused or not
     /// (E6-4).
     pub rank_requests: RefCell<Vec<(IssueId, Placement)>>,
+    /// The `neighbour_sprint` of each of them (D100): absent, none or one.
+    pub rank_sprints: RefCell<Vec<Option<Option<String>>>>,
     /// Every deletion of an issue asked for, refused or not (E4-8).
     pub delete_requests: RefCell<Vec<IssueId>>,
     /// How many subtasks each one accepted to lose (E2-6).
@@ -1496,6 +1499,12 @@ impl Gateway for FakeServer {
         let id = self.add_project_in(&name, &key, project.name.trim(), project.language);
         self.with_project_id(&id, |created| {
             created.members.insert(username, ProjectRole::Admin);
+            // A project of the Kanban template starts continuous (D100).
+            if project.template == ProjectTemplate::Kanban
+                && let Some(workflow) = &mut created.workflow
+            {
+                workflow.mode = BoardMode::Kanban;
+            }
         });
         Ok(id)
     }
@@ -1732,6 +1741,14 @@ impl Gateway for FakeServer {
             let Some(current) = found.sprints.iter().find(|saved| saved.id == sprint) else {
                 return Err(Self::code("sprint_not_found"));
             };
+            // A continuous board starts no sprint (D100).
+            if found
+                .workflow
+                .as_ref()
+                .is_some_and(|workflow| workflow.mode == BoardMode::Kanban)
+            {
+                return Err(Self::code("board_without_sprints"));
+            }
             if current.revision != revision {
                 return Err(Self::code("changed_meanwhile"));
             }
@@ -2476,10 +2493,14 @@ impl Gateway for FakeServer {
         project: &ProjectId,
         issue: &IssueId,
         placement: &Placement,
+        neighbour_sprint: Option<Option<&str>>,
     ) -> Result<BoardIssue, GatewayError> {
         self.rank_requests
             .borrow_mut()
             .push((issue.clone(), placement.clone()));
+        self.rank_sprints
+            .borrow_mut()
+            .push(neighbour_sprint.map(|sprint| sprint.map(str::to_owned)));
         self.enter(Call::RankIssue)?;
         if *placement == Placement::Keep {
             return Err(Self::code("malformed_request"));
@@ -2499,7 +2520,12 @@ impl Gateway for FakeServer {
             if !Board::listed_in_backlog(stored) {
                 return Err(Self::code("issue_not_in_backlog"));
             }
-            let sprint = stored.sprint.clone();
+            // The neighbour is where whoever drops it sees it: in the
+            // sprint said, or else that of the issue (D100).
+            let sprint = match neighbour_sprint {
+                Some(seen) => seen.map(str::to_owned),
+                None => stored.sprint.clone(),
+            };
             let new_rank = rank_next_to(&found.issues, issue, placement, |other| {
                 Board::listed_in_backlog(other) && other.sprint == sprint
             })?;
@@ -3328,6 +3354,10 @@ impl Gateway for FakeServer {
         let retiring_first = self.retiring_before_next_change.borrow_mut().take();
         let with_issues = self.statuses_with_issues.borrow().clone();
         let saved = self.with_project_id(project, |found| {
+            let active = found
+                .sprints
+                .iter()
+                .any(|sprint| sprint.state == SprintState::Active);
             let workflow = found
                 .workflow
                 .as_mut()
@@ -3412,6 +3442,17 @@ impl Gateway for FakeServer {
                 WorkflowChange::MakeDefaultDone(status) => {
                     position(status, workflow)?;
                     workflow.default_done = status.clone();
+                }
+                // With an active sprint a board cannot become continuous;
+                // the planned ones stay as they are (D100).
+                WorkflowChange::SetMode(mode) => {
+                    if workflow.mode == *mode {
+                        return Err(Self::code("board_mode_unchanged"));
+                    }
+                    if *mode == BoardMode::Kanban && active {
+                        return Err(Self::code("sprint_active"));
+                    }
+                    workflow.mode = *mode;
                 }
                 WorkflowChange::ConfigureColumns { from, columns } => {
                     let now: Vec<ColumnDraft> = shown(workflow)

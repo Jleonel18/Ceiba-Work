@@ -182,6 +182,7 @@ pub(crate) async fn start<P: PlanningPorts>(
         ports.sprints(),
         ports.planning_access(),
         ports.planning_rules(),
+        ports.sprint_board(),
         ports.clock(),
         ports.ids(),
     )

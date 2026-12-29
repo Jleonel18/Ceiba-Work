@@ -209,6 +209,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
         51,
         include_str!("../../rollbacks/postgres/0051_column_limit.sql"),
     ),
+    (
+        52,
+        include_str!("../../rollbacks/postgres/0052_board_mode.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a

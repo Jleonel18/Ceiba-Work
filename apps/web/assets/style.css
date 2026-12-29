@@ -1986,6 +1986,14 @@ a.btn {
   font-weight: 600;
 }
 
+.sprint-section .notice + a.btn {
+  margin-top: 16px;
+}
+.mode-blocking {
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+
 /* the columns scroll sideways inside the board, never the page */
 .kanban {
   display: flex;
@@ -2439,6 +2447,11 @@ dialog form.columns-form {
   }
   .board-tools .groups {
     gap: 12px;
+  }
+  .board-tools .mode .link-act,
+  a.btn#mode-sprints,
+  .sprint-section a.btn {
+    min-height: 44px;
   }
   /* fingers: every control of a column is at least 44 × 44 px */
   .kcol-title .grip {
@@ -4900,7 +4913,8 @@ dialog.issue-panel .dlg-body {
 }
 
 @media (max-width: 900px) {
-  .columns-form .x {
+  .columns-form .x,
+  .mode-form .x {
     width: 44px;
     height: 44px;
     margin: -8px -10px 0 0;

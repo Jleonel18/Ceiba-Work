@@ -271,7 +271,7 @@ impl Timeline {
 /// The issues of a project as a tree in time.
 pub(crate) struct Plan<'a> {
     board: &'a Board,
-    sprints: &'a [Sprint],
+    sprints: Vec<&'a Sprint>,
     timeline: &'a Timeline,
     /// The children of each issue, in order.
     children: HashMap<&'a IssueId, Vec<&'a BoardIssue>>,
@@ -279,7 +279,7 @@ pub(crate) struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    pub(crate) fn new(board: &'a Board, sprints: &'a [Sprint], timeline: &'a Timeline) -> Self {
+    pub(crate) fn new(board: &'a Board, sprints: Vec<&'a Sprint>, timeline: &'a Timeline) -> Self {
         let mut issues: Vec<&BoardIssue> = board.issues().iter().collect();
         issues.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
         let levels: HashMap<&IssueId, u8> = issues
@@ -346,7 +346,7 @@ impl<'a> Plan<'a> {
             .sprint
             .as_ref()
             .and_then(|id| self.sprints.iter().find(|sprint| sprint.id == *id))
-            .and_then(sprint_days)
+            .and_then(|sprint| sprint_days(sprint))
         {
             return Some(Bar {
                 start,
@@ -466,7 +466,7 @@ impl<'a> Plan<'a> {
             .map(|bar| (bar.start, bar.end));
         self.sprints
             .iter()
-            .filter_map(sprint_days)
+            .filter_map(|sprint| sprint_days(sprint))
             .chain(bars)
             .fold((today, today), |(low, high), (start, end)| {
                 (

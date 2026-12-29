@@ -2,7 +2,7 @@
 //! newest first. What happened to an issue is told in the words of its
 //! history, and leads to its panel.
 
-use ceiba_ui::gateway::{AccountId, ActivityEntry, Happened, ProjectId};
+use ceiba_ui::gateway::{AccountId, ActivityEntry, BoardMode, Happened, ProjectId};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::activity::ActivityNotice;
 use ceiba_ui::{Msg, Route};
@@ -60,6 +60,13 @@ fn sentence(
         Happened::ProjectCreated => format!("{who} {}", a.project_created),
         Happened::ProjectEdited => format!("{who} {}", a.project_edited),
         Happened::ProjectRulesChanged => format!("{who} {}", a.rules_changed),
+        Happened::BoardModeChanged(mode) => format!(
+            "{who} {}",
+            match mode {
+                BoardMode::Kanban => a.board_continuous,
+                BoardMode::Sprint => a.board_by_sprints,
+            }
+        ),
         Happened::MemberAdded(account, role) if oneself(account) => {
             did(a.member_joined, t.role(*role))
         }
@@ -393,6 +400,16 @@ mod tests {
                 Happened::ProjectRulesChanged,
                 "ana cambió las reglas del proyecto",
                 "ana changed the rules of the project",
+            ),
+            (
+                Happened::BoardModeChanged(BoardMode::Kanban),
+                "ana cambió el tablero a continuo",
+                "ana changed the board to continuous",
+            ),
+            (
+                Happened::BoardModeChanged(BoardMode::Sprint),
+                "ana cambió el tablero a sprints",
+                "ana changed the board to sprints",
             ),
             (
                 Happened::MemberAdded(luis(), ProjectRole::Member),

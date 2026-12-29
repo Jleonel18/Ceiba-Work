@@ -75,15 +75,22 @@ impl WorkflowTemplate {
         }
     }
 
-    /// The mode of the board the template starts with: the same for all
-    /// until E5-3 brings the continuous one (D83).
+    /// The mode of the board the template starts with: continuous for
+    /// Kanban, by sprints for the others (E5-3, D100). The admin of the
+    /// project changes it afterwards.
     pub fn board_mode(self) -> BoardMode {
-        BoardMode::Sprint
+        match self {
+            Self::Kanban => BoardMode::Kanban,
+            Self::Scrum | Self::BugTracking => BoardMode::Sprint,
+        }
     }
 }
 
-/// How the board of a project works. Kanban comes with E5-3, after the MVP.
+/// How the board of a project works (E5-3, D100).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BoardMode {
+    /// Worked by sprints.
     Sprint,
+    /// Continuous: no sprint is started.
+    Kanban,
 }

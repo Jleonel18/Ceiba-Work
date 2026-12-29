@@ -8,6 +8,7 @@
 //! (`authorization::authorize`).
 
 mod authorization;
+mod board_mode;
 mod configure;
 mod done_statuses;
 mod find_status;
@@ -17,6 +18,7 @@ mod prepare;
 mod removal;
 mod view;
 
+pub use board_mode::FindBoardMode;
 pub use configure::{ConfigureWorkflow, ConfigureWorkflowError, WorkflowChange};
 pub use done_statuses::FindDoneStatuses;
 pub use find_status::FindStatus;

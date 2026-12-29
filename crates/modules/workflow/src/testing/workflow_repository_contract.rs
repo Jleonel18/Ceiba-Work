@@ -11,8 +11,8 @@ use ceiba_kernel::{Id, Language, Timestamp};
 
 use crate::application::ports::{SaveNewOutcome, SaveOutcome, WorkflowRepository};
 use crate::domain::{
-    AccountId, Change, ColumnLayout, OrganizationId, ProjectId, StatusCategory, StatusId, WipLimit,
-    Workflow, WorkflowTemplate,
+    AccountId, BoardMode, Change, ColumnLayout, OrganizationId, ProjectId, StatusCategory,
+    StatusId, WipLimit, Workflow, WorkflowTemplate,
 };
 
 fn now() -> Timestamp {
@@ -277,6 +277,29 @@ pub async fn the_columns_of_the_board_are_kept<R: WorkflowRepository>(
         .map(|column| column.wip_limit.map(WipLimit::get))
         .collect();
     assert_eq!(limits, [Some(999), Some(1), None]);
+}
+
+/// The mode of the board is stored both ways, with its event (E5-3, D100).
+pub async fn the_mode_of_the_board_is_kept<R: WorkflowRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (mut workflow, created) = scrum(Language::Spanish);
+    repository
+        .save_new(&workflow, std::slice::from_ref(&created))
+        .await
+        .unwrap();
+    for mode in [BoardMode::Kanban, BoardMode::Sprint] {
+        let changed = workflow.set_board_mode(mode, change()).unwrap();
+        let outcome = repository
+            .save(&workflow, std::slice::from_ref(&changed))
+            .await
+            .unwrap();
+        assert_eq!(outcome, SaveOutcome::Saved);
+        let found = repository.find(workflow.project_id()).await.unwrap();
+        assert_eq!(found.as_ref(), Some(&workflow));
+        assert!(stored_event_ids().await.contains(&changed.id()));
+    }
 }
 
 pub async fn a_save_from_a_stale_copy_stores_nothing<R: WorkflowRepository>(

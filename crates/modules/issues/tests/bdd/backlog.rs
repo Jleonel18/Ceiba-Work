@@ -15,12 +15,24 @@ use crate::steps::{
 use crate::{IssuesWorld, LastOperation, Rejection, project_id};
 
 async fn rank_and_keep(world: &mut IssuesWorld, username: &str, key: &str, placement: Placement) {
+    rank_seen_in(world, username, key, placement, None).await;
+}
+
+/// As [`rank_and_keep`], saying in which sprint the neighbour is seen.
+async fn rank_seen_in(
+    world: &mut IssuesWorld,
+    username: &str,
+    key: &str,
+    placement: Placement,
+    neighbour_sprint: Option<Option<SprintId>>,
+) {
     let actor = account(world, username);
     world.rank_before_move = find_issue(world, key).map(|issue| issue.rank().clone());
     let project = project_of_key(key).to_owned();
     let command = RankIssueCommand {
         issue: issue_id(world, key),
         placement,
+        neighbour_sprint,
     };
     let result = RankIssue::new(
         &world.issues,
@@ -125,4 +137,56 @@ async fn backlog_without_a_gap(world: &mut IssuesWorld, key: String, lower: Stri
         );
         world.issues.seed_issue(issue).unwrap();
     }
+}
+
+// The one list of the continuous board (E5-3, D100)
+
+/// Where a scenario says the neighbour is seen: `el sprint "…"` or `ningún
+/// sprint`.
+fn seen_in(world: &IssuesWorld, words: &str) -> Option<SprintId> {
+    match words {
+        "ningún sprint" => None,
+        named => Some(sprint(world, quoted(named).first().expect("a sprint"))),
+    }
+}
+
+#[when(
+    regex = r#"^"([^"]+)" ordena en la lista única la tarea "([^"]+)" (después de|antes de) "([^"]+)", que ve en (ningún sprint|el sprint "[^"]+")$"#
+)]
+async fn ranks_in_one_list(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    side: String,
+    neighbour: String,
+    place: String,
+) {
+    let neighbour = issue_id(world, &neighbour);
+    let placement = match side.as_str() {
+        "después de" => Placement::After(neighbour),
+        _ => Placement::Before(neighbour),
+    };
+    let seen = seen_in(world, &place);
+    rank_seen_in(world, &username, &key, placement, Some(seen)).await;
+}
+
+/// Every story, task and bug of the project that is seen, whatever its
+/// sprint, in the order of the project.
+#[then(regex = r#"^la lista única del proyecto "([^"]+)" tiene las tareas (.+)$"#)]
+async fn one_list_has(world: &mut IssuesWorld, project: String, list: String) {
+    let mut issues: Vec<Issue> = world
+        .issues
+        .issues_of(project_id(world, &project))
+        .into_iter()
+        .filter(|issue| {
+            !world.issues.is_deleted(issue.id())
+                && !matches!(issue.issue_type(), IssueType::Epic | IssueType::Subtask)
+        })
+        .collect();
+    issues.sort_by(|left, right| left.rank().cmp(right.rank()));
+    let keys: Vec<String> = issues
+        .iter()
+        .map(|issue| format!("{project}-{}", issue.number().get()))
+        .collect();
+    assert_eq!(keys, quoted(&list));
 }

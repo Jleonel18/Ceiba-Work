@@ -34,6 +34,8 @@ impl SprintFormError {
 pub enum SprintStartNotice {
     DatesRequired,
     AnotherSprintActive,
+    /// `board_without_sprints`: the board is continuous (E5-3, D100).
+    BoardWithoutSprints,
     AlreadyActive,
     ChangedMeanwhile,
     Unreachable,
