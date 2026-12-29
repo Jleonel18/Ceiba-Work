@@ -3,7 +3,7 @@ use ceiba_kernel::{Id, Language, Timestamp};
 use super::events::WorkflowEvent;
 use super::references::{AccountId, OrganizationId, ProjectId};
 use super::status::{
-    RetirementMark, Status, StatusCategory, StatusId, StatusName, StatusNameViolation,
+    ColumnName, RetirementMark, Status, StatusCategory, StatusId, StatusName, StatusNameViolation,
 };
 use super::template::{BoardMode, WorkflowTemplate};
 
@@ -32,6 +32,14 @@ pub enum WorkflowViolation {
     IncompleteOrder,
     /// The statuses are already in that order.
     SameOrder,
+    /// The order separates the statuses of a column (E5-5, D98).
+    SplitColumn,
+    /// The name of a column with several statuses is missing or not valid.
+    ColumnName(StatusNameViolation),
+    /// A column without statuses.
+    EmptyColumn,
+    /// The columns are already like that.
+    SameColumns,
     /// The status is being removed: it can be neither renamed, nor moved to
     /// another group, nor made the default done status (D42).
     StatusRetiring,
@@ -55,13 +63,47 @@ pub struct Change {
     pub now: Timestamp,
 }
 
-/// A column of the board. Until E5-5 (after the MVP) there is one per
-/// status, in the order of the statuses (D37).
+/// A column of the board as it is shown: with its own name, or with the one
+/// of its only status (E5-5, D98).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardColumn {
-    pub name: StatusName,
+    pub name: ColumnName,
     pub statuses: Vec<StatusId>,
 }
+
+/// A column as the workflow keeps it: the next `len` statuses in order. It
+/// has a name of its own only when it has several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnRun {
+    pub len: usize,
+    pub name: Option<ColumnName>,
+}
+
+impl ColumnRun {
+    /// The column of one status.
+    fn single() -> Self {
+        Self { len: 1, name: None }
+    }
+}
+
+/// A column as it is asked for: its statuses, and its name if it has several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnLayout {
+    pub name: Option<String>,
+    pub statuses: Vec<StatusId>,
+}
+
+/// A column as it was configured, with its own name if it has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfiguredColumn {
+    pub name: Option<ColumnName>,
+    pub statuses: Vec<StatusId>,
+}
+
+/// Stored columns that do not match the statuses: an empty one, statuses
+/// without a column, or a name that should not be there or is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrokenColumns;
 
 /// The board of a project as it is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,12 +119,16 @@ pub struct Board {
 /// Invariants: every group has at least one status that is not being
 /// removed; no two statuses share a name, ignoring case, also with the ones
 /// being removed; the default done status is one of them, belongs to the
-/// done group and is not being removed (D37, D42).
+/// done group and is not being removed (D37, D42). Every status is in one
+/// column of the board, a run of consecutive statuses; a column of several
+/// has a name and a column of one has none (D98).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workflow {
     project_id: ProjectId,
     organization_id: OrganizationId,
     statuses: Vec<Status>,
+    /// The columns, from left to right: they split `statuses` in runs.
+    columns: Vec<ColumnRun>,
     default_done: StatusId,
     board_mode: BoardMode,
     /// Starts at 1 and grows by one with every change: a save made from a
@@ -122,6 +168,7 @@ impl Workflow {
             project_id,
             organization_id,
             statuses: statuses.clone(),
+            columns: vec![ColumnRun::single(); statuses.len()],
             default_done,
             board_mode: template.board_mode(),
             revision: 1,
@@ -140,28 +187,41 @@ impl Workflow {
         (workflow, event)
     }
 
-    /// Rebuilds a workflow that is already stored, without checks or events.
+    /// Rebuilds a workflow that is already stored, without events. Only the
+    /// columns are checked against the statuses.
     #[allow(clippy::too_many_arguments)]
     pub fn restore(
         project_id: ProjectId,
         organization_id: OrganizationId,
         statuses: Vec<Status>,
+        columns: Vec<ColumnRun>,
         default_done: StatusId,
         board_mode: BoardMode,
         revision: u32,
         created_at: Timestamp,
         updated_at: Timestamp,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, BrokenColumns> {
+        let mut left = statuses.len();
+        for column in &columns {
+            if column.len == 0 || column.name.is_some() != (column.len > 1) {
+                return Err(BrokenColumns);
+            }
+            left = left.checked_sub(column.len).ok_or(BrokenColumns)?;
+        }
+        if left != 0 {
+            return Err(BrokenColumns);
+        }
+        Ok(Self {
             project_id,
             organization_id,
             statuses,
+            columns,
             default_done,
             board_mode,
             revision,
             created_at,
             updated_at,
-        }
+        })
     }
 
     pub fn project_id(&self) -> ProjectId {
@@ -213,19 +273,104 @@ impl Workflow {
         self.updated_at
     }
 
-    /// The board: one column per status, in their order (D37).
+    /// The columns, from left to right, as runs of [`Self::statuses`].
+    pub fn column_runs(&self) -> &[ColumnRun] {
+        &self.columns
+    }
+
+    /// Each column with its statuses.
+    fn columns_with_statuses(&self) -> impl Iterator<Item = (&ColumnRun, &[Status])> {
+        let mut rest = self.statuses.as_slice();
+        self.columns.iter().map(move |column| {
+            let (statuses, after) = rest.split_at(column.len);
+            rest = after;
+            (column, statuses)
+        })
+    }
+
+    /// The board: its columns with the name each one shows (D98).
     pub fn board(&self) -> Board {
         Board {
             mode: self.board_mode,
             columns: self
-                .statuses
-                .iter()
-                .map(|status| BoardColumn {
-                    name: status.name().clone(),
-                    statuses: vec![status.id()],
+                .columns_with_statuses()
+                .map(|(column, statuses)| BoardColumn {
+                    name: column
+                        .name
+                        .clone()
+                        // A column without a name has exactly one status.
+                        .unwrap_or_else(|| ColumnName::from(statuses[0].name())),
+                    statuses: statuses.iter().map(Status::id).collect(),
                 })
                 .collect(),
         }
+    }
+
+    /// Whether the columns are the ones of `layout`. The name of a column of
+    /// one status is not looked at: it is the one of its status (D98).
+    pub fn has_columns(&self, layout: &[ColumnLayout]) -> bool {
+        self.columns.len() == layout.len()
+            && self
+                .columns_with_statuses()
+                .zip(layout)
+                .all(|((column, statuses), seen)| {
+                    statuses
+                        .iter()
+                        .map(Status::id)
+                        .eq(seen.statuses.iter().copied())
+                        && column
+                            .name
+                            .as_ref()
+                            .is_none_or(|name| seen.name.as_deref() == Some(name.as_str()))
+                })
+    }
+
+    /// Groups the statuses into the columns of `layout`, from left to right,
+    /// which names each status exactly once: their order becomes the one of
+    /// the layout. A column of one status keeps no name of its own (D98).
+    pub fn configure_columns(
+        &mut self,
+        layout: &[ColumnLayout],
+        change: Change,
+    ) -> Result<WorkflowEvent, WorkflowViolation> {
+        if layout.iter().any(|column| column.statuses.is_empty()) {
+            return Err(WorkflowViolation::EmptyColumn);
+        }
+        let order: Vec<StatusId> = layout
+            .iter()
+            .flat_map(|column| column.statuses.iter().copied())
+            .collect();
+        let statuses = self.in_order(&order)?;
+        let columns = layout
+            .iter()
+            .map(|column| {
+                let len = column.statuses.len();
+                let name = (len > 1)
+                    .then(|| ColumnName::new(column.name.as_deref().unwrap_or_default()))
+                    .transpose()
+                    .map_err(WorkflowViolation::ColumnName)?;
+                Ok(ColumnRun { len, name })
+            })
+            .collect::<Result<Vec<_>, WorkflowViolation>>()?;
+        if statuses == self.statuses && columns == self.columns {
+            return Err(WorkflowViolation::SameColumns);
+        }
+        self.statuses = statuses;
+        self.columns = columns;
+        let now = self.touch(change.now);
+        Ok(WorkflowEvent::BoardColumnsConfigured {
+            event_id: change.event_id,
+            project_id: self.project_id,
+            columns: self
+                .columns_with_statuses()
+                .map(|(column, statuses)| ConfiguredColumn {
+                    name: column.name.clone(),
+                    statuses: statuses.iter().map(Status::id).collect(),
+                })
+                .collect(),
+            account_id: change.actor,
+            occurred_at: now,
+        })
     }
 
     /// Adds a status at the end, in `category`.
@@ -239,6 +384,8 @@ impl Workflow {
         let name = StatusName::new(name)?;
         self.check_name_free(&name, None)?;
         self.statuses.push(Status::new(id, name.clone(), category));
+        // In a column of its own, at the end (D98).
+        self.columns.push(ColumnRun::single());
         let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusAdded {
             event_id: change.event_id,
@@ -310,12 +457,33 @@ impl Workflow {
     }
 
     /// Puts the statuses in the order of `order`, which names each of them
-    /// exactly once.
+    /// exactly once. It moves whole columns: the statuses of one may change
+    /// their order, but stay together (D98).
     pub fn reorder(
         &mut self,
         order: &[StatusId],
         change: Change,
     ) -> Result<WorkflowEvent, WorkflowViolation> {
+        let reordered = self.in_order(order)?;
+        if reordered == self.statuses {
+            return Err(WorkflowViolation::SameOrder);
+        }
+        let columns = self.columns_in_order(order)?;
+        self.statuses = reordered;
+        self.columns = columns;
+        let now = self.touch(change.now);
+        Ok(WorkflowEvent::StatusesReordered {
+            event_id: change.event_id,
+            project_id: self.project_id,
+            order: order.to_vec(),
+            account_id: change.actor,
+            occurred_at: now,
+        })
+    }
+
+    /// The statuses in the order of `order`, which names each of them
+    /// exactly once.
+    fn in_order(&self, order: &[StatusId]) -> Result<Vec<Status>, WorkflowViolation> {
         let complete = order.len() == self.statuses.len()
             && self.statuses.iter().all(|status| {
                 order
@@ -327,28 +495,33 @@ impl Workflow {
         if !complete {
             return Err(WorkflowViolation::IncompleteOrder);
         }
-        if self
-            .statuses
+        order
             .iter()
-            .map(Status::id)
-            .eq(order.iter().copied())
-        {
-            return Err(WorkflowViolation::SameOrder);
+            .map(|id| Ok(self.statuses[self.index_of(*id)?].clone()))
+            .collect()
+    }
+
+    /// The columns in the order their statuses have in `order`, which names
+    /// every status exactly once.
+    fn columns_in_order(&self, order: &[StatusId]) -> Result<Vec<ColumnRun>, WorkflowViolation> {
+        let mut columns = Vec::with_capacity(self.columns.len());
+        let mut rest = order;
+        while let Some(first) = rest.first() {
+            let (column, statuses) = self
+                .columns_with_statuses()
+                .find(|(_, statuses)| statuses.iter().any(|status| status.id() == *first))
+                .ok_or(WorkflowViolation::StatusNotFound)?;
+            let together = rest.get(..column.len).is_some_and(|run| {
+                run.iter()
+                    .all(|id| statuses.iter().any(|status| status.id() == *id))
+            });
+            if !together {
+                return Err(WorkflowViolation::SplitColumn);
+            }
+            columns.push(column.clone());
+            rest = &rest[column.len..];
         }
-        let mut reordered = Vec::with_capacity(order.len());
-        for id in order {
-            let index = self.index_of(*id)?;
-            reordered.push(self.statuses[index].clone());
-        }
-        self.statuses = reordered;
-        let now = self.touch(change.now);
-        Ok(WorkflowEvent::StatusesReordered {
-            event_id: change.event_id,
-            project_id: self.project_id,
-            order: order.to_vec(),
-            account_id: change.actor,
-            occurred_at: now,
-        })
+        Ok(columns)
     }
 
     /// First step of removing a status (D42): it is marked as retiring, with
@@ -392,6 +565,7 @@ impl Workflow {
         change: Change,
     ) -> Result<WorkflowEvent, WorkflowViolation> {
         let index = self.index_retiring(id, mark)?;
+        self.leave_column(index);
         let removed = self.statuses.remove(index);
         let now = self.touch(change.now);
         Ok(WorkflowEvent::StatusRemoved {
@@ -448,6 +622,27 @@ impl Workflow {
             account_id: change.actor,
             occurred_at: now,
         })
+    }
+
+    /// Takes the status at `index` out of its column: the column left with
+    /// one status loses its name, and the one left with none goes (D98).
+    fn leave_column(&mut self, index: usize) {
+        let mut before = 0;
+        let Some(position) = self.columns.iter().position(|column| {
+            before += column.len;
+            index < before
+        }) else {
+            return;
+        };
+        let column = &mut self.columns[position];
+        column.len -= 1;
+        match column.len {
+            0 => {
+                self.columns.remove(position);
+            }
+            1 => column.name = None,
+            _ => {}
+        }
     }
 
     fn index_of(&self, id: StatusId) -> Result<usize, WorkflowViolation> {
@@ -810,5 +1005,278 @@ mod tests {
         );
         assert!(workflow.complete_removal(pending, second, change()).is_ok());
         assert_eq!(names(&workflow), ["Por hacer", "En curso", "Hecho"]);
+    }
+
+    fn layout(workflow: &Workflow, columns: &[(Option<&str>, &[&str])]) -> Vec<ColumnLayout> {
+        columns
+            .iter()
+            .map(|(name, statuses)| ColumnLayout {
+                name: name.map(str::to_owned),
+                statuses: statuses.iter().map(|one| id_of(workflow, one)).collect(),
+            })
+            .collect()
+    }
+
+    /// Each column as the name it shows and the names of its statuses.
+    fn columns(workflow: &Workflow) -> Vec<(String, Vec<String>)> {
+        workflow
+            .board()
+            .columns
+            .into_iter()
+            .map(|column| {
+                let statuses = column
+                    .statuses
+                    .iter()
+                    .map(|id| workflow.status(*id).unwrap().name().as_str().to_owned())
+                    .collect();
+                (column.name.as_str().to_owned(), statuses)
+            })
+            .collect()
+    }
+
+    fn column(name: &str, statuses: &[&str]) -> (String, Vec<String>) {
+        (
+            name.to_owned(),
+            statuses.iter().map(|&one| one.to_owned()).collect(),
+        )
+    }
+
+    /// Scrum with «En revisión», and «En curso» and «En revisión» together
+    /// in «Desarrollo».
+    fn grouped() -> Workflow {
+        let mut workflow = scrum(Language::Spanish);
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "En revisión",
+                StatusCategory::InProgress,
+                change(),
+            )
+            .unwrap();
+        let columns = layout(
+            &workflow,
+            &[
+                (None, &["Por hacer"]),
+                (Some("Desarrollo"), &["En curso", "En revisión"]),
+                (None, &["Hecho"]),
+            ],
+        );
+        workflow.configure_columns(&columns, change()).unwrap();
+        workflow
+    }
+
+    #[test]
+    fn configuring_the_columns_orders_the_statuses_and_tells_every_column() {
+        let mut workflow = scrum(Language::Spanish);
+        let wanted = layout(
+            &workflow,
+            &[
+                (Some("  Trabajo  "), &["Hecho", "Por hacer"]),
+                (Some("x"), &["En curso"]),
+            ],
+        );
+        let event = workflow.configure_columns(&wanted, change()).unwrap();
+        assert_eq!(names(&workflow), ["Hecho", "Por hacer", "En curso"]);
+        assert_eq!(
+            columns(&workflow),
+            [
+                column("Trabajo", &["Hecho", "Por hacer"]),
+                column("En curso", &["En curso"]),
+            ]
+        );
+        assert_eq!(workflow.revision(), 2);
+        let WorkflowEvent::BoardColumnsConfigured { columns, .. } = event else {
+            panic!("{event:?}");
+        };
+        let names: Vec<Option<&str>> = columns
+            .iter()
+            .map(|column| column.name.as_ref().map(ColumnName::as_str))
+            .collect();
+        // The name given to a column of one status is not kept.
+        assert_eq!(names, [Some("Trabajo"), None]);
+        assert_eq!(columns[0].statuses, wanted[0].statuses);
+    }
+
+    #[test]
+    fn a_wrong_layout_leaves_the_workflow_as_it_was() {
+        let mut workflow = grouped();
+        let before = workflow.clone();
+        let too_long = "a".repeat(41);
+        let all: &[&str] = &["Por hacer", "En curso", "En revisión", "Hecho"];
+        for (wanted, violation) in [
+            (
+                layout(&workflow, &[(None, all)]),
+                WorkflowViolation::ColumnName(StatusNameViolation::Empty),
+            ),
+            (
+                layout(&workflow, &[(Some(too_long.as_str()), all)]),
+                WorkflowViolation::ColumnName(StatusNameViolation::TooLong),
+            ),
+            (
+                layout(&workflow, &[(Some("a\0"), all)]),
+                WorkflowViolation::ColumnName(StatusNameViolation::InvalidCharacter),
+            ),
+            (
+                layout(&workflow, &[(Some("Todo"), all), (None, &[])]),
+                WorkflowViolation::EmptyColumn,
+            ),
+            (
+                layout(&workflow, &[(Some("Todo"), &all[1..])]),
+                WorkflowViolation::IncompleteOrder,
+            ),
+            (
+                layout(&workflow, &[(Some("Todo"), all), (None, &["Hecho"])]),
+                WorkflowViolation::IncompleteOrder,
+            ),
+            (
+                layout(
+                    &workflow,
+                    &[
+                        (Some("Se ignora"), &["Por hacer"]),
+                        (Some("Desarrollo"), &["En curso", "En revisión"]),
+                        (None, &["Hecho"]),
+                    ],
+                ),
+                WorkflowViolation::SameColumns,
+            ),
+        ] {
+            assert_eq!(
+                workflow.configure_columns(&wanted, change()),
+                Err(violation)
+            );
+            assert_eq!(workflow, before);
+        }
+    }
+
+    #[test]
+    fn an_order_moves_whole_columns_with_their_names() {
+        let mut workflow = grouped();
+        let order =
+            ["En revisión", "En curso", "Hecho", "Por hacer"].map(|name| id_of(&workflow, name));
+        workflow.reorder(&order, change()).unwrap();
+        assert_eq!(
+            columns(&workflow),
+            [
+                column("Desarrollo", &["En revisión", "En curso"]),
+                column("Hecho", &["Hecho"]),
+                column("Por hacer", &["Por hacer"]),
+            ]
+        );
+        // Inside its column a status changes its place.
+        let inside =
+            ["Hecho", "Por hacer", "En curso", "En revisión"].map(|name| id_of(&workflow, name));
+        assert!(workflow.clone().reorder(&inside, change()).is_ok());
+        let before = workflow.clone();
+        for split in [
+            ["En revisión", "Hecho", "En curso", "Por hacer"],
+            ["Hecho", "En revisión", "Por hacer", "En curso"],
+        ] {
+            let order = split.map(|name| id_of(&workflow, name));
+            assert_eq!(
+                workflow.reorder(&order, change()),
+                Err(WorkflowViolation::SplitColumn)
+            );
+        }
+        assert_eq!(workflow, before);
+    }
+
+    #[test]
+    fn a_column_loses_its_name_and_then_goes_as_its_statuses_are_removed() {
+        let mut workflow = grouped();
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Probando",
+                StatusCategory::InProgress,
+                change(),
+            )
+            .unwrap();
+        let wanted = layout(
+            &workflow,
+            &[
+                (None, &["Por hacer"]),
+                (Some("Desarrollo"), &["En curso", "En revisión", "Probando"]),
+                (None, &["Hecho"]),
+            ],
+        );
+        workflow.configure_columns(&wanted, change()).unwrap();
+        let remove = |workflow: &mut Workflow, name: &str| {
+            let id = id_of(workflow, name);
+            workflow.begin_removal(id, change()).unwrap();
+            let mark = workflow.status(id).unwrap().retiring().unwrap();
+            // Still in its column while it is retiring.
+            assert!(
+                workflow
+                    .board()
+                    .columns
+                    .iter()
+                    .any(|column| column.statuses.contains(&id))
+            );
+            workflow.complete_removal(id, mark, change()).unwrap();
+        };
+        remove(&mut workflow, "Probando");
+        assert_eq!(
+            columns(&workflow)[1],
+            column("Desarrollo", &["En curso", "En revisión"])
+        );
+        remove(&mut workflow, "En curso");
+        assert_eq!(
+            columns(&workflow)[1],
+            column("En revisión", &["En revisión"])
+        );
+        assert_eq!(workflow.column_runs()[1].name, None);
+        // A second in-progress status, so that the first one can go.
+        workflow
+            .add_status(
+                StatusId::new(new_id()),
+                "Otro",
+                StatusCategory::InProgress,
+                change(),
+            )
+            .unwrap();
+        remove(&mut workflow, "En revisión");
+        assert_eq!(
+            columns(&workflow),
+            [
+                column("Por hacer", &["Por hacer"]),
+                column("Hecho", &["Hecho"]),
+                column("Otro", &["Otro"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn stored_columns_have_to_match_the_statuses() {
+        let workflow = grouped();
+        let restore = |runs: Vec<ColumnRun>| {
+            Workflow::restore(
+                workflow.project_id(),
+                workflow.organization_id(),
+                workflow.statuses().to_vec(),
+                runs,
+                workflow.default_done(),
+                workflow.board_mode(),
+                workflow.revision(),
+                workflow.created_at(),
+                workflow.updated_at(),
+            )
+        };
+        let run = |len, name: Option<&str>| ColumnRun {
+            len,
+            name: name.map(|name| ColumnName::new(name).unwrap()),
+        };
+        assert_eq!(
+            restore(workflow.column_runs().to_vec()),
+            Ok(workflow.clone())
+        );
+        for broken in [
+            vec![run(3, Some("a"))],
+            vec![run(5, Some("a"))],
+            vec![run(4, Some("a")), run(0, None)],
+            vec![run(4, None)],
+            vec![run(3, Some("a")), run(1, Some("b"))],
+        ] {
+            assert_eq!(restore(broken), Err(BrokenColumns));
+        }
     }
 }

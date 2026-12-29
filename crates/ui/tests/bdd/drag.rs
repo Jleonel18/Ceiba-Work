@@ -25,8 +25,18 @@ fn column_named(world: &UiWorld, name: &str) -> StatusId {
     board(world)
         .columns()
         .iter()
-        .find(|column| column.name == name)
+        .find(|column| column.name() == name)
         .unwrap_or_else(|| panic!("no column {name:?}"))
+        .id()
+        .clone()
+}
+
+fn status_named(world: &UiWorld, name: &str) -> StatusId {
+    board(world)
+        .statuses()
+        .iter()
+        .find(|status| status.name == name)
+        .unwrap_or_else(|| panic!("no status {name:?}"))
         .id
         .clone()
 }
@@ -128,7 +138,7 @@ async fn drops_in_place(world: &mut UiWorld, key: String) {
     drop_card(world, issue, status, gap).await;
 }
 
-fn last_move(world: &UiWorld) -> (IssueId, StatusId, StatusId, Placement) {
+fn last_move(world: &UiWorld) -> (IssueId, StatusId, StatusId, Placement, Option<StatusId>) {
     world
         .server
         .move_requests
@@ -139,11 +149,12 @@ fn last_move(world: &UiWorld) -> (IssueId, StatusId, StatusId, Placement) {
 }
 
 fn asked_to_place(world: &UiWorld, key: &str, from: &str, to: &str, placement: Placement) {
-    let (issue, sent_from, sent_to, sent_placement) = last_move(world);
+    let (issue, sent_from, sent_to, sent_placement, seen) = last_move(world);
     assert_eq!(issue, issue_id(world, key));
-    assert_eq!(sent_from, column_named(world, from));
-    assert_eq!(sent_to, column_named(world, to));
+    assert_eq!(sent_from, status_named(world, from));
+    assert_eq!(sent_to, status_named(world, to));
     assert_eq!(sent_placement, placement);
+    assert_eq!(seen, None);
 }
 
 #[then(expr = "se pide mover la tarea {string} de {string} a {string} después de {string}")]

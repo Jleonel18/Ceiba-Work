@@ -42,10 +42,10 @@ fn quoted(list: &str) -> Vec<String> {
         .collect()
 }
 
-/// The column with that name, as the person sees it.
+/// The status with that name; one alone in its column is named like it.
 fn column<'a>(world: &'a UiWorld, name: &str) -> &'a BoardStatus {
     board(world)
-        .columns()
+        .statuses()
         .iter()
         .find(|column| column.name == name)
         .unwrap_or_else(|| panic!("no column {name:?} on the board"))
@@ -55,12 +55,24 @@ fn id(world: &UiWorld, name: &str) -> StatusId {
     column(world, name).id.clone()
 }
 
+/// The names of the columns, as the person sees them.
 fn names(world: &UiWorld) -> Vec<String> {
     board(world)
         .columns()
         .iter()
-        .map(|column| column.name.clone())
+        .map(|column| column.name().to_owned())
         .collect()
+}
+
+/// Any status of the column with that name: what addresses it (D98).
+fn column_key(world: &UiWorld, name: &str) -> StatusId {
+    board(world)
+        .columns()
+        .iter()
+        .find(|column| column.name() == name)
+        .unwrap_or_else(|| panic!("no column {name:?} on the board"))
+        .id()
+        .clone()
 }
 
 /// The name of a status in the server, to read the requests.
@@ -603,8 +615,8 @@ fn renaming_taken(world: &mut UiWorld, name: String) {
 
 #[when(expr = "arrastra la columna {string} antes de {string}")]
 async fn drags(world: &mut UiWorld, name: String, before: String) {
-    let status = id(world, &name);
-    let before = id(world, &before);
+    let status = column_key(world, &name);
+    let before = column_key(world, &before);
     world
         .send(Msg::ColumnDropped {
             status,

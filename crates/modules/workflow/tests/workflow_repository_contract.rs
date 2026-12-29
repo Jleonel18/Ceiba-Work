@@ -52,6 +52,15 @@ fn the_order_and_the_default_done_status_are_kept() {
 }
 
 #[test]
+fn the_columns_of_the_board_are_kept() {
+    let repository = InMemoryWorkflowRepository::new();
+    block_on(contract::the_columns_of_the_board_are_kept(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
 fn a_save_from_a_stale_copy_stores_nothing() {
     let repository = InMemoryWorkflowRepository::new();
     block_on(contract::a_save_from_a_stale_copy_stores_nothing(

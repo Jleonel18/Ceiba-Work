@@ -677,7 +677,7 @@ fn Section(sprint: Option<Sprint>, rows: RowDragging) -> impl IntoView {
                             .map(|issue| Row {
                                 issue: issue.clone(),
                                 status: board
-                                    .column(&issue.status)
+                                    .status(&issue.status)
                                     .map(|column| (column.name.clone(), column.group)),
                             })
                             .collect()

@@ -14,11 +14,12 @@ use crate::error::workflow_storage_error;
 use crate::event_row::workflow_event_row;
 use crate::workflow_row::{
     StatusColumns, WorkflowColumns, board_mode_to_text, category_to_text, positioned,
-    workflow_from_columns,
+    positioned_columns, workflow_from_columns,
 };
 
 /// Workflows in the `workflow` table of a PostgreSQL database, their statuses
-/// in `status` and their events in `change_event` (E5-1).
+/// in `status`, the columns of the board in `board_column` (E5-5) and their
+/// events in `change_event` (E5-1).
 #[derive(Debug, Clone)]
 pub struct PostgresWorkflowRepository {
     pool: PgPool,
@@ -55,13 +56,15 @@ async fn save_statuses(
             .await
             .map_err(workflow_storage_error)?;
     }
-    for (position, status) in positioned(workflow) {
+    for (position, column, status) in positioned(workflow) {
         sqlx::query(
-            "INSERT INTO status (id, project_id, name, category, position, retiring_since)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)
+            "INSERT INTO status
+                 (id, project_id, name, category, position, retiring_since, board_column)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)
              ON CONFLICT (id) DO UPDATE
                  SET name = excluded.name, category = excluded.category,
-                     position = excluded.position, retiring_since = excluded.retiring_since
+                     position = excluded.position, retiring_since = excluded.retiring_since,
+                     board_column = excluded.board_column
                  WHERE status.project_id = excluded.project_id",
         )
         .bind(status.id().as_id().to_string())
@@ -70,6 +73,32 @@ async fn save_statuses(
         .bind(category_to_text(status.category()))
         .bind(position)
         .bind(status.retiring().map(|mark| i64::from(mark.revision())))
+        .bind(column)
+        .execute(&mut **transaction)
+        .await
+        .map_err(workflow_storage_error)?;
+    }
+    Ok(())
+}
+
+/// Writes the columns of the board again, all of them.
+async fn save_columns(
+    transaction: &mut Transaction<'_, Postgres>,
+    workflow: &Workflow,
+) -> Result<(), StorageError> {
+    let project = workflow.project_id().as_id().to_string();
+    sqlx::query("DELETE FROM board_column WHERE project_id = $1::uuid")
+        .bind(&project)
+        .execute(&mut **transaction)
+        .await
+        .map_err(workflow_storage_error)?;
+    for (position, name) in positioned_columns(workflow) {
+        sqlx::query(
+            "INSERT INTO board_column (project_id, position, name) VALUES ($1::uuid, $2, $3)",
+        )
+        .bind(&project)
+        .bind(position)
+        .bind(name)
         .execute(&mut **transaction)
         .await
         .map_err(workflow_storage_error)?;
@@ -121,6 +150,7 @@ impl WorkflowRepository for PostgresWorkflowRepository {
             return Ok(SaveNewOutcome::AlreadyExists);
         }
         save_statuses(&mut transaction, workflow).await?;
+        save_columns(&mut transaction, workflow).await?;
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(workflow_storage_error)?;
         Ok(SaveNewOutcome::Saved)
@@ -135,9 +165,15 @@ impl WorkflowRepository for PostgresWorkflowRepository {
                     w.created_at, w.updated_at,
                     s.id::text AS status_id, s.name AS status_name,
                     s.category AS status_category,
-                    s.retiring_since AS status_retiring_since
+                    s.retiring_since AS status_retiring_since,
+                    s.board_column AS status_board_column,
+                    c.position AS column_position, c.name AS column_name,
+                    (SELECT COUNT(*) FROM board_column n WHERE n.project_id = w.project_id)
+                        AS column_count
              FROM workflow w
              LEFT JOIN status s ON s.project_id = w.project_id
+             LEFT JOIN board_column c
+                 ON c.project_id = s.project_id AND c.position = s.board_column
              WHERE w.project_id = $1::uuid
              ORDER BY s.position",
         )
@@ -146,8 +182,8 @@ impl WorkflowRepository for PostgresWorkflowRepository {
         .await
         .map_err(workflow_storage_error)?;
         // One statement sees one snapshot of the database in both engines:
-        // the workflow and its statuses are always of the same version,
-        // even while another process saves a change.
+        // the workflow, its statuses and its columns are always of the same
+        // version, even while another process saves a change.
         let Some(first) = rows.first() else {
             return Ok(None);
         };
@@ -189,6 +225,7 @@ impl WorkflowRepository for PostgresWorkflowRepository {
             return Ok(SaveOutcome::Stale);
         }
         save_statuses(&mut transaction, workflow).await?;
+        save_columns(&mut transaction, workflow).await?;
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(workflow_storage_error)?;
         Ok(SaveOutcome::Saved)
@@ -212,6 +249,13 @@ fn status_from_row(row: &PgRow) -> Result<Option<StatusColumns>, StorageError> {
         retiring_since: row
             .try_get("status_retiring_since")
             .map_err(workflow_storage_error)?,
+        board_column: row
+            .try_get("status_board_column")
+            .map_err(workflow_storage_error)?,
+        column_position: row
+            .try_get("column_position")
+            .map_err(workflow_storage_error)?,
+        column_name: row.try_get("column_name").map_err(workflow_storage_error)?,
     }))
 }
 
@@ -226,6 +270,9 @@ fn workflow_from_row(row: &PgRow, statuses: Vec<StatusColumns>) -> Result<Workfl
             organization_id: &text(row, "organization_id")?,
             default_done: &text(row, "default_done")?,
             board_mode: &text(row, "board_mode")?,
+            column_count: row
+                .try_get("column_count")
+                .map_err(workflow_storage_error)?,
             revision: row.try_get("revision").map_err(workflow_storage_error)?,
             created_at: instant("created_at")?,
             updated_at: instant("updated_at")?,

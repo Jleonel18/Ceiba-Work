@@ -626,6 +626,18 @@ impl From<WorkflowViolation> for ApiError {
             WorkflowViolation::SameCategory => conflict("same_status_category"),
             WorkflowViolation::IncompleteOrder => unprocessable("incomplete_status_order"),
             WorkflowViolation::SameOrder => conflict("same_status_order"),
+            WorkflowViolation::SplitColumn => unprocessable("column_split"),
+            WorkflowViolation::ColumnName(StatusNameViolation::Empty) => {
+                unprocessable("column_name_missing")
+            }
+            WorkflowViolation::ColumnName(StatusNameViolation::TooLong) => {
+                unprocessable("column_name_too_long")
+            }
+            WorkflowViolation::ColumnName(StatusNameViolation::InvalidCharacter) => {
+                unprocessable("column_name_invalid_character")
+            }
+            WorkflowViolation::EmptyColumn => unprocessable("column_without_statuses"),
+            WorkflowViolation::SameColumns => conflict("columns_unchanged"),
             // Neither renamed, nor regrouped, nor the default done while
             // it is being removed (D42).
             WorkflowViolation::StatusRetiring => conflict("status_retiring"),

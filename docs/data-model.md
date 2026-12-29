@@ -164,10 +164,9 @@ erDiagram
     int admission "admission revision in identity"
   }
   BOARD_COLUMN {
-    uuid id PK
-    uuid project_id FK
-    string name
-    int position
+    uuid project_id PK
+    string name "null with a single status"
+    int position PK
     int wip_limit "optional"
   }
   WORKFLOW {
@@ -180,7 +179,7 @@ erDiagram
   STATUS {
     uuid id PK
     uuid project_id FK
-    uuid column_id FK "since E5-5"
+    int board_column "position of its column"
     string name
     string category
     int position
@@ -462,7 +461,7 @@ Notes:
 - `PROJECT_KEY`, `DELETED_PROJECT` and `PROJECT.description` arrive with the migration `0034_project_keys` (E2-3, E2-4, D68). `PROJECT_KEY` has one row per key a project has or had, unique in the organization; `PROJECT.key` says which is the current one. `DELETED_PROJECT` remembers what was deleted, when and by whom: deleting a project moves its row there and deletes its memberships, removals and keys in the same transaction, while its issues, sprints and workflow stay in their tables, out of reach.
 - The rules of a project (migration `0047_project_rules`, E2-6, D86) are three columns of `PROJECT`, with their defaults for those that already existed: `parallel_sprints`, `delete_with_subtasks` and `release_with_open_issues`. Changing them moves `revision`. The rollback removes them and, where a project has several active sprints, leaves the oldest active and the others planned, to bring back `sprint_one_active_per_project`.
 - `PROJECT.code` (migration `0017_project_code`, E3-5) is the project code: 12 symbols, excluding easily confused ones, in uppercase and without hyphens (`H4NP7WQC3MXE`, displayed as `H4NP-7WQC-3MXE`), unique across the whole server. The migration gives a random one to each project that already existed. Regenerating it changes `code` and `members_revision` in the same row. `PROJECT_REMOVAL` (same migration) stores whom an admin removed from each project, so that the code does not let them back in; their row is deleted when an admin adds them again. Someone who removes themselves or leaves through an expulsion from the organization has no row (D33).
-- `WORKFLOW` and `STATUS` (migration `0018_workflow`, E5-1, D37) belong to the `workflow` module: one workflow per project, with its default done status, the board mode (`sprint` in the MVP) and its `revision`, which goes up with each change and checks the save. They refer to the project and the organization only by their identifier, with no foreign keys to other modules' tables. `STATUS.category` is `to_do`, `in_progress` or `done`, and `position` orders the workflow's statuses from 0. The domain checks that a name is not repeated, ignoring case. Until E5-5 there is no `BOARD_COLUMN` or `STATUS.column_id`: the board has one column per status. `STATUS.retiring_since` (migration `0020_status_retiring`, D42) is the workflow revision in which the status was marked as retiring, or null if it is not retiring.
+- `WORKFLOW` and `STATUS` (migration `0018_workflow`, E5-1, D37) belong to the `workflow` module: one workflow per project, with its default done status, the board mode (`sprint` in the MVP) and its `revision`, which goes up with each change and checks the save. They refer to the project and the organization only by their identifier, with no foreign keys to other modules' tables. `STATUS.category` is `to_do`, `in_progress` or `done`, and `position` orders the workflow's statuses from 0. The domain checks that a name is not repeated, ignoring case. `BOARD_COLUMN` (migration `0050_board_columns`, E5-5, D98) keeps the columns of the board by their `position`, with their name only if they have several statuses, and `STATUS.board_column` is the position of the column of each status; the columns are saved with the workflow, and undoing the migration goes back to one per status. The limit arrives with E5-2. `STATUS.retiring_since` (migration `0020_status_retiring`, D42) is the workflow revision in which the status was marked as retiring, or null if it is not retiring.
 - `ORGANIZATION.revision` starts at 1 and goes up with each change to the organization, like the member's: a save made with a stale copy is rejected. It is added by the `0010_organization_revision` migration (E1-8), with 1 for the organizations that already existed. Regenerating the team code changes `team_code` and `revision` in the same row.
 - The `0008_organizations` migration converts the data from before organizations (D22): it creates an organization with the code from `INSTANCE_SETTINGS`, the oldest active admin as Owner, the other admins as Admin and the users as Member, and then drops `ACCOUNT.server_role` and `INSTANCE_SETTINGS`.
 - `CHANGE_EVENT` only accepts inserts. It serves the issue history, the project activity and the reports. The activity and the reports read it by the index `change_event_project_occurred` (migration `0049_project_activity`, D96, D97): the project taken from `payload`, `occurred_at` and `id`; the rollback removes it and loses nothing. Besides the columns in the diagram it has `payload` (JSON), with the content of events that are not changes to a field, such as `AccountRegistered`. Since a row is never edited, its `updated_at` always matches `created_at`.

@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::app::Ticket;
 use crate::gateway::{
-    AccountId, BoardIssue, BoardStatus, Failure, IssueAttachment, IssueComment, IssueGitHub,
-    IssueHistoryEntry, IssueId, IssueType, IssueWatcher, Placement, Priority, StatusGroup,
-    StatusId, Workflow, WorkflowChange,
+    AccountId, BoardIssue, BoardStatus, ColumnDraft, Failure, IssueAttachment, IssueComment,
+    IssueGitHub, IssueHistoryEntry, IssueId, IssueType, IssueWatcher, Placement, Priority,
+    StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use crate::screens::account::Loadable;
 use crate::screens::timeline::Progress;
@@ -74,6 +74,280 @@ pub enum BoardNotice {
     /// Anything the screen has no words of its own for, explained by its
     /// kind (E19-3).
     Failed(Failure),
+}
+
+/// The longest name of a column, in characters, without spaces around it.
+const COLUMN_NAME_MAX: usize = 40;
+
+/// What is wrong with the name of a column of several statuses (D98).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnNameError {
+    /// `column_name_missing`.
+    Missing,
+    /// `column_name_too_long`.
+    TooLong,
+}
+
+impl ColumnNameError {
+    /// The error of the name for an error code of the API, if it is one.
+    pub(crate) fn of(code: Option<&str>) -> Option<Self> {
+        match code {
+            Some("column_name_missing") => Some(Self::Missing),
+            Some("column_name_too_long") => Some(Self::TooLong),
+            _ => None,
+        }
+    }
+
+    /// What the interface can tell without asking.
+    pub(crate) fn in_name(name: &str) -> Option<Self> {
+        match name.trim().chars().count() {
+            0 => Some(Self::Missing),
+            length if length > COLUMN_NAME_MAX => Some(Self::TooLong),
+            _ => None,
+        }
+    }
+}
+
+/// A column of the board as it is drawn (E5-5, D98): a run of statuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column<'a> {
+    name: &'a str,
+    first: &'a BoardStatus,
+    statuses: Vec<&'a BoardStatus>,
+}
+
+impl<'a> Column<'a> {
+    /// What addresses the column: its first status.
+    pub fn id(&self) -> &'a StatusId {
+        &self.first.id
+    }
+
+    pub fn name(&self) -> &'a str {
+        self.name
+    }
+
+    /// The status whose group marks the header.
+    pub fn first(&self) -> &'a BoardStatus {
+        self.first
+    }
+
+    pub fn statuses(&self) -> &[&'a BoardStatus] {
+        &self.statuses
+    }
+
+    pub fn holds(&self, status: &StatusId) -> bool {
+        self.statuses.iter().any(|held| held.id == *status)
+    }
+
+    /// Whether it has several statuses, and so a name of its own.
+    pub fn is_joined(&self) -> bool {
+        self.statuses.len() > 1
+    }
+
+    /// Whether all its statuses are being removed: it takes no card from
+    /// another column and keeps its place.
+    pub fn is_retiring(&self) -> bool {
+        self.statuses.iter().all(|status| status.retiring)
+    }
+
+    /// The status a card from another column goes to (D98).
+    fn landing(&self) -> Option<&'a BoardStatus> {
+        self.statuses
+            .iter()
+            .find(|status| !status.retiring)
+            .copied()
+    }
+}
+
+/// A status in a column of the draft of the «Board columns» window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftStatus {
+    pub id: StatusId,
+    pub name: String,
+}
+
+/// A column of the draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftColumn {
+    /// Only used while it has several statuses.
+    pub(crate) name: String,
+    pub(crate) statuses: Vec<DraftStatus>,
+    pub(crate) error: Option<ColumnNameError>,
+}
+
+impl DraftColumn {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn statuses(&self) -> &[DraftStatus] {
+        &self.statuses
+    }
+
+    pub fn error(&self) -> Option<ColumnNameError> {
+        self.error
+    }
+
+    /// Whether it has a name of its own, to be typed.
+    pub fn is_joined(&self) -> bool {
+        self.statuses.len() > 1
+    }
+
+    /// What the other columns call it.
+    pub fn label(&self) -> String {
+        if self.is_joined() && !self.name.trim().is_empty() {
+            return self.name.trim().to_owned();
+        }
+        let names: Vec<&str> = self.statuses.iter().map(|s| s.name.as_str()).collect();
+        names.join(", ")
+    }
+}
+
+/// The «Board columns» window (E5-5, D98): a draft of every column, saved
+/// whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arranging {
+    pub(crate) columns: Vec<DraftColumn>,
+    /// The layout it opened with: saving it asks nothing.
+    pub(crate) opened: Vec<ColumnDraft>,
+    pub(crate) pending: Option<Ticket>,
+}
+
+impl Arranging {
+    /// The draft of the columns of the board as they are.
+    pub(crate) fn of(columns: &[Column<'_>]) -> Self {
+        let columns: Vec<DraftColumn> = columns
+            .iter()
+            .map(|column| DraftColumn {
+                name: column.name().to_owned(),
+                statuses: column
+                    .statuses()
+                    .iter()
+                    .map(|status| DraftStatus {
+                        id: status.id.clone(),
+                        name: status.name.clone(),
+                    })
+                    .collect(),
+                error: None,
+            })
+            .collect();
+        let mut arranging = Self {
+            columns,
+            opened: Vec::new(),
+            pending: None,
+        };
+        arranging.opened = arranging.layout();
+        arranging
+    }
+
+    pub fn columns(&self) -> &[DraftColumn] {
+        &self.columns
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The draft as it would be saved: names trimmed, none for a column of
+    /// one status.
+    pub(crate) fn layout(&self) -> Vec<ColumnDraft> {
+        self.columns
+            .iter()
+            .map(|column| ColumnDraft {
+                name: column.is_joined().then(|| column.name.trim().to_owned()),
+                statuses: column.statuses.iter().map(|s| s.id.clone()).collect(),
+            })
+            .collect()
+    }
+
+    fn find(&self, status: &StatusId) -> Option<(usize, usize)> {
+        self.columns.iter().enumerate().find_map(|(at, column)| {
+            column
+                .statuses
+                .iter()
+                .position(|held| held.id == *status)
+                .map(|row| (at, row))
+        })
+    }
+
+    /// Puts the status at the end of the column `to`.
+    pub(crate) fn move_status(&mut self, status: &StatusId, to: usize) {
+        let Some((from, row)) = self.find(status) else {
+            return;
+        };
+        if from == to || to >= self.columns.len() {
+            return;
+        }
+        let moved = self.columns[from].statuses.remove(row);
+        let target = &mut self.columns[to];
+        // A column of one status starts with its name.
+        if let [only] = target.statuses.as_slice() {
+            target.name = only.name.clone();
+            target.error = None;
+        }
+        target.statuses.push(moved);
+        if self.columns[from].statuses.is_empty() {
+            self.columns.remove(from);
+        }
+    }
+
+    /// Puts the status in a column of its own, right after its own.
+    pub(crate) fn separate(&mut self, status: &StatusId) {
+        let Some((from, row)) = self.find(status) else {
+            return;
+        };
+        if !self.columns[from].is_joined() {
+            return;
+        }
+        let moved = self.columns[from].statuses.remove(row);
+        self.columns.insert(
+            from + 1,
+            DraftColumn {
+                name: moved.name.clone(),
+                statuses: vec![moved],
+                error: None,
+            },
+        );
+    }
+
+    /// Puts the status one place higher in its column.
+    pub(crate) fn raise(&mut self, status: &StatusId) {
+        if let Some((column, row)) = self.find(status)
+            && row > 0
+        {
+            self.columns[column].statuses.swap(row - 1, row);
+        }
+    }
+
+    /// Types the name of the column that has the status.
+    pub(crate) fn name(&mut self, status: &StatusId, name: String) {
+        if let Some((column, _)) = self.find(status) {
+            self.columns[column].name = name;
+            self.columns[column].error = None;
+        }
+    }
+
+    /// Flags the names that are wrong; whether any is.
+    pub(crate) fn flag_names(&mut self) -> bool {
+        let mut wrong = false;
+        for column in &mut self.columns {
+            column.error = column
+                .is_joined()
+                .then(|| ColumnNameError::in_name(&column.name))
+                .flatten();
+            wrong |= column.error.is_some();
+        }
+        wrong
+    }
+
+    /// The server refused a name without saying which one.
+    pub(crate) fn refuse_names(&mut self, error: ColumnNameError) {
+        for column in &mut self.columns {
+            if column.is_joined() {
+                column.error = Some(error);
+            }
+        }
+    }
 }
 
 /// What is wrong with the title of a new issue, shown under its field.
@@ -324,6 +598,11 @@ pub struct Board {
     /// board did not have (D44): at most two in a row, never a loop.
     pub(crate) unknown_reads: u8,
     pub(crate) menu: Option<StatusId>,
+    /// The status of the open menu of a column of several whose own menu is
+    /// shown (D98).
+    pub(crate) status_menu: Option<StatusId>,
+    /// The «Board columns» window, while it is open (E5-5).
+    pub(crate) arranging: Option<Arranging>,
     pub(crate) adding: Option<NewStatus>,
     pub(crate) renaming: Option<Renaming>,
     pub(crate) removing: Option<Removing>,
@@ -404,6 +683,8 @@ impl Board {
             retiring_reads: 0,
             unknown_reads: 0,
             menu: None,
+            status_menu: None,
+            arranging: None,
             adding: None,
             renaming: None,
             removing: None,
@@ -637,11 +918,11 @@ impl Board {
         }
     }
 
-    /// The cards of a column: the issues in that status, by rank, then by
-    /// number (D54). A card dropped whose move is on its way is drawn where
-    /// it was dropped (E5-4): the issues loaded are left as they are, so a
-    /// read arriving meanwhile does not undo it, and a move refused sends
-    /// it back by itself.
+    /// The cards of the column that has `status`: the issues in any of its
+    /// statuses, by rank, then by number (D54, D98). A card dropped whose
+    /// move is on its way is drawn where it was dropped (E5-4): the issues
+    /// loaded are left as they are, so a read arriving meanwhile does not
+    /// undo it, and a move refused sends it back by itself.
     pub fn issues_in(&self, status: &StatusId) -> Vec<&BoardIssue> {
         // A row dropped in the backlog view keeps its status, and its place
         // in its column comes with the answer (E6-4, D57).
@@ -649,16 +930,19 @@ impl Board {
             .card_move
             .as_ref()
             .filter(|dropped| !dropped.in_backlog);
+        let Some(column) = self.column(status) else {
+            return Vec::new();
+        };
         let mut cards: Vec<&BoardIssue> = self
             .issues()
             .iter()
-            .filter(|issue| issue.status == *status)
+            .filter(|issue| column.holds(&issue.status))
             .filter(|issue| self.shows(issue))
             .filter(|issue| dropped.is_none_or(|dropped| dropped.issue != issue.id))
             .collect();
         cards.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.number.cmp(&b.number)));
         if let Some(dropped) = dropped
-            && dropped.to == *status
+            && column.holds(&dropped.to)
             && let Some(issue) = self.issue(&dropped.issue)
         {
             let at = Self::landing(&cards, issue, &dropped.placement);
@@ -684,18 +968,27 @@ impl Board {
         }
     }
 
-    /// Where a card dropped in the gap `gap` of the column `to` lands
-    /// (E5-4, D54): the gaps are counted among the cards of that column
-    /// without the one dragged. A column without other cards keeps its
-    /// rank; the first gap is above the first card; any other one is right
-    /// below the card above it. `None` when the card would stay where it is.
+    /// Where a card dropped in the gap `gap` of the column of `to` lands
+    /// (E5-4, D54), and in which status (D98): its own inside its column,
+    /// else the first one of the column not being removed. The gaps are
+    /// counted among the cards of that column without the one dragged. A
+    /// column without other cards keeps its rank; the first gap is above the
+    /// first card; any other one is right below the card above it. `None`
+    /// when the card would stay where it is.
     pub(crate) fn placement(
         &self,
         issue: &IssueId,
         to: &StatusId,
         gap: usize,
-    ) -> Option<Placement> {
+    ) -> Option<(StatusId, Placement)> {
         let card = self.issue(issue)?;
+        let column = self.column(to)?;
+        let own = column.holds(&card.status);
+        let status = if own {
+            card.status.clone()
+        } else {
+            column.landing()?.id.clone()
+        };
         let cards = self.issues_in(to);
         let others: Vec<&BoardIssue> = cards
             .iter()
@@ -703,20 +996,30 @@ impl Board {
             .filter(|other| other.id != *issue)
             .collect();
         let gap = gap.min(others.len());
-        let stays =
-            card.status == *to && cards.iter().position(|other| other.id == *issue) == Some(gap);
+        let stays = own && cards.iter().position(|other| other.id == *issue) == Some(gap);
         if stays {
             return None;
         }
-        match gap.checked_sub(1) {
-            _ if others.is_empty() => Some(Placement::Keep),
-            None => others
-                .first()
-                .map(|below| Placement::Before(below.id.clone())),
-            Some(above) => others
-                .get(above)
-                .map(|above| Placement::After(above.id.clone())),
-        }
+        let placement = match gap.checked_sub(1) {
+            _ if others.is_empty() => Placement::Keep,
+            None => Placement::Before(others.first()?.id.clone()),
+            Some(above) => Placement::After(others.get(above)?.id.clone()),
+        };
+        Some((status, placement))
+    }
+
+    /// The status of the neighbour of `placement`, when it is not `to`: the
+    /// server looks for it there (D98).
+    pub(crate) fn neighbour_status(
+        &self,
+        placement: &Placement,
+        to: &StatusId,
+    ) -> Option<StatusId> {
+        let (Placement::After(neighbour) | Placement::Before(neighbour)) = placement else {
+            return None;
+        };
+        let status = &self.issue(neighbour)?.status;
+        (status != to).then(|| status.clone())
     }
 
     /// The card right above or below the issue in its column, for «Subir»
@@ -992,8 +1295,8 @@ impl Board {
 
     /// Whether the issue is done: its status is of that group.
     pub fn is_done(&self, issue: &BoardIssue) -> bool {
-        self.column(&issue.status)
-            .is_some_and(|column| column.group == StatusGroup::Done)
+        self.status(&issue.status)
+            .is_some_and(|status| status.group == StatusGroup::Done)
     }
 
     /// The issues that must be done before this one and are not yet (E4-9,
@@ -1060,44 +1363,88 @@ impl Board {
         self.issues().iter().find(|issue| issue.id == *id)
     }
 
-    /// The columns, in order; none until the board is loaded.
-    pub fn columns(&self) -> &[BoardStatus] {
+    /// The statuses of the workflow, in the order of the board; none until
+    /// it is loaded.
+    pub fn statuses(&self) -> &[BoardStatus] {
         match &self.workflow {
             Loadable::Loaded(workflow) => &workflow.statuses,
             _ => &[],
         }
     }
 
-    pub fn column(&self, status: &StatusId) -> Option<&BoardStatus> {
-        self.columns().iter().find(|column| column.id == *status)
+    pub fn status(&self, status: &StatusId) -> Option<&BoardStatus> {
+        self.statuses().iter().find(|held| held.id == *status)
+    }
+
+    /// The columns of the board, from left to right (D98).
+    pub fn columns(&self) -> Vec<Column<'_>> {
+        let Loadable::Loaded(workflow) = &self.workflow else {
+            return Vec::new();
+        };
+        workflow
+            .columns
+            .iter()
+            .filter_map(|column| {
+                let statuses: Vec<&BoardStatus> = column
+                    .statuses
+                    .iter()
+                    .filter_map(|id| self.status(id))
+                    .collect();
+                Some(Column {
+                    name: &column.name,
+                    first: statuses.first().copied()?,
+                    statuses,
+                })
+            })
+            .collect()
+    }
+
+    /// The column that has `status`.
+    pub fn column(&self, status: &StatusId) -> Option<Column<'_>> {
+        self.columns()
+            .into_iter()
+            .find(|column| column.holds(status))
     }
 
     pub fn is_default_done(&self, status: &StatusId) -> bool {
         matches!(&self.workflow, Loadable::Loaded(workflow) if workflow.default_done == *status)
     }
 
-    /// The statuses an issue may move to from its panel (E4-3): every
-    /// column, in order, but the ones being removed (D42, D47).
+    /// The statuses an issue may move to from its panel (E4-3): every one,
+    /// in order, but the ones being removed (D42, D47).
     pub fn status_options(&self) -> Vec<&BoardStatus> {
-        self.columns()
+        self.statuses()
             .iter()
-            .filter(|column| !column.retiring)
+            .filter(|status| !status.retiring)
             .collect()
     }
 
-    /// The column is being removed (D42): it only offers to end that.
+    /// The status a card says it is in: only in a column of several (D98).
+    /// A card dropped says the one it is going to.
+    pub fn card_status<'a>(&'a self, issue: &'a BoardIssue) -> Option<&'a BoardStatus> {
+        let status = self
+            .card_move
+            .as_ref()
+            .filter(|dropped| !dropped.in_backlog && dropped.issue == issue.id)
+            .map_or(&issue.status, |dropped| &dropped.to);
+        self.column(status)
+            .filter(Column::is_joined)
+            .and_then(|_| self.status(status))
+    }
+
+    /// The status is being removed (D42): it only offers to end that.
     pub fn is_retiring(&self, status: &StatusId) -> bool {
-        self.column(status).is_some_and(|column| column.retiring)
+        self.status(status).is_some_and(|status| status.retiring)
     }
 
-    /// A column there that is not being removed.
+    /// A status there that is not being removed.
     fn settled(&self, status: &StatusId) -> bool {
-        self.column(status).is_some_and(|column| !column.retiring)
+        self.status(status).is_some_and(|status| !status.retiring)
     }
 
-    /// Whether any column is being removed.
+    /// Whether any status is being removed.
     pub(crate) fn has_retiring(&self) -> bool {
-        self.columns().iter().any(|column| column.retiring)
+        self.statuses().iter().any(|status| status.retiring)
     }
 
     /// After a new workflow arrives: the editor of a name and the menu of a
@@ -1114,7 +1461,7 @@ impl Board {
         if self
             .menu
             .as_ref()
-            .is_some_and(|status| self.column(status).is_none())
+            .is_some_and(|status| self.status(status).is_none())
         {
             self.menu = None;
         }
@@ -1144,9 +1491,11 @@ impl Board {
         self.settled(status)
     }
 
-    /// A column being removed keeps its place: it has no handle (D42).
+    /// A column being removed, all of its statuses, keeps its place: it has
+    /// no handle (D42, D98).
     pub fn can_drag(&self, status: &StatusId) -> bool {
-        self.settled(status)
+        self.column(status)
+            .is_some_and(|column| !column.is_retiring())
     }
 
     /// «Terminar de quitar» on a column being removed (D42).
@@ -1154,18 +1503,19 @@ impl Board {
         self.is_retiring(status)
     }
 
+    /// Where the column of `status` is, from the left.
     fn position(&self, status: &StatusId) -> Option<usize> {
         self.columns()
             .iter()
-            .position(|column| column.id == *status)
+            .position(|column| column.holds(status))
     }
 
     pub fn can_move_left(&self, status: &StatusId) -> bool {
-        self.settled(status) && self.position(status).is_some_and(|index| index > 0)
+        self.can_drag(status) && self.position(status).is_some_and(|index| index > 0)
     }
 
     pub fn can_move_right(&self, status: &StatusId) -> bool {
-        self.settled(status)
+        self.can_drag(status)
             && self
                 .position(status)
                 .is_some_and(|index| index + 1 < self.columns().len())
@@ -1174,8 +1524,8 @@ impl Board {
     /// Only a column of the done group that is not the default done one
     /// offers to become it.
     pub fn offers_default_done(&self, status: &StatusId) -> bool {
-        self.column(status)
-            .is_some_and(|column| column.group == StatusGroup::Done && !column.retiring)
+        self.status(status)
+            .is_some_and(|status| status.group == StatusGroup::Done && !status.retiring)
             && !self.is_default_done(status)
     }
 
@@ -1188,6 +1538,20 @@ impl Board {
     /// The column whose menu is open.
     pub fn menu(&self) -> Option<&StatusId> {
         self.menu.as_ref()
+    }
+
+    /// The status whose menu is shown in the open menu of its column, when
+    /// that column has several (D98).
+    pub fn status_menu(&self) -> Option<&StatusId> {
+        let column = self.column(self.menu.as_ref()?)?;
+        self.status_menu
+            .as_ref()
+            .filter(|status| column.holds(status))
+    }
+
+    /// The «Board columns» window, while it is open (E5-5).
+    pub fn arranging(&self) -> Option<&Arranging> {
+        self.arranging.as_ref()
     }
 
     /// The form to add a status, while it is open.
@@ -1205,6 +1569,14 @@ impl Board {
         self.removing
             .as_ref()
             .filter(|removing| !removing.finishing)
+    }
+
+    /// Whether the status being removed shares its column, which then
+    /// stays (D98).
+    pub fn removes_from_joined_column(&self) -> bool {
+        self.removing()
+            .and_then(|removing| self.column(&removing.status))
+            .is_some_and(|column| column.is_joined())
     }
 
     pub fn notice(&self) -> Option<BoardNotice> {
@@ -1272,13 +1644,15 @@ impl Board {
             && self
                 .issues()
                 .iter()
-                .any(|issue| self.column(&issue.status).is_none())
+                .any(|issue| self.status(&issue.status).is_none())
     }
 
-    /// A card may be dropped in a column that is not being removed, not
-    /// even one of its own cards (E5-4, D54); its cards may be dragged out.
+    /// A card may be dropped in a column with a status that is not being
+    /// removed, not even one of its own cards otherwise (E5-4, D54, D98);
+    /// its cards may be dragged out.
     pub fn can_drop_in(&self, status: &StatusId) -> bool {
-        self.settled(status)
+        self.column(status)
+            .is_some_and(|column| !column.is_retiring())
     }
 
     /// The card dropped whose move is on its way, to draw it as waiting.
@@ -1297,6 +1671,7 @@ impl Board {
             || self.adding.as_ref().is_some_and(NewStatus::is_sending)
             || self.renaming.as_ref().is_some_and(Renaming::is_sending)
             || self.removing.as_ref().is_some_and(Removing::is_sending)
+            || self.arranging.as_ref().is_some_and(Arranging::is_sending)
     }
 }
 

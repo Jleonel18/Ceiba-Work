@@ -266,6 +266,22 @@ pub enum Msg {
     GroupChosen(StatusId, StatusGroup),
     MakeDefaultDonePressed(StatusId),
     RemoveColumnPressed(StatusId),
+    /// A status chosen in the menu of a column of several (E5-5, D98).
+    ColumnStatusMenuOpened(StatusId),
+    /// «Columnas» on the board (E5-5).
+    BoardColumnsPressed,
+    /// The status goes to the end of that column of the draft, by position.
+    BoardColumnStatusMoved {
+        status: StatusId,
+        column: usize,
+    },
+    /// The status goes to a column of its own.
+    BoardColumnStatusSeparated(StatusId),
+    /// The status goes one place up in its column.
+    BoardColumnStatusRaised(StatusId),
+    /// The name typed for the column that has the status.
+    BoardColumnNamed(StatusId, String),
+    BoardColumnsSaved,
     /// The issues on the board (E4-1, D44).
     RetryIssuesPressed,
     /// «Sprint activo» or «Todas» above the board (E6-2, D55).
@@ -847,7 +863,8 @@ pub enum Command {
     CreateIssue(Ticket, OrganizationId, ProjectId, NewIssue),
     EditIssue(Ticket, OrganizationId, ProjectId, IssueId, IssueEdit),
     /// Moves the issue from the first status to the second, placed as the
-    /// last field says (E4-3, E5-4).
+    /// next field says (E4-3, E5-4); the last is the status of the
+    /// neighbour when it is another one (E5-5, D98).
     MoveIssue(
         Ticket,
         OrganizationId,
@@ -856,6 +873,7 @@ pub enum Command {
         StatusId,
         StatusId,
         Placement,
+        Option<StatusId>,
     ),
     /// Orders the issue in the backlog view, next to an issue of its own
     /// section (E6-4, D57); answered with [`Msg::IssueMoved`].
@@ -1427,6 +1445,21 @@ impl App {
             Msg::GroupChosen(status, group) => self.regroup(status, group),
             Msg::MakeDefaultDonePressed(status) => self.make_default_done(status),
             Msg::RemoveColumnPressed(status) => self.open_remove_column(status),
+            Msg::ColumnStatusMenuOpened(status) => self.open_status_menu(status),
+            Msg::BoardColumnsPressed => self.open_board_columns(),
+            Msg::BoardColumnStatusMoved { status, column } => {
+                self.edit_board_columns(|draft| draft.move_status(&status, column))
+            }
+            Msg::BoardColumnStatusSeparated(status) => {
+                self.edit_board_columns(|draft| draft.separate(&status))
+            }
+            Msg::BoardColumnStatusRaised(status) => {
+                self.edit_board_columns(|draft| draft.raise(&status))
+            }
+            Msg::BoardColumnNamed(status, name) => {
+                self.edit_board_columns(|draft| draft.name(&status, name))
+            }
+            Msg::BoardColumnsSaved => self.save_board_columns(),
             Msg::FinishRemovalPressed(status) => self.finish_removal(status),
             Msg::Waited(ticket) => self.waited(ticket),
             Msg::WorkflowLoaded(ticket, answer) => self.workflow_loaded(ticket, answer),

@@ -62,7 +62,7 @@ fn rows_of(page: &ProjectPage) -> Vec<Row> {
                 Column::Key => issue.key.clone(),
                 Column::Title => issue.title.clone(),
                 Column::Status => board
-                    .column(&issue.status)
+                    .status(&issue.status)
                     .map(|status| status.name.clone())
                     .unwrap_or_else(|| "…".to_owned()),
                 Column::Assignee => person(&issue.assignee),

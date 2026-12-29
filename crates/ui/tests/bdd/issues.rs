@@ -235,8 +235,8 @@ fn cards(world: &UiWorld, column: &str) -> Vec<String> {
     let status = board(world)
         .columns()
         .iter()
-        .find(|candidate| candidate.name == column)
-        .map(|candidate| candidate.id.clone())
+        .find(|candidate| candidate.name() == column)
+        .map(|candidate| candidate.id().clone())
         .unwrap_or_else(|| panic!("no column {column:?}"));
     board(world)
         .issues_in(&status)
@@ -733,10 +733,10 @@ fn one_edit_sent(world: &mut UiWorld) {
 
 // ---------- moving them (E4-3) ----------
 
-/// The identifier of the column of the board with that name.
+/// The identifier of the status with that name, whatever its column.
 fn column_named(world: &UiWorld, name: &str) -> StatusId {
     board(world)
-        .columns()
+        .statuses()
         .iter()
         .find(|column| column.name == name)
         .unwrap_or_else(|| panic!("no column {name:?}"))
@@ -776,7 +776,7 @@ async fn chooses_status(world: &mut UiWorld, name: String) {
 
 #[then(expr = "se pide mover la tarea {string} de {string} a {string}")]
 fn asked_to_move(world: &mut UiWorld, key: String, from: String, to: String) {
-    let (issue_id, sent_from, sent_to, placement) = world
+    let (issue_id, sent_from, sent_to, placement, _) = world
         .server
         .move_requests
         .borrow()

@@ -5,8 +5,8 @@ use super::{App, Command, Route, Screen, Ticket};
 use crate::gateway::{GatewayError, ProjectId, StatusGroup, StatusId, Workflow, WorkflowChange};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    Board, BoardNotice, NewStatus, PREPARING_ATTEMPTS, PREPARING_WAIT_MS, Removing, Renaming,
-    Shown, StatusNameError,
+    Arranging, Board, BoardNotice, ColumnNameError, NewStatus, PREPARING_ATTEMPTS,
+    PREPARING_WAIT_MS, Removing, Renaming, Shown, StatusNameError,
 };
 use crate::screens::project::{ProjectTab, ProjectView};
 
@@ -60,6 +60,14 @@ impl App {
         }
         page.tab = tab;
         page.board.menu = None;
+        if !page
+            .board
+            .arranging
+            .as_ref()
+            .is_some_and(Arranging::is_sending)
+        {
+            page.board.arranging = None;
+        }
         // The selection of the list is of what is on screen (E8-4).
         if tab != ProjectTab::List {
             page.list.bulk.leave();
@@ -387,11 +395,77 @@ impl App {
 
     pub(super) fn open_column_menu(&mut self, status: StatusId) -> Vec<Command> {
         if let Some(board) = self.configurable_board()
-            && board.column(&status).is_some()
+            && board.status(&status).is_some()
         {
             board.menu = Some(status);
+            board.status_menu = None;
         }
         Vec::new()
+    }
+
+    /// A status chosen in the menu of a column of several: its own menu.
+    pub(super) fn open_status_menu(&mut self, status: StatusId) -> Vec<Command> {
+        if let Some(board) = self.configurable_board()
+            && board
+                .menu
+                .as_ref()
+                .and_then(|menu| board.column(menu))
+                .is_some_and(|column| column.holds(&status))
+        {
+            board.status_menu = Some(status);
+        }
+        Vec::new()
+    }
+
+    // The «Board columns» window (E5-5, D98)
+
+    pub(super) fn open_board_columns(&mut self) -> Vec<Command> {
+        if let Some(board) = self.configurable_board()
+            && matches!(board.workflow, Loadable::Loaded(_))
+            && board.arranging.is_none()
+        {
+            board.menu = None;
+            let draft = Arranging::of(&board.columns());
+            board.arranging = Some(draft);
+        }
+        Vec::new()
+    }
+
+    /// A change of the draft; none while it is being saved.
+    pub(super) fn edit_board_columns(&mut self, edit: impl FnOnce(&mut Arranging)) -> Vec<Command> {
+        if let Some(draft) = self.board_mut().and_then(|board| board.arranging.as_mut())
+            && !draft.is_sending()
+        {
+            edit(draft);
+        }
+        Vec::new()
+    }
+
+    /// Saves the draft whole, unless a name is wrong or nothing changed.
+    pub(super) fn save_board_columns(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        // The columns as the board has them now, in the shape of a draft.
+        let current = Arranging::of(&board.columns()).opened;
+        let Some(draft) = &mut board.arranging else {
+            return Vec::new();
+        };
+        if draft.flag_names() {
+            return Vec::new();
+        }
+        let layout = draft.layout();
+        if layout == draft.opened || layout == current {
+            board.arranging = None;
+            return Vec::new();
+        }
+        draft.pending = Some(ticket);
+        let change = WorkflowChange::ConfigureColumns {
+            from: draft.opened.clone(),
+            columns: layout,
+        };
+        self.send_change(ticket, change)
     }
 
     pub(super) fn open_new_status(&mut self) -> Vec<Command> {
@@ -456,7 +530,7 @@ impl App {
     pub(super) fn start_renaming(&mut self, status: StatusId) -> Vec<Command> {
         if let Some(board) = self.configurable_board()
             && board.can_rename(&status)
-            && let Some(column) = board.column(&status)
+            && let Some(column) = board.status(&status)
         {
             let name = column.name.clone();
             board.menu = None;
@@ -479,7 +553,7 @@ impl App {
             return Vec::new();
         };
         let current = board
-            .column(&renaming.status)
+            .status(&renaming.status)
             .map(|column| column.name.clone());
         let Some(renaming) = &mut board.renaming else {
             return Vec::new();
@@ -526,8 +600,9 @@ impl App {
         self.send_change(ticket, change)
     }
 
-    /// Puts the column `status` before `before` (or at the end), and asks
-    /// for that order, unless it is the order already.
+    /// Puts the column of `status` before the one of `before` (or at the
+    /// end), and asks for that order of every status, unless it is the order
+    /// already.
     fn reorder(&mut self, status: StatusId, before: Option<StatusId>) -> Vec<Command> {
         let Some(board) = self.configurable_board() else {
             return Vec::new();
@@ -536,29 +611,26 @@ impl App {
         if !board.can_drag(&status) {
             return Vec::new();
         }
-        let mut order: Vec<StatusId> = board
+        let mut columns: Vec<Vec<StatusId>> = board
             .columns()
             .iter()
-            .map(|column| column.id.clone())
+            .map(|column| column.statuses().iter().map(|s| s.id.clone()).collect())
             .collect();
-        let Some(from) = order.iter().position(|id| *id == status) else {
+        let current: Vec<StatusId> = columns.concat();
+        let Some(from) = columns.iter().position(|column| column.contains(&status)) else {
             return Vec::new();
         };
-        let moved = order.remove(from);
+        let moved = columns.remove(from);
         let to = match &before {
-            Some(target) => match order.iter().position(|id| id == target) {
+            Some(target) => match columns.iter().position(|column| column.contains(target)) {
                 Some(index) => index,
                 None => return Vec::new(),
             },
-            None => order.len(),
+            None => columns.len(),
         };
-        order.insert(to, moved);
-        let same = board
-            .columns()
-            .iter()
-            .map(|column| &column.id)
-            .eq(order.iter());
-        if same {
+        columns.insert(to, moved);
+        let order = columns.concat();
+        if order == current {
             board.menu = None;
             return Vec::new();
         }
@@ -566,12 +638,16 @@ impl App {
         self.show_change(
             WorkflowChange::Reorder(order),
             move |workflow| {
-                workflow.statuses.sort_by_key(|column| {
+                let place = |status: &StatusId| {
                     wanted
                         .iter()
-                        .position(|id| *id == column.id)
+                        .position(|id| id == status)
                         .unwrap_or(usize::MAX)
-                });
+                };
+                workflow.statuses.sort_by_key(|status| place(&status.id));
+                workflow
+                    .columns
+                    .sort_by_key(|column| column.statuses.first().map(place));
             },
             None,
         )
@@ -590,17 +666,14 @@ impl App {
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
-        let ids: Vec<StatusId> = board
-            .columns()
-            .iter()
-            .map(|column| column.id.clone())
-            .collect();
-        let Some(index) = ids.iter().position(|id| *id == status) else {
+        let columns = board.columns();
+        let ids: Vec<&StatusId> = columns.iter().map(|column| column.id()).collect();
+        let Some(index) = columns.iter().position(|column| column.holds(&status)) else {
             return Vec::new();
         };
         let before = if right {
             match ids.get(index + 2) {
-                Some(after_next) => Some(after_next.clone()),
+                Some(after_next) => Some((*after_next).clone()),
                 None if index + 1 < ids.len() => None,
                 None => return Vec::new(),
             }
@@ -620,7 +693,7 @@ impl App {
         if !board.can_regroup(&status) {
             return Vec::new();
         }
-        let Some(column) = board.column(&status) else {
+        let Some(column) = board.status(&status) else {
             return Vec::new();
         };
         let left = column.group;
@@ -658,7 +731,7 @@ impl App {
     pub(super) fn open_remove_column(&mut self, status: StatusId) -> Vec<Command> {
         if let Some(board) = self.configurable_board()
             && board.can_remove(&status)
-            && let Some(column) = board.column(&status)
+            && let Some(column) = board.status(&status)
         {
             let name = column.name.clone();
             board.menu = None;
@@ -682,7 +755,7 @@ impl App {
         if !board.can_finish_removal(&status) {
             return Vec::new();
         }
-        let Some(name) = board.column(&status).map(|column| column.name.clone()) else {
+        let Some(name) = board.status(&status).map(|column| column.name.clone()) else {
             return Vec::new();
         };
         board.menu = None;
@@ -747,12 +820,16 @@ impl App {
             .removing
             .as_ref()
             .is_some_and(|removing| removing.pending == Some(ticket));
+        let arranging = board
+            .arranging
+            .as_ref()
+            .is_some_and(|draft| draft.pending == Some(ticket));
         let shown = board
             .shown
             .as_ref()
             .filter(|shown| shown.ticket == ticket)
             .cloned();
-        if !adding && !renaming && !removing && shown.is_none() {
+        if !adding && !renaming && !removing && !arranging && shown.is_none() {
             // Sent from a page that is gone: the one of the same project
             // that is open now may have read the board before it was saved.
             return match sent {
@@ -766,11 +843,14 @@ impl App {
         if renaming && let Some(renaming) = &mut board.renaming {
             renaming.pending = None;
         }
+        if arranging && let Some(draft) = &mut board.arranging {
+            draft.pending = None;
+        }
         // The group a removed column leaves, for `status_group_left_empty`.
         let removed_from = if removing {
             let removed = board.removing.take();
             removed
-                .and_then(|removing| board.column(&removing.status))
+                .and_then(|removing| board.status(&removing.status))
                 .map(|column| column.group)
         } else {
             None
@@ -796,6 +876,9 @@ impl App {
                 if renaming {
                     board.renaming = None;
                 }
+                if arranging {
+                    board.arranging = None;
+                }
                 if shown.as_ref().is_some_and(|shown| shown.default_done) {
                     board.notice = Some(BoardNotice::NewDefaultDone);
                 }
@@ -818,6 +901,17 @@ impl App {
                 renaming.error = Some(name_error);
                 return self.keep_polling();
             }
+        }
+        if arranging {
+            // A refused name stays under its field; anything else closes the
+            // window and is said on the board.
+            if let Some(name_error) = ColumnNameError::of(error.code())
+                && let Some(draft) = &mut board.arranging
+            {
+                draft.refuse_names(name_error);
+                return self.keep_polling();
+            }
+            board.arranging = None;
         }
         // Kept to tell, when the board is read again, whether it was saved.
         board.unanswered = sent.map(|(_, change)| change);
@@ -855,7 +949,13 @@ impl App {
             Some("status_group_left_empty") => {
                 BoardNotice::GroupLeftEmpty(left.unwrap_or(StatusGroup::ToDo))
             }
-            Some("changed_meanwhile" | "status_not_found") => BoardNotice::ChangedMeanwhile,
+            // The statuses or the columns are not the ones we sent (D98).
+            Some(
+                "changed_meanwhile"
+                | "status_not_found"
+                | "incomplete_status_order"
+                | "column_split",
+            ) => BoardNotice::ChangedMeanwhile,
             Some("not_allowed") => BoardNotice::NotAllowed,
             Some("status_has_issues") => BoardNotice::HasIssues,
             Some("status_retiring") => BoardNotice::Retiring,
@@ -867,6 +967,7 @@ impl App {
             // The role changed: the project is asked for again, and the
             // page is built again for the new role.
             BoardNotice::NotAllowed => {
+                page.board.arranging = None;
                 page.board.adding = None;
                 page.board.renaming = None;
                 self.refresh_project()

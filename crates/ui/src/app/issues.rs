@@ -825,7 +825,15 @@ impl App {
             panel.moving = Some(ticket);
             panel.move_notice = None;
         }
-        self.send_move(ticket, organization, project, issue, to, Placement::Keep)
+        self.send_move(
+            ticket,
+            organization,
+            project,
+            issue,
+            to,
+            Placement::Keep,
+            None,
+        )
     }
 
     /// «Subir» or «Bajar» in the panel (E5-4, D54): the issue goes right
@@ -869,7 +877,8 @@ impl App {
             panel.move_notice = None;
         }
         let to = issue.status.clone();
-        self.send_move(ticket, organization, project, issue, to, placement)
+        let seen = page.board.neighbour_status(&placement, &to);
+        self.send_move(ticket, organization, project, issue, to, placement, seen)
     }
 
     // Dragging cards on the board (E5-4, D54)
@@ -894,9 +903,10 @@ impl App {
         let Some(card) = board.issue(&issue).cloned() else {
             return Vec::new();
         };
-        let Some(placement) = board.placement(&issue, &to, gap) else {
+        let Some((to, placement)) = board.placement(&issue, &to, gap) else {
             return Vec::new();
         };
+        let seen = board.neighbour_status(&placement, &to);
         board.card_move = Some(CardMove {
             ticket,
             issue,
@@ -906,7 +916,7 @@ impl App {
         });
         board.card_move_notice = None;
         board.unsure_move = None;
-        self.send_move(ticket, organization, project, card, to, placement)
+        self.send_move(ticket, organization, project, card, to, placement, seen)
     }
 
     /// A row dropped in the backlog view (E6-4, D57): it lands in the act
@@ -982,6 +992,7 @@ impl App {
 
     /// Sends the move of `issue` from the status it is in, remembering its
     /// project for an answer that arrives once the page is gone.
+    #[allow(clippy::too_many_arguments)]
     fn send_move(
         &mut self,
         ticket: Ticket,
@@ -990,6 +1001,7 @@ impl App {
         issue: BoardIssue,
         to: StatusId,
         placement: Placement,
+        neighbour_status: Option<StatusId>,
     ) -> Vec<Command> {
         if let Some(board) = self.board_mut() {
             board.read_while_moving = false;
@@ -1005,6 +1017,7 @@ impl App {
             issue.status,
             to,
             placement,
+            neighbour_status,
         )]
     }
 

@@ -17,10 +17,10 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    Board, BoardNotice, BoardScope, CardMoveNotice, EditField, IssueCommentError,
-    IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice,
-    IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice,
-    ParentError, StatusNameError,
+    Board, BoardNotice, BoardScope, CardMoveNotice, ColumnNameError, DraftStatus, EditField,
+    IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
+    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError,
+    IssueWatchNotice, ParentError, StatusNameError,
 };
 use ceiba_ui::screens::project::{ProjectMember, ProjectPage, SprintLabel};
 use leptos::ev;
@@ -745,7 +745,7 @@ pub(super) fn board_notice() -> Option<impl IntoView> {
                     store.project(|page| {
                         let board = page.board();
                         board
-                            .columns()
+                            .statuses()
                             .iter()
                             .find(|column| board.is_default_done(&column.id))
                             .map(|column| column.name.clone())
@@ -828,6 +828,10 @@ pub fn BoardTab() -> impl IntoView {
     });
     let writes = Memo::new(move |_| store.project(|page| page.writes()));
     let writes = move || writes.get();
+    let configures = Memo::new(move |_| store.project(|page| page.configures()));
+    let configures = move || configures.get();
+    let saving = Memo::new(move |_| store.project(|page| page.board().is_saving()));
+    let saving = move || saving.get();
     let creating = Memo::new(move |_| store.project(|page| page.board().creating().is_some()));
     let creating = move || creating.get();
     let panel = Memo::new(move |_| store.project(|page| page.board().panel().is_some()));
@@ -878,6 +882,13 @@ pub fn BoardTab() -> impl IntoView {
         <BoardScopeChoice/>
         {move || writes().then(|| view! {
             <div class="board-actions">
+                {move || configures().then(|| view! {
+                    <button class="btn second" type="button" id="board-columns"
+                        aria-haspopup="dialog" disabled=saving
+                        on:click=move |_| store.send(Msg::BoardColumnsPressed)>
+                        {move || bt().board_columns}
+                    </button>
+                })}
                 <button class="btn go" type="button" on:click=move |_| store.send(Msg::NewIssuePressed)>
                     <PlusIcon/>{move || bt().new_issue}
                 </button>
@@ -886,6 +897,7 @@ pub fn BoardTab() -> impl IntoView {
         <div class="status" role="status">{board_notice}{card_move_notice}{issues_notice}</div>
         {body}
         <RemoveColumnDialog/>
+        <BoardColumnsDialog/>
         {move || creating().then(|| view! { <NewIssueDialog/> })}
         {move || panel().then(|| view! { <IssuePanelDialog/> })}
     }
@@ -993,7 +1005,18 @@ fn Columns() -> impl IntoView {
     let configures = move || configures.get();
     // Only a change of the columns draws them again: a column keeps its
     // element (and a drag its pointer) while anything else changes.
-    let columns = Memo::new(move |_| store.project(|page| page.board().columns().to_vec()));
+    let columns = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .columns()
+                .iter()
+                .map(|column| ShownColumn {
+                    name: column.name().to_owned(),
+                    statuses: column.statuses().iter().map(|s| (*s).clone()).collect(),
+                })
+                .collect::<Vec<_>>()
+        })
+    });
     let menu_open = Memo::new(move |_| store.project(|page| page.board().menu().is_some()));
     let menu_open = move || menu_open.get();
     // Opening the form of the last column brings it into view and to the
@@ -1025,7 +1048,14 @@ fn Columns() -> impl IntoView {
             class:dragging=move || dragging.drag.with(Option::is_some) || cards.drag.with(Option::is_some)>
             <For
                 each=move || columns.get()
-                key=|column| (column.id.clone(), column.name.clone(), column.group, column.retiring)
+                key=|column| {
+                    let statuses: Vec<_> = column
+                        .statuses
+                        .iter()
+                        .map(|s| (s.id.clone(), s.name.clone(), s.group, s.retiring))
+                        .collect();
+                    (column.name.clone(), statuses)
+                }
                 children=move |column| view! { <Column column=column dragging=dragging cards=cards/> }
             />
             {move || configures().then(|| view! { <AddColumn end=drop_at_end/> })}
@@ -1033,15 +1063,33 @@ fn Columns() -> impl IntoView {
     }
 }
 
+/// What a column of the board shows (E5-5, D98).
+#[derive(Debug, Clone, PartialEq)]
+struct ShownColumn {
+    name: String,
+    /// Never empty: `Board::columns` leaves out a column without statuses.
+    statuses: Vec<BoardStatus>,
+}
+
 #[component]
-fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl IntoView {
+fn Column(column: ShownColumn, dragging: Dragging, cards: CardDragging) -> impl IntoView {
     let store = store();
-    let id = column.id.clone();
-    let name = column.name.clone();
-    let group = column.group;
-    // Being removed (D42): part of the key, so the column is drawn again
-    // when it changes.
-    let retiring = column.retiring;
+    let ShownColumn { name, statuses } = column;
+    // A column is addressed by its first status, which also marks it (D98).
+    let Some(first) = statuses.first() else {
+        return ().into_any();
+    };
+    let id = first.id.clone();
+    let group = first.group;
+    let joined = statuses.len() > 1;
+    let all_statuses = statuses
+        .iter()
+        .map(|status| status.id.0.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    // Being removed, all of it (D42): part of the key, so the column is
+    // drawn again when it changes.
+    let retiring = statuses.iter().all(|status| status.retiring);
     // How many issues the column has (D44).
     let count = {
         let id = id.clone();
@@ -1053,24 +1101,43 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
     let configures = Memo::new(move |_| store.project(|page| page.configures()));
     let configures = move || configures.get();
     let is_default = {
-        let id = id.clone();
-        let memo = Memo::new(move |_| store.project(|page| page.board().is_default_done(&id)));
+        let ids: Vec<StatusId> = statuses.iter().map(|status| status.id.clone()).collect();
+        let memo = Memo::new(move |_| {
+            store.project(|page| ids.iter().any(|id| page.board().is_default_done(id)))
+        });
         move || memo.get()
     };
-    let renaming = {
-        let id = id.clone();
+    // The status of this column whose name is being edited, if any.
+    let renamed = {
+        let statuses: Vec<(StatusId, String)> = statuses
+            .iter()
+            .map(|status| (status.id.clone(), status.name.clone()))
+            .collect();
         let memo = Memo::new(move |_| {
             store.project(|page| {
-                page.board()
-                    .renaming()
-                    .is_some_and(|renaming| *renaming.status() == id)
+                let renaming = page.board().renaming()?.status().clone();
+                statuses.iter().find(|(id, _)| *id == renaming).cloned()
             })
         });
         move || memo.get()
     };
+    let renaming = move || renamed().is_some();
     let menu_open = {
         let id = id.clone();
-        let memo = Memo::new(move |_| store.project(|page| page.board().menu() == Some(&id)));
+        let memo = Memo::new(move |_| {
+            store.project(|page| {
+                let board = page.board();
+                board
+                    .menu()
+                    .and_then(|menu| board.column(menu))
+                    .is_some_and(|column| *column.id() == id)
+            })
+        });
+        move || memo.get()
+    };
+    // The status of the menu shown, in a column of several.
+    let status_menu = {
+        let memo = Memo::new(move |_| store.project(|page| page.board().status_menu().cloned()));
         move || memo.get()
     };
     let lifted = {
@@ -1094,8 +1161,8 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
         let id = id.clone();
         let name = name.clone();
         move || {
-            if renaming() {
-                return view! { <RenameHeader name=name.clone()/> }.into_any();
+            if let Some((_, name)) = renamed() {
+                return view! { <RenameHeader name=name/> }.into_any();
             }
             let grip = {
                 let id = id.clone();
@@ -1156,13 +1223,33 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
     let menu = {
         let id = id.clone();
         let name = name.clone();
+        let statuses = statuses.clone();
         move || {
             menu_open().then(|| {
-                if retiring {
-                    view! { <RetiringMenu status=id.clone() name=name.clone()/> }.into_any()
+                // In a column of several, the menu of one of its statuses is
+                // the one a column of that status alone has.
+                let chosen = if joined {
+                    let chosen = status_menu();
+                    statuses
+                        .iter()
+                        .find(|status| Some(&status.id) == chosen.as_ref())
                 } else {
-                    view! { <ColumnMenu status=id.clone() name=name.clone() group=group/> }
-                        .into_any()
+                    statuses.first()
+                };
+                let Some(status) = chosen else {
+                    return view! {
+                        <JoinedMenu column=id.clone() name=name.clone() statuses=statuses.clone()/>
+                    }
+                    .into_any();
+                };
+                let (id, name) = (status.id.clone(), status.name.clone());
+                if status.retiring {
+                    view! { <RetiringMenu status=id name=name/> }.into_any()
+                } else {
+                    view! {
+                        <ColumnMenu status=id name=name group=status.group joined=joined/>
+                    }
+                    .into_any()
                 }
             })
         }
@@ -1182,6 +1269,7 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
                     .issues_in(&id)
                     .into_iter()
                     .map(|issue| {
+                        let status = board.card_status(issue).map(|status| status.name.clone());
                         let sprint = board
                             .sprint_of(issue)
                             .and_then(|sprint| sprint_text(page.sprint_label(sprint), bt()));
@@ -1189,6 +1277,7 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
                             issue: issue.clone(),
                             parent: board.parent_key(issue).map(str::to_owned),
                             sprint,
+                            status,
                             waits_for: board
                                 .waits_for(issue)
                                 .into_iter()
@@ -1227,6 +1316,7 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
                         card.issue.rank.clone(),
                         card.parent.clone(),
                         card.sprint.clone(),
+                        card.status.clone(),
                         card.waits_for.clone(),
                         *writes,
                     )
@@ -1255,7 +1345,8 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
         name.clone()
     };
     view! {
-        <section class="kcol" role="listitem" data-status=id.0.clone() aria-label=label
+        <section class="kcol" role="listitem" data-status=id.0.clone()
+            data-statuses=all_statuses aria-label=label
             class:retiring=retiring
             class:editing=renaming
             class:lifted=lifted
@@ -1265,6 +1356,7 @@ fn Column(column: BoardStatus, dragging: Dragging, cards: CardDragging) -> impl 
             {menu}
         </section>
     }
+    .into_any()
 }
 
 /// The handle of a column: dragging it moves the column (D39). A mouse
@@ -1377,12 +1469,18 @@ fn GroupChoice(
 /// opened it (the ARIA menu-button pattern). The column is found by its
 /// status, since a move changes its position; the focus waits for the redraw.
 fn focus_column_more(status: &StatusId) {
-    let selector = format!(".kcol[data-status=\"{}\"] .more", status.0);
+    let selector = format!(".kcol[data-statuses~=\"{}\"] .more", status.0);
     request_animation_frame(move || focus(&selector));
 }
 
 #[component]
-fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoView {
+fn ColumnMenu(
+    status: StatusId,
+    name: String,
+    group: StatusGroup,
+    /// The menu of a status of a column of several: it is not moved alone.
+    joined: bool,
+) -> impl IntoView {
     let store = store();
     let board = {
         let status = status.clone();
@@ -1432,15 +1530,17 @@ fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoVi
             <GroupChoice name="column-group" chosen=move || group choose=move |chosen| {
                 store.send(Msg::GroupChosen(regroup.get_value(), chosen));
             }/>
-            <hr/>
-            <button type="button" role="menuitem" aria-disabled=(!can_left).to_string()
-                on:click=move |_| send_if(can_left, Msg::MoveLeftPressed(left.clone()))>
-                {menu_icon("M10 3 5 8l5 5")}{move || bt().move_left}
-            </button>
-            <button type="button" role="menuitem" aria-disabled=(!can_right).to_string()
-                on:click=move |_| send_if(can_right, Msg::MoveRightPressed(right.clone()))>
-                {menu_icon("m6 3 5 5-5 5")}{move || bt().move_right}
-            </button>
+            {(!joined).then(|| view! {
+                <hr/>
+                <button type="button" role="menuitem" aria-disabled=(!can_left).to_string()
+                    on:click=move |_| send_if(can_left, Msg::MoveLeftPressed(left.clone()))>
+                    {menu_icon("M10 3 5 8l5 5")}{move || bt().move_left}
+                </button>
+                <button type="button" role="menuitem" aria-disabled=(!can_right).to_string()
+                    on:click=move |_| send_if(can_right, Msg::MoveRightPressed(right.clone()))>
+                    {menu_icon("m6 3 5 5-5 5")}{move || bt().move_right}
+                </button>
+            })}
             {offers_default.then(|| view! {
                 <hr/>
                 <button type="button" role="menuitem" on:click=move |_| store.send(Msg::MakeDefaultDonePressed(default.clone()))>
@@ -1458,6 +1558,74 @@ fn ColumnMenu(status: StatusId, name: String, group: StatusGroup) -> impl IntoVi
                 {menu_icon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}{move || bt().remove}
             </button>
             {(!can_remove).then(|| view! { <p class="why" id="why-not-remove">{move || bt().why_not_remove}</p> })}
+        </div>
+    }
+}
+
+/// The menu of a column of several statuses (E5-5, D98): moving it whole,
+/// the window of the columns, and each status, which opens its own menu.
+#[component]
+fn JoinedMenu(column: StatusId, name: String, statuses: Vec<BoardStatus>) -> impl IntoView {
+    let store = store();
+    let owner = StoredValue::new(column);
+    let can = move |read: fn(&ceiba_ui::screens::board::Board, &StatusId) -> bool| {
+        store.peek_project(|page| read(page.board(), &owner.get_value()))
+    };
+    let can_left = can(|board, column| board.can_move_left(column));
+    let can_right = can(|board, column| board.can_move_right(column));
+    let send_if = move |allowed: bool, msg: fn(StatusId) -> Msg| {
+        if allowed {
+            store.send(msg(owner.get_value()));
+            focus_column_more(&owner.get_value());
+        }
+    };
+    view! {
+        <div class="menu" id="column-menu" role="menu" aria-label={
+            let name = name.clone();
+            move || around(bt().options_of, &name)
+        }
+            on:keydown=move |ev: ev::KeyboardEvent| {
+                if ev.key() == "Escape" {
+                    store.send(Msg::ColumnMenuClosed);
+                    focus_column_more(&owner.get_value());
+                    return;
+                }
+                menu_keys(&ev, "#column-menu");
+            }>
+            <button type="button" role="menuitem" aria-disabled=(!can_left).to_string()
+                on:click=move |_| send_if(can_left, Msg::MoveLeftPressed)>
+                {menu_icon("M10 3 5 8l5 5")}{move || bt().move_left}
+            </button>
+            <button type="button" role="menuitem" aria-disabled=(!can_right).to_string()
+                on:click=move |_| send_if(can_right, Msg::MoveRightPressed)>
+                {menu_icon("m6 3 5 5-5 5")}{move || bt().move_right}
+            </button>
+            <button type="button" role="menuitem" on:click=move |_| {
+                // The window gives the focus back to what had it, and this
+                // item goes away with the menu.
+                let column = owner.get_value();
+                focus(&format!(".kcol[data-statuses~=\"{}\"] .more", column.0));
+                store.send(Msg::BoardColumnsPressed);
+            }>
+                {menu_icon("M2.5 3.5h11v9h-11zM8 3.5v9")}{move || bt().configure_columns}
+            </button>
+            <hr/>
+            <div class="menu-label">{move || bt().statuses}</div>
+            {statuses.into_iter().map(|status| {
+                let id = status.id;
+                view! {
+                    <button type="button" role="menuitem" aria-haspopup="menu" on:click=move |_| {
+                        store.send(Msg::ColumnStatusMenuOpened(id.clone()));
+                        focus_first_item("#column-menu");
+                    }>
+                        <i class=texts::group_mark(status.group) aria-hidden="true"></i>
+                        {status.name}
+                        {status.retiring.then(|| view! {
+                            <span class="tag retiring">{move || bt().retiring}</span>
+                        })}
+                    </button>
+                }
+            }).collect_view()}
         </div>
     }
 }
@@ -1641,11 +1809,15 @@ fn AddColumn(end: impl Fn() -> bool + Send + Sync + Copy + 'static) -> impl Into
 #[component]
 fn RemoveColumnDialog() -> impl IntoView {
     let store = store();
-    let name = Memo::new(move |_| {
+    // And whether the status shares its column (D98): then it is not the
+    // column that goes away.
+    let removed = Memo::new(move |_| {
         store.project(|page| {
-            page.board()
-                .removing()
-                .map(|removing| removing.name().to_owned())
+            let board = page.board();
+            board.removing().map(|removing| {
+                let shares = board.removes_from_joined_column();
+                (removing.name().to_owned(), shares)
+            })
         })
     });
     let sending = move || {
@@ -1656,7 +1828,7 @@ fn RemoveColumnDialog() -> impl IntoView {
         })
     };
     move || {
-        name.get().map(|name| view! {
+        removed.get().map(|(name, shares)| view! {
             <Modal title_id="column-title" help_id="column-help">
                 <form class="confirm" novalidate on:submit=move |ev: ev::SubmitEvent| {
                     ev.prevent_default();
@@ -1664,18 +1836,231 @@ fn RemoveColumnDialog() -> impl IntoView {
                 }>
                     <div class="dlg-head">
                         <div>
-                            <h2 id="column-title">{around(bt().remove_title, &name)}</h2>
+                            <h2 id="column-title">{
+                                let title = if shares { bt().remove_status_title } else { bt().remove_title };
+                                around(title, &name)
+                            }</h2>
                             <p id="column-help">{move || bt().remove_help}</p>
                         </div>
                         <CloseButton/>
                     </div>
-                    <div class="dlg-body"><p class="lead">
-                        {move || bt().remove_lead.0}<b>{move || bt().remove_lead.1}</b>{move || bt().remove_lead.2}
-                    </p></div>
+                    <div class="dlg-body"><p class="lead">{
+                        let lead = move || if shares { bt().remove_status_lead } else { bt().remove_lead };
+                        view! { {move || lead().0}<b>{move || lead().1}</b>{move || lead().2} }
+                    }</p></div>
                     <ConfirmFoot label=move || bt().remove sending=sending/>
                 </form>
             </Modal>
         })
+    }
+}
+
+/// The «Board columns» window (E5-5, D98): the draft of every column,
+/// saved whole.
+#[component]
+fn BoardColumnsDialog() -> impl IntoView {
+    let store = store();
+    let open = Memo::new(move |_| store.project(|page| page.board().arranging().is_some()));
+    move || {
+        open.get().then(|| {
+            view! {
+                <Modal title_id="columns-title" help_id="columns-help">
+                    <form class="columns-form" novalidate on:submit=move |ev: ev::SubmitEvent| {
+                        ev.prevent_default();
+                        store.send(Msg::BoardColumnsSaved);
+                        // To the first name refused, if any.
+                        request_animation_frame(|| focus(".draft [aria-invalid=\"true\"]"));
+                    }>
+                        <div class="dlg-head">
+                            <div>
+                                <h2 id="columns-title">{move || bt().columns_title}</h2>
+                                <p id="columns-help">{move || bt().columns_help}</p>
+                            </div>
+                            <CloseButton/>
+                        </div>
+                        <div class="dlg-body"><DraftColumns/></div>
+                        <ConfirmFoot label=move || bt().save sending=columns_sending/>
+                    </form>
+                </Modal>
+            }
+        })
+    }
+}
+
+fn columns_sending() -> bool {
+    store().project(|page| {
+        page.board()
+            .arranging()
+            .is_some_and(|draft| draft.is_sending())
+    })
+}
+
+/// The boxes of the draft: drawn again only when a status changes place,
+/// never on a keystroke (the field would lose the focus).
+#[component]
+fn DraftColumns() -> impl IntoView {
+    let store = store();
+    let shape = Memo::new(move |_| {
+        store.project(|page| {
+            page.board().arranging().map_or_else(Vec::new, |draft| {
+                draft
+                    .columns()
+                    .iter()
+                    .map(|column| column.statuses().to_vec())
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
+    let label = move |at: usize| {
+        store.project(|page| {
+            page.board()
+                .arranging()
+                .and_then(|draft| draft.columns().get(at))
+                .map(|column| column.label())
+                .unwrap_or_default()
+        })
+    };
+    let boxes_of = move |columns: Vec<Vec<DraftStatus>>| {
+        let count = columns.len();
+        let boxes = columns
+            .into_iter()
+            .enumerate()
+            .map(|(at, statuses)| {
+                let joined = statuses.len() > 1;
+                let name_field = statuses
+                    .first()
+                    .filter(|_| joined)
+                    .map(|first| view! { <DraftNameField at=at status=first.id.clone()/> });
+                let rows = statuses
+                    .into_iter()
+                    .enumerate()
+                    .map(|(row, status)| {
+                        let id = status.id;
+                        let name = status.name;
+                        let select = format!("draft-column-{}", id.0);
+                        let raise = format!("draft-raise-{}", id.0);
+                        let moved = id.clone();
+                        let selector = format!("#{select}");
+                        let own_name = name.clone();
+                        let options = (0..count)
+                            .filter(|other| joined || *other != at)
+                            .map(|other| view! {
+                                <option value=other.to_string() selected=other == at>
+                                    {move || label(other)}
+                                </option>
+                            })
+                            .collect_view();
+                        view! {
+                            <li>
+                                <span class="draft-status">{name.clone()}</span>
+                                <select class="select" id=select
+                                    aria-label=move || around(bt().column_of, &own_name)
+                                    disabled=columns_sending
+                                    on:change=move |ev| {
+                                        let chosen = event_target_value(&ev);
+                                        store.send(match chosen.parse() {
+                                            Ok(column) => Msg::BoardColumnStatusMoved {
+                                                status: moved.clone(),
+                                                column,
+                                            },
+                                            Err(_) => Msg::BoardColumnStatusSeparated(moved.clone()),
+                                        });
+                                        let selector = selector.clone();
+                                        request_animation_frame(move || focus(&selector));
+                                    }>
+                                    {options}
+                                    <option value="apart" selected=!joined>{move || bt().column_apart}</option>
+                                </select>
+                                {(row > 0).then(|| {
+                                    let raised = id.clone();
+                                    let next = format!("#draft-column-{}", id.0);
+                                    view! {
+                                        <button class="btn second small" type="button" id=raise
+                                            aria-label=move || around(bt().raise_status, &name)
+                                            disabled=columns_sending
+                                            on:click=move |_| {
+                                                store.send(Msg::BoardColumnStatusRaised(raised.clone()));
+                                                let next = next.clone();
+                                                request_animation_frame(move || focus(&next));
+                                            }>
+                                            {move || bt().raise}
+                                        </button>
+                                    }
+                                })}
+                            </li>
+                        }
+                    })
+                    .collect_view();
+                view! {
+                    <li class="draft-column">
+                        {name_field}
+                        <ul>{rows}</ul>
+                    </li>
+                }
+            })
+            .collect_view();
+        view! { <ol class="draft">{boxes}</ol> }
+    };
+    // Made anew each time a status changes place: a `<select>` kept for
+    // another status would still show what was chosen in it by hand.
+    view! {
+        <For each=move || [shape.get()] key=|columns| placed_ids(columns) children=boxes_of/>
+    }
+}
+
+/// Which statuses are in each column of the draft.
+fn placed_ids(columns: &[Vec<DraftStatus>]) -> Vec<Vec<String>> {
+    columns
+        .iter()
+        .map(|statuses| statuses.iter().map(|status| status.id.0.clone()).collect())
+        .collect()
+}
+
+/// The name of a column of several statuses, with what is wrong under it.
+#[component]
+fn DraftNameField(at: usize, status: StatusId) -> impl IntoView {
+    let store = store();
+    let value = move || {
+        store.project(|page| {
+            page.board()
+                .arranging()
+                .and_then(|draft| draft.columns().get(at))
+                .map(|column| column.name().to_owned())
+                .unwrap_or_default()
+        })
+    };
+    let error = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .arranging()
+                .and_then(|draft| draft.columns().get(at))
+                .and_then(|column| column.error())
+        })
+    });
+    let input = format!("draft-name-{}", status.0);
+    let error_id = format!("{input}-error");
+    let described = error_id.clone();
+    view! {
+        <div class="field">
+            <label class="label" for=input.clone()>{move || bt().column_name}</label>
+            <input class="input" id=input autocomplete="off"
+                aria-invalid=move || error.get().is_some().to_string()
+                aria-describedby=move || error.get().map(|_| described.clone())
+                readonly=columns_sending
+                prop:value=value
+                on:input=move |ev| {
+                    store.send(Msg::BoardColumnNamed(status.clone(), event_target_value(&ev)));
+                }/>
+            {move || error.get().map(|error| view! {
+                <p class="err" id=error_id.clone()>
+                    <i class="dot sm signal"></i>
+                    {match error {
+                        ColumnNameError::Missing => bt().name_missing,
+                        ColumnNameError::TooLong => bt().name_too_long,
+                    }}
+                </p>
+            })}
+        </div>
     }
 }
 
@@ -1710,6 +2095,8 @@ struct Card {
     sprint: Option<String>,
     /// The keys of the issues it waits for (E4-9, D78).
     waits_for: Vec<String>,
+    /// Its status, in a column of several (E5-5, D98).
+    status: Option<String>,
 }
 
 /// A card of the board: the key, the type and the title of an issue
@@ -1725,9 +2112,17 @@ fn IssueCard(card: Card, column: StatusId, writes: bool, cards: CardDragging) ->
         parent,
         sprint,
         waits_for,
+        status,
     } = card;
     let id = issue.id.clone();
-    let label = format!("{} · {}", issue.key, issue.title);
+    let label = {
+        let title = format!("{} · {}", issue.key, issue.title);
+        let status = status.clone();
+        move || match &status {
+            Some(status) => format!("{title} · {}", around(bt().card_status, status)),
+            None => title.clone(),
+        }
+    };
     let issue_type = issue.issue_type;
     let content = view! {
         <div class="card-top">
@@ -1735,6 +2130,9 @@ fn IssueCard(card: Card, column: StatusId, writes: bool, cards: CardDragging) ->
             <span class=type_class(issue_type)>{move || type_name(issue_type)}</span>
         </div>
         <p class="card-title">{issue.title.clone()}</p>
+        {status.map(|status| view! {
+            <p class="card-status">{move || around(bt().card_status, &status)}</p>
+        })}
         {parent.map(|parent| {
             let words = move || if issue_type == IssueType::Subtask { bt().parent_of } else { bt().in_epic };
             view! { <p class="card-parent">{move || around(words(), &parent)}</p> }
@@ -2288,8 +2686,8 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
         let issue = issue()?;
         store.project(|page| {
             page.board()
-                .column(&issue.status)
-                .map(|column| column.name.clone())
+                .status(&issue.status)
+                .map(|status| status.name.clone())
         })
     };
     let parent_key = move || {

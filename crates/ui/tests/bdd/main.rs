@@ -14,6 +14,7 @@ mod attachments;
 mod backlog;
 mod board;
 mod bulk;
+mod columns;
 mod comments;
 mod csv;
 mod dependencies;

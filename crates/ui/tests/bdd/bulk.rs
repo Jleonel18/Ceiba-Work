@@ -338,7 +338,7 @@ fn one_deletion(world: &mut UiWorld) {
 fn in_column(world: &mut UiWorld, key: String, column: String) {
     let rows = page(world).list_rows();
     let row = rows.iter().find(|issue| issue.key == key).expect("the row");
-    let status = page(world).board().column(&row.status).expect("a column");
+    let status = page(world).board().status(&row.status).expect("a status");
     assert_eq!(status.name, column);
 }
 

@@ -28,7 +28,8 @@ pub struct NotInPlan;
 /// Where the neighbour of a placement has to be (D54, D57).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeighbourScope {
-    /// On the board: in the status the issue goes to (D54).
+    /// On the board: in the status the mover sees it in, the one the issue
+    /// goes to unless said otherwise (D54, D98).
     Column,
     /// In the backlog view: in the same sprint as the issue, or, like it,
     /// in none (E6-4, D57). Its status does not matter.
@@ -58,6 +59,8 @@ pub struct IssueTransition {
     to: Status,
     placement: Placement,
     scope: NeighbourScope,
+    /// Where the neighbour has to be on the board.
+    neighbour_status: StatusId,
     event_id: Id,
     /// The two event rows have a primary key on `event_id`; an order change
     /// alongside a status change therefore needs its own identifier.
@@ -89,6 +92,7 @@ impl Issue {
             to: to.clone(),
             placement,
             scope: NeighbourScope::Column,
+            neighbour_status: to.id,
             event_id: creation.event_id,
             rank_event_id,
             actor: creation.actor,
@@ -119,6 +123,7 @@ impl Issue {
             to: status.clone(),
             placement,
             scope: NeighbourScope::Plan,
+            neighbour_status: status.id,
             event_id: creation.event_id,
             rank_event_id,
             actor: creation.actor,
@@ -148,15 +153,22 @@ impl IssueTransition {
         self.scope
     }
 
+    /// The same move, next to a neighbour that whoever moves sees in
+    /// `status` (D98). The backlog view does not look at it.
+    pub fn with_neighbour_in(mut self, status: StatusId) -> Self {
+        self.neighbour_status = status;
+        self
+    }
+
     /// Whether an issue of the project that is seen may be the neighbour of
     /// this placement, given the issue as stored (D54, D57): never the issue
-    /// itself; on the board, one in the status it goes to; in the backlog
+    /// itself; on the board, one in the status it is seen in; in the backlog
     /// view, a story, task or bug (the rows of that view) in the same
     /// sprint as the stored issue, or in none like it, whatever its status.
     pub fn admits_neighbour(&self, stored: &Issue, neighbour: &NeighbourFacts) -> bool {
         neighbour.id != self.issue_id
             && match self.scope {
-                NeighbourScope::Column => neighbour.status == self.to.id,
+                NeighbourScope::Column => neighbour.status == self.neighbour_status,
                 NeighbourScope::Plan => {
                     neighbour.issue_type.is_planned() && neighbour.sprint == stored.sprint_id()
                 }
@@ -531,6 +543,27 @@ mod tests {
         // On the board an epic or a subtask is a card like any other.
         let subtask = IssueType::Subtask;
         assert!(transition.admits_neighbour(&issue, &facts(neighbour, subtask, doing.id, None)));
+    }
+
+    #[test]
+    fn on_the_board_the_neighbour_may_be_seen_in_another_status() {
+        let (to_do, doing) = (status("Por hacer"), status("En curso"));
+        let issue = issue_in(&to_do, 1);
+        let neighbour = IssueId::new(id());
+        let transition = issue
+            .transition(
+                &to_do,
+                &to_do,
+                Placement::After(neighbour),
+                creation(Timestamp::UNIX_EPOCH),
+                id(),
+            )
+            .unwrap()
+            .with_neighbour_in(doing.id);
+        let task = IssueType::Task;
+        assert!(transition.admits_neighbour(&issue, &facts(neighbour, task, doing.id, None)));
+        // Not where it is seen any more, even in the destination.
+        assert!(!transition.admits_neighbour(&issue, &facts(neighbour, task, to_do.id, None)));
     }
 
     #[test]

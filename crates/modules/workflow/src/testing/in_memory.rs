@@ -99,12 +99,14 @@ impl InMemoryWorkflowRepository {
             stored.project_id(),
             stored.organization_id(),
             stored.statuses().to_vec(),
+            stored.column_runs().to_vec(),
             stored.default_done(),
             stored.board_mode(),
             stored.revision() + 1,
             stored.created_at(),
             stored.updated_at(),
-        );
+        )
+        .expect("stored columns");
     }
 }
 

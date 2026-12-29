@@ -317,7 +317,7 @@ impl<'a> Plan<'a> {
     }
 
     fn group(&self, issue: &BoardIssue) -> Option<StatusGroup> {
-        self.board.column(&issue.status).map(|column| column.group)
+        self.board.status(&issue.status).map(|status| status.group)
     }
 
     /// Its own dates, or else those of its sprint, or else the days its

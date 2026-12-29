@@ -204,6 +204,14 @@ impl App {
             {
                 board.removing = None;
             }
+            // Nor the window of the columns (E5-5).
+            if !board
+                .arranging
+                .as_ref()
+                .is_some_and(|draft| draft.is_sending())
+            {
+                board.arranging = None;
+            }
             // Escape on the modal of a new issue, unless it is on its way.
             if board
                 .creating

@@ -2149,6 +2149,16 @@ async fn workflow_the_order_and_the_default_done_status_are_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn workflow_the_columns_of_the_board_are_kept() {
+    let database = TestDatabase::create().await;
+    workflow_contract::the_columns_of_the_board_are_kept(
+        &database.storage.workflows(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn workflow_a_save_from_a_stale_copy_stores_nothing() {
     let database = TestDatabase::create().await;
     workflow_contract::a_save_from_a_stale_copy_stores_nothing(
@@ -2486,6 +2496,16 @@ async fn issue_a_move_by_someone_who_may_not_write_is_refused() {
 }
 
 // Ordering an issue (E5-4, D54)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_move_next_to_a_neighbour_seen_in_another_status() {
+    let database = TestDatabase::create().await;
+    issue_contract::a_move_next_to_a_neighbour_seen_in_another_status(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn issue_a_move_after_a_neighbour_sets_an_intermediate_rank() {

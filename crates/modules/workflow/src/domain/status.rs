@@ -28,7 +28,8 @@ impl StatusCategory {
     pub const ALL: [Self; 3] = [Self::ToDo, Self::InProgress, Self::Done];
 }
 
-/// Why a name is not a valid status name.
+/// Why a name is not a valid status name, nor a valid column name: both
+/// follow the same rules (D98).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusNameViolation {
     /// Empty, or only spaces.
@@ -48,17 +49,7 @@ impl StatusName {
     pub const MAX_CHARS: usize = 40;
 
     pub fn new(text: &str) -> Result<Self, StatusNameViolation> {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return Err(StatusNameViolation::Empty);
-        }
-        if trimmed.chars().count() > Self::MAX_CHARS {
-            return Err(StatusNameViolation::TooLong);
-        }
-        if !ceiba_kernel::is_storable(trimmed) {
-            return Err(StatusNameViolation::InvalidCharacter);
-        }
-        Ok(Self(trimmed.to_owned()))
+        valid_name(text).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
@@ -77,6 +68,43 @@ impl StatusName {
     /// for full Unicode case folding.
     fn folded(&self) -> String {
         self.0.to_uppercase().to_lowercase()
+    }
+}
+
+/// The text of a name as it is kept, or why it is not one.
+fn valid_name(text: &str) -> Result<String, StatusNameViolation> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(StatusNameViolation::Empty);
+    }
+    if trimmed.chars().count() > StatusName::MAX_CHARS {
+        return Err(StatusNameViolation::TooLong);
+    }
+    if !ceiba_kernel::is_storable(trimmed) {
+        return Err(StatusNameViolation::InvalidCharacter);
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// The name of a column of the board (E5-5): the same rules as a status
+/// name. It may repeat the name of another column or of a status (D98).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ColumnName(String);
+
+impl ColumnName {
+    pub fn new(text: &str) -> Result<Self, StatusNameViolation> {
+        valid_name(text).map(Self)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A column with a single status is called like it (D98).
+impl From<&StatusName> for ColumnName {
+    fn from(name: &StatusName) -> Self {
+        Self(name.0.clone())
     }
 }
 

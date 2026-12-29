@@ -160,7 +160,7 @@ fn section_has(world: &mut UiWorld, name: String, list: String) {
 #[then(regex = r#"^la tarea "([^"]*)" sigue en el estado "([^"]*)"$"#)]
 fn still_in_status(world: &mut UiWorld, key: String, name: String) {
     let status: StatusId = board(world)
-        .columns()
+        .statuses()
         .iter()
         .find(|column| column.name == name)
         .unwrap_or_else(|| panic!("no column {name:?}"))

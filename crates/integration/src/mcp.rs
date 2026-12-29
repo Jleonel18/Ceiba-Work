@@ -559,6 +559,7 @@ where
                 from: StatusId::new(issue.status),
                 to: StatusId::new(status.id),
                 placement: Placement::Keep,
+                neighbour_status: None,
             },
         )
         .await

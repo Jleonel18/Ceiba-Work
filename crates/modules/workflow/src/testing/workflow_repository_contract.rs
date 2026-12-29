@@ -11,7 +11,7 @@ use ceiba_kernel::{Id, Language, Timestamp};
 
 use crate::application::ports::{SaveNewOutcome, SaveOutcome, WorkflowRepository};
 use crate::domain::{
-    AccountId, Change, OrganizationId, ProjectId, StatusCategory, StatusId, Workflow,
+    AccountId, Change, ColumnLayout, OrganizationId, ProjectId, StatusCategory, StatusId, Workflow,
     WorkflowTemplate,
 };
 
@@ -192,6 +192,81 @@ pub async fn the_order_and_the_default_done_status_are_kept<R: WorkflowRepositor
     assert_eq!(found, workflow);
     assert_eq!(found.default_done(), released);
     assert_eq!(found.revision(), 7);
+}
+
+/// The columns come back with their names, also after moving them, and
+/// after one is left with a single status (E5-5).
+pub async fn the_columns_of_the_board_are_kept<R: WorkflowRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let (mut workflow, created) = scrum(Language::Spanish);
+    repository
+        .save_new(&workflow, std::slice::from_ref(&created))
+        .await
+        .unwrap();
+    let review = StatusId::new(new_id());
+    let added = workflow
+        .add_status(review, "En revisión", StatusCategory::InProgress, change())
+        .unwrap();
+    repository
+        .save(&workflow, std::slice::from_ref(&added))
+        .await
+        .unwrap();
+    let ids: Vec<StatusId> = workflow.statuses().iter().map(|s| s.id()).collect();
+    let configured = workflow
+        .configure_columns(
+            &[
+                ColumnLayout {
+                    name: None,
+                    statuses: vec![ids[2]],
+                },
+                ColumnLayout {
+                    name: Some("Desarrollo".to_owned()),
+                    statuses: vec![ids[3], ids[1]],
+                },
+                ColumnLayout {
+                    name: None,
+                    statuses: vec![ids[0]],
+                },
+            ],
+            change(),
+        )
+        .unwrap();
+    repository
+        .save(&workflow, std::slice::from_ref(&configured))
+        .await
+        .unwrap();
+    assert_eq!(
+        repository.find(workflow.project_id()).await.unwrap(),
+        Some(workflow.clone())
+    );
+    assert!(stored_event_ids().await.contains(&configured.id()));
+
+    let retiring = workflow.begin_removal(review, change()).unwrap();
+    repository
+        .save(&workflow, std::slice::from_ref(&retiring))
+        .await
+        .unwrap();
+    let mark = workflow.status(review).unwrap().retiring().unwrap();
+    let removed = workflow.complete_removal(review, mark, change()).unwrap();
+    repository
+        .save(&workflow, std::slice::from_ref(&removed))
+        .await
+        .unwrap();
+    let found = repository
+        .find(workflow.project_id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found, workflow);
+    assert_eq!(found.column_runs().len(), 3);
+    assert!(
+        found
+            .column_runs()
+            .iter()
+            .all(|column| column.name.is_none())
+    );
 }
 
 pub async fn a_save_from_a_stale_copy_stores_nothing<R: WorkflowRepository>(

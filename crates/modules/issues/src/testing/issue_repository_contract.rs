@@ -962,6 +962,62 @@ pub async fn a_move_after_a_neighbour_sets_an_intermediate_rank<R: IssueReposito
     assert!(after.contains(&events[1].id()));
 }
 
+/// The neighbour is looked for in the status the mover sees it in, which may
+/// not be the one the issue goes to (D98); one that is not there any more
+/// stores nothing.
+pub async fn a_move_next_to_a_neighbour_seen_in_another_status<R: IssueRepository>(
+    repository: &R,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let project = Project::new();
+    let (moving, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Moving task", None),
+    )
+    .await;
+    let (neighbour, _) = created(
+        repository,
+        project.draft(IssueType::Task, "Neighbour task", None),
+    )
+    .await;
+    let seen = doing();
+    assert!(matches!(
+        repository
+            .transition(transition(&project, &neighbour, &seen), &[])
+            .await
+            .unwrap(),
+        SavedTransition::Moved(..)
+    ));
+    let before = stored_event_ids().await.len();
+    let after_neighbour = || {
+        transition_with_placement(
+            &moving,
+            &project.status,
+            &project.status,
+            Placement::After(neighbour.id()),
+        )
+    };
+    // Looked for in the destination, where it is not.
+    assert_eq!(
+        repository.transition(after_neighbour(), &[]).await.unwrap(),
+        SavedTransition::Stale
+    );
+    assert_eq!(stored_event_ids().await.len(), before);
+    let planned = after_neighbour().with_neighbour_in(seen.id);
+    let SavedTransition::Moved(saved) = repository.transition(planned, &[]).await.unwrap() else {
+        panic!("a neighbour in the status it is seen in accepts the move");
+    };
+    let (moved, events) = *saved;
+    assert_eq!(moved.status_id(), project.status.id);
+    assert!(moved.rank() > neighbour.rank());
+    assert_eq!(moved.revision(), moving.revision());
+    assert!(matches!(
+        events.as_slice(),
+        [IssueEvent::IssueRanked { .. }]
+    ));
+    assert_eq!(stored_event_ids().await.len(), before + 1);
+}
+
 pub async fn a_move_before_a_neighbour_sets_an_intermediate_rank<R: IssueRepository>(
     repository: &R,
 ) {
