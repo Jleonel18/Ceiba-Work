@@ -18,6 +18,9 @@ pub struct TransitionIssueCommand {
     pub from: StatusId,
     pub to: StatusId,
     pub placement: Placement,
+    /// The status in which whoever moves sees the neighbour; the one the
+    /// issue goes to if missing (D98).
+    pub neighbour_status: Option<StatusId>,
 }
 
 /// Why the move was not stored.
@@ -155,6 +158,8 @@ where
             let key = issue.key(&project_key);
             return Ok(KeyedIssue { issue, key });
         };
+        let transition =
+            transition.with_neighbour_in(command.neighbour_status.unwrap_or(command.to));
         // Checked again against the copy of the writers, in the transaction
         // of the save, and a refusal of a copy out of date is corrected by
         // asking projects again, once (D46).

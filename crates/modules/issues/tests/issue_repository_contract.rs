@@ -194,6 +194,15 @@ fn a_move_by_someone_who_may_not_write_is_refused() {
 }
 
 #[test]
+fn a_move_next_to_a_neighbour_seen_in_another_status() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_move_next_to_a_neighbour_seen_in_another_status(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
 fn a_move_after_a_neighbour_sets_an_intermediate_rank() {
     let repository = InMemoryIssueRepository::new();
     block_on(

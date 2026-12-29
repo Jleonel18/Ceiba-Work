@@ -1437,6 +1437,7 @@ async fn move_and_keep(
         from: status_named(world, project_of_key(key), from),
         to: status_named(world, to.1, to.0),
         placement,
+        neighbour_status: None,
     };
     let result = move_as(world, actor, project, command).await;
     world.moved = Some(result);
@@ -1619,6 +1620,7 @@ async fn move_and_retire_at_once(
         from: status_named(world, &project, &from),
         to: status_named(world, &project, &to),
         placement: Placement::Keep,
+        neighbour_status: None,
     };
     let (project_id, status) = status_of(world, &name, &project);
     let retirement = RetireStatus::new(&world.issues);
@@ -1895,4 +1897,69 @@ async fn delete_and_create_child_at_once(
     world.deleted = Some(deleted);
     world.created = Some(created);
     world.last = Some(LastOperation::Deleted);
+}
+
+// A neighbour seen in another status of the same column of the board (E5-5,
+// D98): this module only knows the status.
+
+#[when(
+    regex = r#"^"([^"]+)" mueve la tarea "([^"]+)" de "([^"]+)" a "([^"]+)" (después|antes) de "([^"]+)" viéndola en "([^"]+)"$"#
+)]
+#[allow(clippy::too_many_arguments)] // One per capture of the step.
+async fn moves_next_to_seen_in(
+    world: &mut IssuesWorld,
+    username: String,
+    key: String,
+    from: String,
+    to: String,
+    side: String,
+    neighbour: String,
+    seen: String,
+) {
+    let actor = account(world, &username);
+    let project = project_of_key(&key).to_owned();
+    let neighbour = issue_id(world, &neighbour);
+    let command = TransitionIssueCommand {
+        issue: issue_id(world, &key),
+        from: status_named(world, &project, &from),
+        to: status_named(world, &project, &to),
+        placement: if side == "después" {
+            Placement::After(neighbour)
+        } else {
+            Placement::Before(neighbour)
+        },
+        neighbour_status: Some(status_named(world, &project, &seen)),
+    };
+    let result = move_as(world, actor, &project, command).await;
+    world.moved = Some(result);
+    world.last = Some(LastOperation::Moved);
+}
+
+#[then(regex = r#"^la tarea "([^"]+)" queda justo (debajo|encima) de "([^"]+)" en el proyecto$"#)]
+async fn adjacent_in_project(
+    world: &mut IssuesWorld,
+    key: String,
+    side: String,
+    neighbour: String,
+) {
+    let project = project_id(world, project_of_key(&key));
+    let mut ordered: Vec<Issue> = world
+        .issues
+        .issues_of(project)
+        .into_iter()
+        .filter(|candidate| !world.issues.is_deleted(candidate.id()))
+        .collect();
+    ordered.sort_by(|left, right| left.rank().cmp(right.rank()));
+    let position = |key: &str| {
+        let id = issue(world, key).id();
+        ordered
+            .iter()
+            .position(|candidate| candidate.id() == id)
+            .expect("the issue is in the project")
+    };
+    if side == "debajo" {
+        assert_eq!(position(&key), position(&neighbour) + 1);
+    } else {
+        assert_eq!(position(&key) + 1, position(&neighbour));
+    }
 }

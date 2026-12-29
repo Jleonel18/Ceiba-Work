@@ -383,6 +383,7 @@ where
                 from: issue.status_id(),
                 to,
                 placement: Placement::Keep,
+                neighbour_status: None,
             },
         )
         .await?;

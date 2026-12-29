@@ -221,6 +221,10 @@ fn not_added(error: ConfigureWorkflowError) -> Result<RowProblem, StorageError> 
             | WorkflowViolation::SameCategory
             | WorkflowViolation::IncompleteOrder
             | WorkflowViolation::SameOrder
+            | WorkflowViolation::SplitColumn
+            | WorkflowViolation::ColumnName(_)
+            | WorkflowViolation::EmptyColumn
+            | WorkflowViolation::SameColumns
             | WorkflowViolation::StatusRetiring
             | WorkflowViolation::NotRetiring => RowProblem::Refused,
         },
@@ -583,6 +587,7 @@ where
                     from: current.status_id(),
                     to,
                     placement: Placement::Keep,
+                    neighbour_status: None,
                 },
             )
             .await;
