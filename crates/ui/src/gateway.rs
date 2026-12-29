@@ -638,6 +638,8 @@ pub struct BoardColumn {
     /// The one to show: with a single status, the status's own.
     pub name: String,
     pub statuses: Vec<StatusId>,
+    /// The issues it may hold before it is marked (E5-2, D99).
+    pub wip_limit: Option<u32>,
 }
 
 /// A column as the «Board columns» window saves it (D98): named only when
@@ -646,6 +648,7 @@ pub struct BoardColumn {
 pub struct ColumnDraft {
     pub name: Option<String>,
     pub statuses: Vec<StatusId>,
+    pub wip_limit: Option<u32>,
 }
 
 /// The workflow of a project, as the API gives it (D38): its statuses in
@@ -1313,26 +1316,30 @@ impl WorkflowChange {
             Self::ConfigureColumns { columns: asked, .. } => {
                 // The layout of the statuses named, among those still there.
                 let named = |id: &&StatusId| asked.iter().any(|c| c.statuses.contains(id));
-                let read: Vec<(Vec<&StatusId>, &str)> = workflow
+                let read: Vec<(Vec<&StatusId>, &str, Option<u32>)> = workflow
                     .columns
                     .iter()
-                    .map(|c| (c.statuses.iter().filter(named).collect(), c.name.as_str()))
-                    .filter(|(statuses, _): &(Vec<&StatusId>, _)| !statuses.is_empty())
+                    .map(|c| {
+                        let there = c.statuses.iter().filter(named);
+                        (there.collect(), c.name.as_str(), c.wip_limit)
+                    })
+                    .filter(|(statuses, ..): &(Vec<&StatusId>, _, _)| !statuses.is_empty())
                     .collect();
-                let asked: Vec<(Vec<&StatusId>, Option<&str>)> = asked
+                let asked: Vec<(Vec<&StatusId>, Option<&str>, Option<u32>)> = asked
                     .iter()
                     .map(|c| {
                         let there = c.statuses.iter().filter(|id| status(id).is_some());
-                        (there.collect(), c.name.as_deref())
+                        (there.collect(), c.name.as_deref(), c.wip_limit)
                     })
-                    .filter(|(statuses, _): &(Vec<&StatusId>, _)| !statuses.is_empty())
+                    .filter(|(statuses, ..): &(Vec<&StatusId>, _, _)| !statuses.is_empty())
                     .collect();
                 read.len() == asked.len()
                     && read
                         .iter()
                         .zip(&asked)
-                        .all(|((read, shown), (asked, name))| {
+                        .all(|((read, shown, kept), (asked, name, limit))| {
                             read == asked
+                                && kept == limit
                                 && (asked.len() < 2 || name.map(str::trim) == Some(*shown))
                         })
             }

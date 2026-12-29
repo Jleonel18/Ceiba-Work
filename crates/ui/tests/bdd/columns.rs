@@ -70,7 +70,11 @@ fn joined(world: &mut UiWorld, first: String, second: String, key: String, name:
     ];
     world.server.with_project(&key, |project| {
         let workflow = project.workflow.as_mut().expect("a workflow");
-        workflow.columns.push(BoardColumn { name, statuses });
+        workflow.columns.push(BoardColumn {
+            name,
+            statuses,
+            wip_limit: None,
+        });
     });
 }
 
@@ -164,6 +168,7 @@ fn asked_to_configure(world: &mut UiWorld, step: &Step) {
                 .split(", ")
                 .map(|name| server_status(world, "PC", name))
                 .collect(),
+            wip_limit: None,
         })
         .collect();
     let changes = world.server.workflow_changes.borrow();
@@ -256,4 +261,129 @@ fn asked_next_to(
         (seen != to).then_some(seen),
     );
     assert_eq!(sent, Some(expected));
+}
+
+// The limit of issues of a column (E5-2, D99)
+
+/// Sets the limit of the column that has the status, on the server.
+#[given(
+    regex = r#"^que la columna de "([^"]*)" del proyecto "([^"]*)" tiene un límite de (\d+) tareas$"#
+)]
+fn has_limit(world: &mut UiWorld, name: String, key: String, limit: u32) {
+    let status = server_status(world, &key, &name);
+    world.server.with_project(&key, |project| {
+        let workflow = project.workflow.as_mut().expect("a workflow");
+        let stored = workflow
+            .columns
+            .iter_mut()
+            .find(|column| column.statuses.contains(&status));
+        match stored {
+            Some(column) => column.wip_limit = Some(limit),
+            None => workflow.columns.push(BoardColumn {
+                name: name.clone(),
+                statuses: vec![status.clone()],
+                wip_limit: Some(limit),
+            }),
+        }
+    });
+}
+
+#[when(
+    regex = r#"^otra persona pone en el servidor un límite de (\d+) a la columna de "([^"]*)" del proyecto "([^"]*)"$"#
+)]
+fn limited_meanwhile(world: &mut UiWorld, limit: u32, name: String, key: String) {
+    has_limit(world, name, key, limit);
+}
+
+#[when(expr = "escribe el límite {string} en la columna de {string}")]
+async fn types_limit(world: &mut UiWorld, text: String, name: String) {
+    let status = status(world, &name);
+    world.send(Msg::BoardColumnLimitTyped(status, text)).await;
+}
+
+#[then(expr = "el campo del límite de la columna de {string} dice {string}")]
+fn limit_field(world: &mut UiWorld, name: String, text: String) {
+    assert_eq!(draft_column(world, &name).1.limit(), text);
+}
+
+#[then(expr = "el campo del límite de la columna de {string} está vacío")]
+fn limit_field_empty(world: &mut UiWorld, name: String) {
+    assert_eq!(draft_column(world, &name).1.limit(), "");
+}
+
+#[then(expr = "ve bajo el límite de la columna de {string} el aviso de que no vale")]
+fn limit_refused(world: &mut UiWorld, name: String) {
+    assert!(draft_column(world, &name).1.has_limit_error());
+}
+
+#[then(expr = "no ve ningún aviso bajo el límite de la columna de {string}")]
+fn limit_accepted(world: &mut UiWorld, name: String) {
+    assert!(!draft_column(world, &name).1.has_limit_error());
+}
+
+fn last_configured(world: &UiWorld) -> (Vec<ColumnDraft>, Vec<ColumnDraft>) {
+    let changes = world.server.workflow_changes.borrow();
+    let Some(WorkflowChange::ConfigureColumns { from, columns }) = changes.last() else {
+        panic!("expected the columns to be configured: {changes:?}");
+    };
+    (from.clone(), columns.clone())
+}
+
+#[then("se pide configurar las columnas con estos límites:")]
+fn asked_limits(world: &mut UiWorld, step: &Step) {
+    let rows = step.table.as_ref().expect("a table").rows.clone();
+    let expected: Vec<(Vec<StatusId>, Option<u32>)> = rows
+        .iter()
+        .skip(1)
+        .map(|row| {
+            let statuses = row[0]
+                .split(", ")
+                .map(|name| server_status(world, "PC", name))
+                .collect();
+            (statuses, row[1].parse().ok())
+        })
+        .collect();
+    let asked: Vec<_> = last_configured(world)
+        .1
+        .into_iter()
+        .map(|column| (column.statuses, column.wip_limit))
+        .collect();
+    assert_eq!(asked, expected);
+}
+
+#[then(expr = "se parte de un límite de {int} en la columna de {string}")]
+fn asked_from(world: &mut UiWorld, limit: u32, name: String) {
+    let status = server_status(world, "PC", &name);
+    let from = last_configured(world).0;
+    let column = from.iter().find(|column| column.statuses.contains(&status));
+    assert_eq!(column.and_then(|column| column.wip_limit), Some(limit));
+}
+
+/// The column shown with that name: its count, limit and whether it is over.
+fn header(world: &UiWorld, name: &str) -> (usize, Option<u32>, bool) {
+    let board = board(world);
+    let columns = board.columns();
+    let column = columns
+        .iter()
+        .find(|column| column.name() == name)
+        .unwrap_or_else(|| panic!("no column {name:?}"));
+    let count = board.issues_in(column.id()).len();
+    (count, column.limit(), column.is_over(count))
+}
+
+#[then(expr = "la columna {string} cuenta {int} tareas de un límite de {int}")]
+fn counts(world: &mut UiWorld, name: String, count: usize, limit: u32) {
+    let (shown, of, _) = header(world, &name);
+    assert_eq!((shown, of), (count, Some(limit)));
+}
+
+#[then(expr = "la columna {string} no tiene límite")]
+fn unlimited(world: &mut UiWorld, name: String) {
+    let (_, limit, over) = header(world, &name);
+    assert_eq!((limit, over), (None, false));
+}
+
+#[then(regex = r#"^la columna "([^"]*)" (está|no está) por encima del límite$"#)]
+fn over_limit(world: &mut UiWorld, name: String, over: String) {
+    assert_eq!(header(world, &name).2, over == "está");
 }

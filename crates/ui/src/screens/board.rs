@@ -114,6 +114,7 @@ pub struct Column<'a> {
     name: &'a str,
     first: &'a BoardStatus,
     statuses: Vec<&'a BoardStatus>,
+    limit: Option<u32>,
 }
 
 impl<'a> Column<'a> {
@@ -124,6 +125,16 @@ impl<'a> Column<'a> {
 
     pub fn name(&self) -> &'a str {
         self.name
+    }
+
+    /// The issues it may hold before it is marked (E5-2, D99).
+    pub fn limit(&self) -> Option<u32> {
+        self.limit
+    }
+
+    /// Whether `cards`, the ones it shows, are more than its limit.
+    pub fn is_over(&self, cards: usize) -> bool {
+        self.limit.is_some_and(|limit| cards > limit as usize)
     }
 
     /// The status whose group marks the header.
@@ -173,7 +184,13 @@ pub struct DraftColumn {
     pub(crate) name: String,
     pub(crate) statuses: Vec<DraftStatus>,
     pub(crate) error: Option<ColumnNameError>,
+    /// As typed: blank for no limit (E5-2, D99).
+    pub(crate) limit: String,
+    pub(crate) limit_error: bool,
 }
+
+/// The highest limit of a column (D99); the lowest is 1.
+const COLUMN_LIMIT_MAX: u32 = 999;
 
 impl DraftColumn {
     pub fn name(&self) -> &str {
@@ -186,6 +203,27 @@ impl DraftColumn {
 
     pub fn error(&self) -> Option<ColumnNameError> {
         self.error
+    }
+
+    pub fn limit(&self) -> &str {
+        &self.limit
+    }
+
+    pub fn has_limit_error(&self) -> bool {
+        self.limit_error
+    }
+
+    /// The limit typed, none for a blank field; `Err` if it is not a whole
+    /// number from 1 to 999.
+    fn typed_limit(&self) -> Result<Option<u32>, ()> {
+        let text = self.limit.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        match text.parse() {
+            Ok(limit @ 1..=COLUMN_LIMIT_MAX) if !text.starts_with('+') => Ok(Some(limit)),
+            _ => Err(()),
+        }
     }
 
     /// Whether it has a name of its own, to be typed.
@@ -229,6 +267,8 @@ impl Arranging {
                     })
                     .collect(),
                 error: None,
+                limit: column.limit().map_or_else(String::new, |l| l.to_string()),
+                limit_error: false,
             })
             .collect();
         let mut arranging = Self {
@@ -256,6 +296,7 @@ impl Arranging {
             .map(|column| ColumnDraft {
                 name: column.is_joined().then(|| column.name.trim().to_owned()),
                 statuses: column.statuses.iter().map(|s| s.id.clone()).collect(),
+                wip_limit: column.typed_limit().unwrap_or_default(),
             })
             .collect()
     }
@@ -306,6 +347,8 @@ impl Arranging {
                 name: moved.name.clone(),
                 statuses: vec![moved],
                 error: None,
+                limit: String::new(),
+                limit_error: false,
             },
         );
     }
@@ -324,6 +367,31 @@ impl Arranging {
         if let Some((column, _)) = self.find(status) {
             self.columns[column].name = name;
             self.columns[column].error = None;
+        }
+    }
+
+    /// Types the limit of the column that has the status.
+    pub(crate) fn limit(&mut self, status: &StatusId, limit: String) {
+        if let Some((column, _)) = self.find(status) {
+            self.columns[column].limit = limit;
+            self.columns[column].limit_error = false;
+        }
+    }
+
+    /// Flags the limits that are wrong; whether any is.
+    pub(crate) fn flag_limits(&mut self) -> bool {
+        let mut wrong = false;
+        for column in &mut self.columns {
+            column.limit_error = column.typed_limit().is_err();
+            wrong |= column.limit_error;
+        }
+        wrong
+    }
+
+    /// The server refused a limit without saying which one.
+    pub(crate) fn refuse_limits(&mut self) {
+        for column in &mut self.columns {
+            column.limit_error = !column.limit.trim().is_empty();
         }
     }
 
@@ -1394,6 +1462,7 @@ impl Board {
                     name: &column.name,
                     first: statuses.first().copied()?,
                     statuses,
+                    limit: column.wip_limit,
                 })
             })
             .collect()

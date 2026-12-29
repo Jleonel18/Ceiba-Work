@@ -17,10 +17,10 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    Board, BoardNotice, BoardScope, CardMoveNotice, ColumnNameError, DraftStatus, EditField,
-    IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
-    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError,
-    IssueWatchNotice, ParentError, StatusNameError,
+    Board, BoardNotice, BoardScope, CardMoveNotice, ColumnNameError, DraftColumn, DraftStatus,
+    EditField, IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError,
+    IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab,
+    IssueTitleError, IssueWatchNotice, ParentError, StatusNameError,
 };
 use ceiba_ui::screens::project::{ProjectMember, ProjectPage, SprintLabel};
 use leptos::ev;
@@ -1096,6 +1096,20 @@ fn Column(column: ShownColumn, dragging: Dragging, cards: CardDragging) -> impl 
         let memo = Memo::new(move |_| store.project(|page| page.board().issues_in(&id).len()));
         move || memo.get()
     };
+    // Its limit, and whether the cards it shows are over it (E5-2, D99).
+    let limit = {
+        let id = id.clone();
+        let memo = Memo::new(move |_| {
+            store.project(|page| {
+                page.board().column(&id).and_then(|column| {
+                    let shown = page.board().issues_in(&id).len();
+                    Some((column.limit()?, column.is_over(shown)))
+                })
+            })
+        });
+        move || memo.get()
+    };
+    let over = move || limit().is_some_and(|(_, over)| over);
     // Memos: the header is drawn again only when what it shows changes,
     // never on a keystroke (the field would lose the focus).
     let configures = Memo::new(move |_| store.project(|page| page.configures()));
@@ -1204,10 +1218,22 @@ fn Column(column: ShownColumn, dragging: Dragging, cards: CardDragging) -> impl 
                     {grip}
                     <i class=texts::group_mark(group) role="img" aria-label=move || around(bt().group_of, bt().group(group))></i>
                     <h3>{name.clone()}</h3>
-                    <span class="n" aria-label=move || {
+                    <span class="n" class:over=over aria-label=move || {
                         let (before, after) = bt().issue_count;
-                        format!("{before}{}{after}", count())
-                    }>{count}</span>
+                        let shown = format!("{before}{}{after}", count());
+                        match limit() {
+                            Some((limit, _)) => format!("{shown}{}{limit}", bt().of_limit),
+                            None => shown,
+                        }
+                    }>
+                        {move || match limit() {
+                            Some((limit, _)) => format!("{} / {limit}", count()),
+                            None => count().to_string(),
+                        }}
+                    </span>
+                    {move || over().then(|| view! {
+                        <span class="sr-only over-limit">{move || bt().over_limit}</span>
+                    })}
                     {more}
                 </div>
                 {move || is_default().then(|| view! {
@@ -1931,6 +1957,9 @@ fn DraftColumns() -> impl IntoView {
                     .first()
                     .filter(|_| joined)
                     .map(|first| view! { <DraftNameField at=at status=first.id.clone()/> });
+                let limit_field = statuses
+                    .first()
+                    .map(|first| view! { <DraftLimitField at=at status=first.id.clone()/> });
                 let rows = statuses
                     .into_iter()
                     .enumerate()
@@ -1995,6 +2024,7 @@ fn DraftColumns() -> impl IntoView {
                     <li class="draft-column">
                         {name_field}
                         <ul>{rows}</ul>
+                        {limit_field}
                     </li>
                 }
             })
@@ -2058,6 +2088,57 @@ fn DraftNameField(at: usize, status: StatusId) -> impl IntoView {
                         ColumnNameError::Missing => bt().name_missing,
                         ColumnNameError::TooLong => bt().name_too_long,
                     }}
+                </p>
+            })}
+        </div>
+    }
+}
+
+/// The limit of a column, as typed, with what is wrong under it (E5-2).
+#[component]
+fn DraftLimitField(at: usize, status: StatusId) -> impl IntoView {
+    let store = store();
+    let column = move |of: fn(&DraftColumn) -> String| {
+        store.project(|page| {
+            page.board()
+                .arranging()
+                .and_then(|draft| draft.columns().get(at))
+                .map(of)
+                .unwrap_or_default()
+        })
+    };
+    let value = move || column(|column| column.limit().to_owned());
+    // Every box has this field: it says which column is its own.
+    let label = move || {
+        let of = column(DraftColumn::label);
+        format!("{}: {of}", bt().column_limit)
+    };
+    let error = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .arranging()
+                .and_then(|draft| draft.columns().get(at))
+                .is_some_and(DraftColumn::has_limit_error)
+        })
+    });
+    let input = format!("draft-limit-{}", status.0);
+    let error_id = format!("{input}-error");
+    let described = error_id.clone();
+    view! {
+        <div class="field draft-limit">
+            <label class="label" for=input.clone()>{move || bt().column_limit}</label>
+            <input class="input" id=input autocomplete="off" inputmode="numeric"
+                aria-label=label
+                aria-invalid=move || error.get().to_string()
+                aria-describedby=move || error.get().then(|| described.clone())
+                readonly=columns_sending
+                prop:value=value
+                on:input=move |ev| {
+                    store.send(Msg::BoardColumnLimitTyped(status.clone(), event_target_value(&ev)));
+                }/>
+            {move || error.get().then(|| view! {
+                <p class="err" id=error_id.clone()>
+                    <i class="dot sm signal"></i>{move || bt().column_limit_invalid}
                 </p>
             })}
         </div>

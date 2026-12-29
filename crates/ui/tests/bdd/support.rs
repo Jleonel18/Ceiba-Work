@@ -232,8 +232,8 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
 pub type MoveRequest = (IssueId, StatusId, StatusId, Placement, Option<StatusId>);
 
 /// The workflow as the API writes it (D98). The fake stores in `columns`
-/// only which statuses are together, so that the scenarios may change the
-/// statuses directly: here every status gets its column, a run of
+/// only which statuses are together and the limits, so that the scenarios
+/// may change the statuses directly: here every status gets its column, a run of
 /// consecutive ones, and a column left with one is named like it.
 fn shown(workflow: &Workflow) -> Workflow {
     let mut columns: Vec<(Option<usize>, BoardColumn)> = Vec::new();
@@ -254,6 +254,7 @@ fn shown(workflow: &Workflow) -> Workflow {
                 BoardColumn {
                     name: status.name.clone(),
                     statuses: vec![status.id.clone()],
+                    wip_limit: stored.and_then(|index| workflow.columns[index].wip_limit),
                 },
             )),
         }
@@ -3419,6 +3420,7 @@ impl Gateway for FakeServer {
                         .map(|column| ColumnDraft {
                             name: (column.statuses.len() > 1).then_some(column.name),
                             statuses: column.statuses,
+                            wip_limit: column.wip_limit,
                         })
                         .collect();
                     if *from != now {
@@ -3441,11 +3443,16 @@ impl Gateway for FakeServer {
                         if column.statuses.is_empty() {
                             return Err(Self::code("column_without_statuses"));
                         }
-                        if column.statuses.len() < 2 {
+                        if column.wip_limit.is_some_and(|l| !(1..=999).contains(&l)) {
+                            return Err(Self::code("column_limit_out_of_range"));
+                        }
+                        let alone = column.statuses.len() < 2;
+                        if alone && column.wip_limit.is_none() {
                             continue;
                         }
+                        // A column of one status is named like it, by `shown`.
                         let name = column.name.as_deref().unwrap_or_default().trim();
-                        if name.is_empty() {
+                        if !alone && name.is_empty() {
                             return Err(Self::code("column_name_missing"));
                         }
                         if name.chars().count() > 40 {
@@ -3454,6 +3461,7 @@ impl Gateway for FakeServer {
                         saved.push(BoardColumn {
                             name: name.to_owned(),
                             statuses: column.statuses.clone(),
+                            wip_limit: column.wip_limit,
                         });
                     }
                     let before = shown(workflow).columns;
