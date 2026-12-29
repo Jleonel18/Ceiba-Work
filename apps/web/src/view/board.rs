@@ -17,10 +17,10 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    Board, BoardNotice, BoardScope, CardMoveNotice, ColumnNameError, EditField, IssueCommentError,
-    IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice,
-    IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError, IssueWatchNotice,
-    ParentError, StatusNameError,
+    Board, BoardNotice, BoardScope, CardMoveNotice, ColumnNameError, DraftStatus, EditField,
+    IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
+    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError,
+    IssueWatchNotice, ParentError, StatusNameError,
 };
 use ceiba_ui::screens::project::{ProjectMember, ProjectPage, SprintLabel};
 use leptos::ev;
@@ -1920,8 +1920,7 @@ fn DraftColumns() -> impl IntoView {
                 .unwrap_or_default()
         })
     };
-    move || {
-        let columns = shape.get();
+    let boxes_of = move |columns: Vec<Vec<DraftStatus>>| {
         let count = columns.len();
         let boxes = columns
             .into_iter()
@@ -2001,7 +2000,20 @@ fn DraftColumns() -> impl IntoView {
             })
             .collect_view();
         view! { <ol class="draft">{boxes}</ol> }
+    };
+    // Made anew each time a status changes place: a `<select>` kept for
+    // another status would still show what was chosen in it by hand.
+    view! {
+        <For each=move || [shape.get()] key=|columns| placed_ids(columns) children=boxes_of/>
     }
+}
+
+/// Which statuses are in each column of the draft.
+fn placed_ids(columns: &[Vec<DraftStatus>]) -> Vec<Vec<String>> {
+    columns
+        .iter()
+        .map(|statuses| statuses.iter().map(|status| status.id.0.clone()).collect())
+        .collect()
 }
 
 /// The name of a column of several statuses, with what is wrong under it.
