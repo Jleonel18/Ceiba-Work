@@ -29,6 +29,7 @@ mod notifications;
 mod plugins;
 mod project_plugins;
 mod release_notes;
+mod reports;
 mod rules;
 mod screens;
 mod sprint_issues;

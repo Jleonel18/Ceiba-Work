@@ -25,6 +25,7 @@ impl App {
             Route::ProjectListView(_) => ProjectTab::List,
             Route::ProjectTimeline(_) => ProjectTab::Timeline,
             Route::ProjectActivity(_) => ProjectTab::Activity,
+            Route::ProjectReports(_) => ProjectTab::Reports,
             Route::ProjectGitHub(_) => ProjectTab::GitHub,
             Route::ProjectAi(_) => ProjectTab::Ai,
             Route::ProjectPlugins(_) => ProjectTab::Plugins,
@@ -44,6 +45,7 @@ impl App {
             Route::ProjectListView(project) => (project, ProjectTab::List),
             Route::ProjectTimeline(project) => (project, ProjectTab::Timeline),
             Route::ProjectActivity(project) => (project, ProjectTab::Activity),
+            Route::ProjectReports(project) => (project, ProjectTab::Reports),
             Route::ProjectGitHub(project) => (project, ProjectTab::GitHub),
             Route::ProjectAi(project) => (project, ProjectTab::Ai),
             Route::ProjectPlugins(project) => (project, ProjectTab::Plugins),
@@ -96,6 +98,8 @@ impl App {
             }
             // More may have happened since it was read (E10-2).
             ProjectTab::Activity => page.activity.loading.is_none(),
+            // The numbers may be others by now (E10-1).
+            ProjectTab::Reports => page.reports.loading.is_none(),
             ProjectTab::Members => {
                 matches!(page.members, Loadable::Loading | Loadable::Failed)
                     && page.loading.is_none()
@@ -119,6 +123,7 @@ impl App {
             ProjectTab::Versions
             | ProjectTab::Members
             | ProjectTab::Activity
+            | ProjectTab::Reports
             | ProjectTab::GitHub
             | ProjectTab::Ai
             | ProjectTab::Plugins => false,
@@ -155,6 +160,7 @@ impl App {
             Some(ProjectTab::Versions) => self.load_versions(),
             Some(ProjectTab::Members) => self.load_project_members(),
             Some(ProjectTab::Activity) => self.open_activity(),
+            Some(ProjectTab::Reports) => self.open_reports(),
             Some(ProjectTab::GitHub) => self.load_github(),
             Some(ProjectTab::Ai) => self.load_ai(),
             Some(ProjectTab::Plugins) => self.load_project_plugins(),

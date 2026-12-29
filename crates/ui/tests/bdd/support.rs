@@ -17,7 +17,7 @@ use ceiba_ui::gateway::{
     SavedPlugins, SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
     SprintEdit, SprintState, Version, VersionDraft, VersionState,
 };
-use ceiba_ui::gateway::{ActivityEntry, ActivityPage};
+use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Burndown, Reports};
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
     IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement, ProjectAi,
@@ -107,6 +107,7 @@ pub enum Call {
     UnwatchIssue,
     IssueHistory,
     Activity,
+    Reports,
     ListSprints,
     CreateSprint,
     EditSprint,
@@ -188,6 +189,10 @@ pub struct FakeProject {
     pub versions: Vec<Version>,
     /// What happened in it, the newest first (E10-2).
     pub activity: Vec<ActivityEntry>,
+    /// How it is going (E10-1), without its burndown, and the one of each
+    /// sprint.
+    pub reports: Reports,
+    pub burndowns: Vec<Burndown>,
     /// The next sprint number, used for deterministic fake timestamps.
     pub next_sprint: u32,
     /// Its saved filters (E8-2).
@@ -510,6 +515,8 @@ impl FakeServer {
             sprints: Vec::new(),
             versions: Vec::new(),
             activity: Vec::new(),
+            reports: Reports::default(),
+            burndowns: Vec::new(),
             next_sprint: 1,
             filters: Vec::new(),
         });
@@ -3193,6 +3200,33 @@ impl Gateway for FakeServer {
         Ok(IssueHistoryPage {
             entries: page,
             next,
+        })
+    }
+
+    async fn project_reports(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: Option<&str>,
+    ) -> Result<Reports, GatewayError> {
+        self.enter(Call::Reports)?;
+        self.project_role(organization, project)?;
+        self.with_project_id(project, |found| {
+            let burndown = match sprint {
+                Some(sprint) => Some(
+                    found
+                        .burndowns
+                        .iter()
+                        .find(|burndown| burndown.sprint.id == sprint)
+                        .ok_or_else(|| GatewayError::refused(404, "sprint_not_found"))?,
+                ),
+                // The last one that started, for these steps.
+                None => found.burndowns.last(),
+            };
+            Ok(Reports {
+                burndown: burndown.cloned(),
+                ..found.reports.clone()
+            })
         })
     }
 

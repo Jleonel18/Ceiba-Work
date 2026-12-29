@@ -20,6 +20,7 @@ use crate::screens::list::ListTab;
 use crate::screens::organization::CopyTarget;
 use crate::screens::project_plugins::ProjectPluginsTab;
 use crate::screens::release_notes::{NotesView, ReleaseNotes};
+use crate::screens::reports::ReportsTab;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
@@ -294,6 +295,8 @@ pub enum ProjectTab {
     Members,
     /// What happened in it (E10-2, D96).
     Activity,
+    /// How it is going (E10-1, D97).
+    Reports,
     /// Its repositories of GitHub (E12-1), only for its admins.
     GitHub,
     /// The conversation with the AI (E14-4).
@@ -341,6 +344,7 @@ pub struct ProjectPage {
     pub(crate) timeline: Timeline,
     pub(crate) list: ListTab,
     pub(crate) activity: ActivityTab,
+    pub(crate) reports: ReportsTab,
 }
 
 impl ProjectPage {
@@ -374,6 +378,7 @@ impl ProjectPage {
             timeline: Timeline::default(),
             list: ListTab::default(),
             activity: ActivityTab::default(),
+            reports: ReportsTab::default(),
         }
     }
 
@@ -734,6 +739,10 @@ impl ProjectPage {
 
     pub fn activity(&self) -> &ActivityTab {
         &self.activity
+    }
+
+    pub fn reports(&self) -> &ReportsTab {
+        &self.reports
     }
 
     /// The name of a person, in the project or not, once they are read. None
