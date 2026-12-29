@@ -53,7 +53,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S19 · Seeing how the project goes**: the epics panel missing from E6-4 (done, D95), E10-2 (the activity of the project; done, D96) and E10-1 (burndown, velocity and distribution; done, D97).
 
-**S20 · The board of each team**: E5-5 (done, D98): several statuses in one column, with its own name.
+**S20 · The board of each team**: E5-5 (done, D98): several statuses in one column, with its own name. And E5-2 (done, D99): a limit of issues per column, marked when it is exceeded.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -117,7 +117,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | ID   | Sprint | Story                                                                                                                                                                 | Done |
 | ---- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E5-1 | S4     | As a **project admin**, I want to define the workflow's statuses, each with its category (to do, in progress, done), and mark which one is the default “done” status. | ✅   |
-| E5-2 | —      | As a **project admin**, I want to set a limit of issues per column and have it marked in red when exceeded.                                                           |      |
+| E5-2 | S20    | As a **project admin**, I want to set a limit of issues per column and have it marked in red when exceeded.                                                           | ✅    |
 | E5-3 | —      | As a **project admin**, I want to choose between a sprint board and continuous Kanban.                                                                                |      |
 | E5-4 | S6     | As a **member**, I want to drag cards to change their status and their order.                                                                                         | ✅   |
 | E5-5 | S20    | As a **project admin**, I want to configure the board's columns and which statuses fall into each one.                                                                | ✅    |
