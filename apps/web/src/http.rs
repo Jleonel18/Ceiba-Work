@@ -19,6 +19,7 @@ use ceiba_ui::gateway::{
     SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
     WorkspaceUse,
 };
+use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Happened};
 use ceiba_ui::gateway::{
     BoardIssue, BoardStatus, FileContent, IssueAttachment, IssueComment, IssueEdit,
     IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
@@ -1053,12 +1054,7 @@ impl WorkflowBody {
                 Ok(BoardStatus {
                     id: StatusId(status.status_id),
                     name: status.name,
-                    group: match status.category.as_str() {
-                        "to_do" => StatusGroup::ToDo,
-                        "in_progress" => StatusGroup::InProgress,
-                        "done" => StatusGroup::Done,
-                        _ => return Err(unreadable()),
-                    },
+                    group: status_group(&status.category)?,
                     retiring: status.retiring,
                 })
             })
@@ -1067,6 +1063,15 @@ impl WorkflowBody {
             statuses,
             default_done: StatusId(self.default_done),
         })
+    }
+}
+
+fn status_group(group: &str) -> Result<StatusGroup, GatewayError> {
+    match group {
+        "to_do" => Ok(StatusGroup::ToDo),
+        "in_progress" => Ok(StatusGroup::InProgress),
+        "done" => Ok(StatusGroup::Done),
+        _ => Err(unreadable()),
     }
 }
 
@@ -2605,6 +2610,279 @@ impl Gateway for HttpGateway {
         })
         .await
     }
+
+    async fn project_activity(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        after: Option<&str>,
+    ) -> Result<ActivityPage, GatewayError> {
+        // The cursor is a UUID the server gave, as in `issue_history`.
+        let cursor = after
+            .map(|after| format!("?after={after}"))
+            .unwrap_or_default();
+        let path = project_path(organization, project, &format!("/activity{cursor}"));
+        fetch("GET", &path, None, |text| {
+            let body = read::<ActivityBody>(&text)?;
+            Ok(ActivityPage {
+                entries: body
+                    .entries
+                    .into_iter()
+                    .map(ActivityEntryBody::entry)
+                    .collect::<Result<_, _>>()?,
+                next: body.next,
+            })
+        })
+        .await
+    }
+}
+
+/// The activity of a project as the API writes it (E10-2, D96).
+#[derive(Deserialize)]
+struct ActivityBody {
+    entries: Vec<ActivityEntryBody>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ActivityEntryBody {
+    event_id: String,
+    actor_id: String,
+    occurred_at: String,
+    #[serde(flatten)]
+    what: HappenedBody,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum HappenedBody {
+    IssueCreated {
+        issue_id: String,
+        issue_number: u32,
+        issue_type: String,
+        title: String,
+    },
+    IssueChanged {
+        issue_id: String,
+        issue_number: u32,
+        field: String,
+        old_value: Option<String>,
+        new_value: Option<String>,
+    },
+    IssueMoved {
+        issue_id: String,
+        issue_number: u32,
+        from: String,
+        to: String,
+    },
+    IssueCommented {
+        issue_id: String,
+        issue_number: u32,
+    },
+    FileAttached {
+        issue_id: String,
+        issue_number: u32,
+        file_name: String,
+    },
+    FileRemoved {
+        issue_id: String,
+        issue_number: u32,
+        file_name: String,
+    },
+    IssueDeleted {
+        issue_number: u32,
+        title: String,
+    },
+    SprintCreated {
+        name: String,
+    },
+    SprintEdited {
+        name: String,
+    },
+    SprintStarted {
+        name: String,
+    },
+    SprintClosed {
+        name: String,
+    },
+    VersionCreated {
+        name: String,
+    },
+    VersionEdited {
+        name: String,
+    },
+    VersionReleased {
+        name: String,
+    },
+    StatusAdded {
+        name: String,
+    },
+    StatusRenamed {
+        from: String,
+        to: String,
+    },
+    StatusRegrouped {
+        name: String,
+        group: String,
+    },
+    StatusRemoved {
+        name: String,
+    },
+    ProjectCreated,
+    ProjectEdited,
+    ProjectRulesChanged,
+    MemberAdded {
+        account_id: String,
+        role: String,
+    },
+    MemberRoleChanged {
+        account_id: String,
+        role: String,
+    },
+    MemberRemoved {
+        account_id: String,
+    },
+}
+
+impl ActivityEntryBody {
+    fn entry(self) -> Result<ActivityEntry, GatewayError> {
+        let actor = AccountId(self.actor_id);
+        // What happened to an issue is told as its history does (E4-7).
+        let change = IssueHistoryEntry {
+            id: self.event_id.clone(),
+            kind: IssueHistoryKind::Commented,
+            actor: actor.clone(),
+            occurred_at: self.occurred_at.clone(),
+            title: None,
+            issue_type: None,
+            field: None,
+            old_value: None,
+            new_value: None,
+            from_status_name: None,
+            to_status_name: None,
+            comment_id: None,
+            file_name: None,
+        };
+        let to_issue = |id, number, change| Happened::ToIssue {
+            issue: IssueId(id),
+            number,
+            change: Box::new(change),
+        };
+        let what = match self.what {
+            HappenedBody::IssueCreated {
+                issue_id,
+                issue_number,
+                issue_type: created,
+                title,
+            } => {
+                let change = IssueHistoryEntry {
+                    kind: IssueHistoryKind::Created,
+                    title: Some(title),
+                    issue_type: Some(issue_type(&created)?),
+                    ..change
+                };
+                to_issue(issue_id, issue_number, change)
+            }
+            HappenedBody::IssueChanged {
+                issue_id,
+                issue_number,
+                field,
+                old_value,
+                new_value,
+            } => {
+                let change = IssueHistoryEntry {
+                    kind: IssueHistoryKind::FieldChanged,
+                    field: Some(field),
+                    old_value,
+                    new_value,
+                    ..change
+                };
+                to_issue(issue_id, issue_number, change)
+            }
+            HappenedBody::IssueMoved {
+                issue_id,
+                issue_number,
+                from,
+                to,
+            } => {
+                let change = IssueHistoryEntry {
+                    kind: IssueHistoryKind::Transitioned,
+                    from_status_name: Some(from),
+                    to_status_name: Some(to),
+                    ..change
+                };
+                to_issue(issue_id, issue_number, change)
+            }
+            HappenedBody::IssueCommented {
+                issue_id,
+                issue_number,
+            } => to_issue(issue_id, issue_number, change),
+            HappenedBody::FileAttached {
+                issue_id,
+                issue_number,
+                file_name,
+            } => {
+                let change = IssueHistoryEntry {
+                    kind: IssueHistoryKind::Attached,
+                    file_name: Some(file_name),
+                    ..change
+                };
+                to_issue(issue_id, issue_number, change)
+            }
+            HappenedBody::FileRemoved {
+                issue_id,
+                issue_number,
+                file_name,
+            } => {
+                let change = IssueHistoryEntry {
+                    kind: IssueHistoryKind::Detached,
+                    file_name: Some(file_name),
+                    ..change
+                };
+                to_issue(issue_id, issue_number, change)
+            }
+            HappenedBody::IssueDeleted {
+                issue_number,
+                title,
+            } => Happened::IssueDeleted {
+                number: issue_number,
+                title,
+            },
+            HappenedBody::SprintCreated { name } => Happened::SprintCreated(name),
+            HappenedBody::SprintEdited { name } => Happened::SprintEdited(name),
+            HappenedBody::SprintStarted { name } => Happened::SprintStarted(name),
+            HappenedBody::SprintClosed { name } => Happened::SprintClosed(name),
+            HappenedBody::VersionCreated { name } => Happened::VersionCreated(name),
+            HappenedBody::VersionEdited { name } => Happened::VersionEdited(name),
+            HappenedBody::VersionReleased { name } => Happened::VersionReleased(name),
+            HappenedBody::StatusAdded { name } => Happened::StatusAdded(name),
+            HappenedBody::StatusRenamed { from, to } => Happened::StatusRenamed { from, to },
+            HappenedBody::StatusRegrouped { name, group } => {
+                Happened::StatusRegrouped(name, status_group(&group)?)
+            }
+            HappenedBody::StatusRemoved { name } => Happened::StatusRemoved(name),
+            HappenedBody::ProjectCreated => Happened::ProjectCreated,
+            HappenedBody::ProjectEdited => Happened::ProjectEdited,
+            HappenedBody::ProjectRulesChanged => Happened::ProjectRulesChanged,
+            HappenedBody::MemberAdded {
+                account_id,
+                role: as_,
+            } => Happened::MemberAdded(AccountId(account_id), role(&as_)?),
+            HappenedBody::MemberRoleChanged {
+                account_id,
+                role: as_,
+            } => Happened::MemberRoleChanged(AccountId(account_id), role(&as_)?),
+            HappenedBody::MemberRemoved { account_id } => {
+                Happened::MemberRemoved(AccountId(account_id))
+            }
+        };
+        Ok(ActivityEntry {
+            id: self.event_id,
+            actor,
+            occurred_at: self.occurred_at,
+            what,
+        })
+    }
 }
 
 /// The comments as the API writes them (E4-4, D49).
@@ -2882,16 +3160,7 @@ impl HistoryEntryBody {
                 Some(file_name),
             ),
         };
-        let issue_type = issue_type
-            .map(|issue_type| match issue_type.as_str() {
-                "epic" => Ok(IssueType::Epic),
-                "story" => Ok(IssueType::Story),
-                "task" => Ok(IssueType::Task),
-                "bug" => Ok(IssueType::Bug),
-                "subtask" => Ok(IssueType::Subtask),
-                _ => Err(unreadable()),
-            })
-            .transpose()?;
+        let issue_type = issue_type.map(|name| self::issue_type(&name)).transpose()?;
         Ok(IssueHistoryEntry {
             id,
             kind,
@@ -2957,14 +3226,7 @@ struct IssueBody {
 
 impl IssueBody {
     fn issue(self) -> Result<BoardIssue, GatewayError> {
-        let issue_type = match self.issue_type.as_str() {
-            "epic" => IssueType::Epic,
-            "story" => IssueType::Story,
-            "task" => IssueType::Task,
-            "bug" => IssueType::Bug,
-            "subtask" => IssueType::Subtask,
-            _ => return Err(unreadable()),
-        };
+        let issue_type = issue_type(&self.issue_type)?;
         let priority = self
             .priority
             .as_deref()
@@ -3311,6 +3573,17 @@ impl ReportBody {
     }
 }
 
+fn issue_type(name: &str) -> Result<IssueType, GatewayError> {
+    match name {
+        "epic" => Ok(IssueType::Epic),
+        "story" => Ok(IssueType::Story),
+        "task" => Ok(IssueType::Task),
+        "bug" => Ok(IssueType::Bug),
+        "subtask" => Ok(IssueType::Subtask),
+        _ => Err(unreadable()),
+    }
+}
+
 fn issue_type_text(issue_type: IssueType) -> &'static str {
     match issue_type {
         IssueType::Epic => "epic",
@@ -3324,6 +3597,37 @@ fn issue_type_text(issue_type: IssueType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_activity_is_read_as_the_api_writes_it() {
+        let page = read::<ActivityBody>(
+            r#"{"entries":[
+                {"event_id":"e2","actor_id":"a","occurred_at":"2026-12-29T10:01:00Z",
+                 "kind":"issue_moved","issue_id":"i","issue_number":3,"from":"Por hacer","to":"Hecho"},
+                {"event_id":"e1","actor_id":"a","occurred_at":"2026-12-29T10:00:00Z",
+                 "kind":"project_created"}],"next":"e1"}"#,
+        )
+        .unwrap();
+        assert_eq!(page.next.as_deref(), Some("e1"));
+        let entries: Vec<_> = page
+            .entries
+            .into_iter()
+            .map(|entry| entry.entry().unwrap())
+            .collect();
+        assert_eq!(entries[0].id, "e2");
+        let Happened::ToIssue {
+            issue,
+            number,
+            change,
+        } = &entries[0].what
+        else {
+            panic!("a move is of an issue: {:?}", entries[0].what);
+        };
+        assert_eq!((issue.0.as_str(), *number), ("i", 3));
+        assert_eq!(change.kind, IssueHistoryKind::Transitioned);
+        assert_eq!(change.to_status_name.as_deref(), Some("Hecho"));
+        assert_eq!(entries[1].what, Happened::ProjectCreated);
+    }
 
     #[test]
     fn the_api_is_on_the_page_origin_without_a_build_value() {

@@ -2,6 +2,7 @@
 //! decide nothing (D34).
 
 mod account;
+mod activity;
 mod ai;
 mod assistant;
 mod attachments;

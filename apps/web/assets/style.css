@@ -3864,6 +3864,49 @@ dialog.issue-panel .dlg-body {
   color: var(--ink-2);
 }
 
+/* The activity of a project (E10-2, D96): the hour of each entry beside what
+   happened, under the day. */
+.activity h3 {
+  margin: 28px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.activity .status + h3 {
+  margin-top: 4px;
+}
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 760px;
+}
+.activity-list li {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule-soft);
+  overflow-wrap: anywhere;
+}
+.activity-list time {
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.activity-list p {
+  margin: 0;
+}
+.activity-list a {
+  display: inline-block;
+  padding: 4px 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+.activity > .btn {
+  margin-top: 20px;
+}
+
 /* The comments of an issue (E4-4, D49): the list, its authors and the box. */
 .comments {
   display: grid;

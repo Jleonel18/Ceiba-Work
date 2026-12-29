@@ -17,6 +17,7 @@ use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::activity::ActivityTab;
 use super::ai::AiTab;
 use super::backlog::BacklogTab;
 use super::board::BoardTab;
@@ -137,6 +138,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::Activity) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <ActivityTab/>
+            </main>
+        }
+        .into_any(),
         Some(ProjectTab::GitHub) => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -219,6 +227,7 @@ fn ProjectHead() -> impl IntoView {
             ProjectTab::Sprints => Route::ProjectSprints(id),
             ProjectTab::Versions => Route::ProjectVersions(id),
             ProjectTab::Members => Route::ProjectMembers(id),
+            ProjectTab::Activity => Route::ProjectActivity(id),
             ProjectTab::GitHub => Route::ProjectGitHub(id),
             ProjectTab::Ai => Route::ProjectAi(id),
             ProjectTab::Plugins => Route::ProjectPlugins(id),
@@ -265,6 +274,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
                 {tab_link(ProjectTab::Versions, |t| t.versions.tab)}
                 {tab_link(ProjectTab::Timeline, |t| t.timeline.tab)}
+                {tab_link(ProjectTab::Activity, |t| t.activity.tab)}
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
                 {move || github.get().then(|| tab_link(ProjectTab::GitHub, |t| t.github.tab))}
                 {move || ai.get().then(|| tab_link(ProjectTab::Ai, |t| t.ai.tab))}

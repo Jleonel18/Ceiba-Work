@@ -69,6 +69,15 @@ pub fn today() -> Day {
         .unwrap_or_default()
 }
 
+/// The time alone: «09:12».
+pub fn clock(iso: &str, language: Language) -> String {
+    let Some(date) = date(iso) else {
+        return iso.to_owned();
+    };
+    date.to_locale_string(language.tag(), &options(&[("timeStyle", "short")]))
+        .into()
+}
+
 /// The date and the time apart: «19 nov 2026» and «10:42».
 pub fn date_and_time(iso: &str, language: Language) -> (String, String) {
     let Some(date) = date(iso) else {

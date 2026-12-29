@@ -30,6 +30,9 @@ pub fn route(path: &str) -> Route {
         Some((id, "timeline")) if !id.is_empty() => {
             Route::ProjectTimeline(ProjectId(id.to_owned()))
         }
+        Some((id, "activity")) if !id.is_empty() => {
+            Route::ProjectActivity(ProjectId(id.to_owned()))
+        }
         Some((id, "github")) if !id.is_empty() => Route::ProjectGitHub(ProjectId(id.to_owned())),
         Some((id, "ai")) if !id.is_empty() => Route::ProjectAi(ProjectId(id.to_owned())),
         Some((id, "plugins")) if !id.is_empty() => Route::ProjectPlugins(ProjectId(id.to_owned())),
@@ -60,6 +63,7 @@ pub fn path(route: &Route) -> String {
         Route::ProjectBacklog(project) => format!("/projects/{}/backlog", project.0),
         Route::ProjectListView(project) => format!("/projects/{}/list", project.0),
         Route::ProjectTimeline(project) => format!("/projects/{}/timeline", project.0),
+        Route::ProjectActivity(project) => format!("/projects/{}/activity", project.0),
         Route::ProjectGitHub(project) => format!("/projects/{}/github", project.0),
         Route::ProjectAi(project) => format!("/projects/{}/ai", project.0),
         Route::ProjectPlugins(project) => format!("/projects/{}/plugins", project.0),

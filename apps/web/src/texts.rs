@@ -686,8 +686,48 @@ pub struct Texts {
     // The backlog view of a project (E6-4, D57).
     pub backlog: BacklogTexts,
     pub timeline: TimelineTexts,
+    pub activity: ActivityTexts,
     // The list of a project (E8-1 to E8-3).
     pub list: ListTexts,
+}
+
+/// The activity of a project (E10-2, D96). Each sentence starts with the
+/// name of who did it and, unless it says everything, ends with that of
+/// what they did it to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActivityTexts {
+    pub tab: &'static str,
+    pub loading: &'static str,
+    pub empty: &'static str,
+    pub failed: Notice,
+    /// The entries shown may not be the newest.
+    pub stale: Notice,
+    pub more: &'static str,
+    pub issue_deleted: &'static str,
+    pub sprint_created: &'static str,
+    pub sprint_edited: &'static str,
+    pub sprint_started: &'static str,
+    pub sprint_closed: &'static str,
+    pub version_created: &'static str,
+    pub version_edited: &'static str,
+    pub version_released: &'static str,
+    pub status_added: &'static str,
+    pub status_renamed: &'static str,
+    pub status_regrouped: &'static str,
+    pub status_removed: &'static str,
+    pub project_created: &'static str,
+    pub project_edited: &'static str,
+    pub rules_changed: &'static str,
+    /// Before the name of the person; after it, `member_added_as` and the
+    /// role.
+    pub member_added: &'static str,
+    pub member_added_as: &'static str,
+    /// Before the role.
+    pub member_joined: &'static str,
+    pub role_changed: &'static str,
+    /// Around the name of the person.
+    pub member_removed: (&'static str, &'static str),
+    pub member_left: &'static str,
 }
 
 /// The files of an issue (E4-6, D82).
@@ -2979,6 +3019,41 @@ static SPANISH: Texts = Texts {
             row_other: "No se pudo.",
         },
     },
+    activity: ActivityTexts {
+        tab: "Actividad",
+        loading: "Cargando la actividad…",
+        empty: "Todavía no ha pasado nada en este proyecto.",
+        failed: Notice {
+            title: "No pudimos cargar la actividad.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
+        },
+        stale: Notice {
+            title: "No pudimos poner al día la actividad.",
+            detail: "Puede faltar lo más reciente.",
+        },
+        more: "Cargar más",
+        issue_deleted: "eliminó la tarea",
+        sprint_created: "creó el sprint",
+        sprint_edited: "editó el sprint",
+        sprint_started: "inició el sprint",
+        sprint_closed: "cerró el sprint",
+        version_created: "creó la versión",
+        version_edited: "editó la versión",
+        version_released: "publicó la versión",
+        status_added: "añadió el estado",
+        status_renamed: "cambió el nombre del estado",
+        status_regrouped: "cambió el grupo del estado",
+        status_removed: "quitó el estado",
+        project_created: "creó el proyecto",
+        project_edited: "editó los datos del proyecto",
+        rules_changed: "cambió las reglas del proyecto",
+        member_added: "añadió a",
+        member_added_as: "como",
+        member_joined: "se unió al proyecto como",
+        role_changed: "cambió el papel de",
+        member_removed: ("quitó a", "del proyecto"),
+        member_left: "dejó el proyecto",
+    },
     timeline: TimelineTexts {
         tab: "Cronograma",
         label: "Cronograma del proyecto",
@@ -4551,6 +4626,41 @@ static ENGLISH: Texts = Texts {
             not_allowed: "Your role no longer lets you write in the project.",
             row_other: "It could not be done.",
         },
+    },
+    activity: ActivityTexts {
+        tab: "Activity",
+        loading: "Loading the activity…",
+        empty: "Nothing has happened in this project yet.",
+        failed: Notice {
+            title: "We couldn't load the activity.",
+            detail: "Check your connection and try again.",
+        },
+        stale: Notice {
+            title: "We couldn't bring the activity up to date.",
+            detail: "The latest entries may be missing.",
+        },
+        more: "Load more",
+        issue_deleted: "deleted the issue",
+        sprint_created: "created the sprint",
+        sprint_edited: "edited the sprint",
+        sprint_started: "started the sprint",
+        sprint_closed: "closed the sprint",
+        version_created: "created the version",
+        version_edited: "edited the version",
+        version_released: "released the version",
+        status_added: "added the status",
+        status_renamed: "renamed the status",
+        status_regrouped: "changed the group of the status",
+        status_removed: "removed the status",
+        project_created: "created the project",
+        project_edited: "edited the details of the project",
+        rules_changed: "changed the rules of the project",
+        member_added: "added",
+        member_added_as: "as",
+        member_joined: "joined the project as",
+        role_changed: "changed the role of",
+        member_removed: ("removed", "from the project"),
+        member_left: "left the project",
     },
     timeline: TimelineTexts {
         tab: "Timeline",
