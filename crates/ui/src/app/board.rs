@@ -441,7 +441,8 @@ impl App {
         Vec::new()
     }
 
-    /// Saves the draft whole, unless a name is wrong or nothing changed.
+    /// Saves the draft whole, unless a name or a limit is wrong or nothing
+    /// changed.
     pub(super) fn save_board_columns(&mut self) -> Vec<Command> {
         let ticket = self.ticket();
         let Some(board) = self.configurable_board() else {
@@ -452,7 +453,8 @@ impl App {
         let Some(draft) = &mut board.arranging else {
             return Vec::new();
         };
-        if draft.flag_names() {
+        // Both, so that every wrong field is flagged at once.
+        if draft.flag_names() | draft.flag_limits() {
             return Vec::new();
         }
         let layout = draft.layout();
@@ -909,6 +911,12 @@ impl App {
                 && let Some(draft) = &mut board.arranging
             {
                 draft.refuse_names(name_error);
+                return self.keep_polling();
+            }
+            if error.code() == Some("column_limit_out_of_range")
+                && let Some(draft) = &mut board.arranging
+            {
+                draft.refuse_limits();
                 return self.keep_polling();
             }
             board.arranging = None;

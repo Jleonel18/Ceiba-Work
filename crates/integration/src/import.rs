@@ -224,6 +224,7 @@ fn not_added(error: ConfigureWorkflowError) -> Result<RowProblem, StorageError> 
             | WorkflowViolation::SplitColumn
             | WorkflowViolation::ColumnName(_)
             | WorkflowViolation::EmptyColumn
+            | WorkflowViolation::ColumnLimitOutOfRange
             | WorkflowViolation::SameColumns
             | WorkflowViolation::StatusRetiring
             | WorkflowViolation::NotRetiring => RowProblem::Refused,

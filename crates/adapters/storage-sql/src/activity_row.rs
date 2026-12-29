@@ -964,10 +964,12 @@ mod tests {
                         workflow::ConfiguredColumn {
                             name: None,
                             statuses: vec![status_id],
+                            wip_limit: None,
                         },
                         workflow::ConfiguredColumn {
                             name: Some(workflow::ColumnName::new("Desarrollo").unwrap()),
                             statuses: vec![workflow::StatusId::new(other)],
+                            wip_limit: workflow::WipLimit::new(3).ok(),
                         },
                     ],
                     account_id,

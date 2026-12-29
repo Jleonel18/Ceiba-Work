@@ -2034,6 +2034,12 @@ a.btn {
   font-size: 12px;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* More issues than the limit of the column (E5-2, D99) */
+.kcol-title .n.over {
+  color: var(--signal);
+  font-weight: 600;
 }
 .kcol-title .more {
   margin-left: auto;
@@ -2233,6 +2239,9 @@ dialog form.columns-form {
 }
 .draft {
   gap: 12px;
+}
+.draft-limit .input {
+  width: 120px;
 }
 .draft-column {
   display: grid;

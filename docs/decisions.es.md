@@ -1810,6 +1810,18 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Almacenamiento:** migración `0050_board_columns`: `BOARD_COLUMN (project_id, position, name)`, con `name` nulo si la columna tiene un solo estado, y `STATUS.board_column`, la posición de su columna. Una columna no tiene identificador: es parte del flujo y se guarda con él. Los proyectos que ya existían reciben una columna por estado. Deshacerla vuelve a una columna por estado.
 - **Descartado:** estados fuera del tablero, que esconderían tareas; un identificador por columna, que nada necesita (el límite de E5-2 irá en el mismo borrador); una petición por cada estado que se mueve, que dejaría ver tableros a medias; exigir que los estados de una columna sean del mismo grupo; elegir el estado al soltar la tarjeta, con una zona por estado, que en un teléfono no cabe.
 
+## D99 · El límite de tareas por columna (E5-2)
+
+- **Decisión (2026-12-29):** el admin del proyecto pone un límite de tareas a una columna del tablero (`ConfigureProject`). Es opcional, un número entero de 1 a 999, y sirve igual para una columna de un estado que para una de varios. Mientras no se ponga, no hay límite.
+- **Superarlo no bloquea nada:** solo se marca. Crear, mover o importar tareas funciona igual, y `issues` no sabe nada de límites.
+- **Qué cuenta:** las tarjetas que la columna muestra en el tablero, el mismo número que ya sale en su cabecera; con un sprint activo, solo las suyas. Se pasa cuando hay más tareas que el límite, no al llegar a él.
+- **Cómo se ve:** la cabecera dice «5 / 3». Al pasarse, el número va en rojo y con un texto para lectores de pantalla, porque el color no basta. Lo ven todos los que ven el tablero.
+- **Dónde se pone:** en la ventana «Columnas del tablero» (D98), un campo por columna, en el mismo borrador. Un estado que se junta a otra columna toma el límite de ella; uno que se separa empieza sin límite.
+- **Los demás cambios del flujo:** el límite es de la columna y va con ella al ordenarla. Al quitar un estado, su columna lo conserva; si desaparece, se pierde. Un estado nuevo llega sin límite.
+- **API:** cada columna lleva `wip_limit`, un número o nada, al leer el flujo y en `columns` y `from` de `PUT …/workflow/columns`. Si falta en `columns`, la columna queda sin límite; si en `from` no es el guardado, responde `changed_meanwhile`. Fuera de 1 a 999 responde `column_limit_out_of_range` (422). `BoardColumnsConfigured` lleva el límite.
+- **Almacenamiento:** migración `0051_column_limit`: `BOARD_COLUMN.wip_limit`, nulo si no hay límite. Deshacerla pierde los límites y nada más.
+- **Descartado:** impedir mover tareas a una columna llena, que obligaría a saltarse el tablero en cuanto hay una urgencia; un límite por estado, que en una columna de varios no se sabría leer; un límite por persona, que nadie ha pedido.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

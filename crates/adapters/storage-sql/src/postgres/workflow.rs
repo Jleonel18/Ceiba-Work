@@ -92,13 +92,15 @@ async fn save_columns(
         .execute(&mut **transaction)
         .await
         .map_err(workflow_storage_error)?;
-    for (position, name) in positioned_columns(workflow) {
+    for (position, name, wip_limit) in positioned_columns(workflow) {
         sqlx::query(
-            "INSERT INTO board_column (project_id, position, name) VALUES ($1::uuid, $2, $3)",
+            "INSERT INTO board_column (project_id, position, name, wip_limit)
+             VALUES ($1::uuid, $2, $3, $4)",
         )
         .bind(&project)
         .bind(position)
         .bind(name)
+        .bind(wip_limit)
         .execute(&mut **transaction)
         .await
         .map_err(workflow_storage_error)?;
@@ -168,6 +170,7 @@ impl WorkflowRepository for PostgresWorkflowRepository {
                     s.retiring_since AS status_retiring_since,
                     s.board_column AS status_board_column,
                     c.position AS column_position, c.name AS column_name,
+                    c.wip_limit AS column_wip_limit,
                     (SELECT COUNT(*) FROM board_column n WHERE n.project_id = w.project_id)
                         AS column_count
              FROM workflow w
@@ -256,6 +259,9 @@ fn status_from_row(row: &PgRow) -> Result<Option<StatusColumns>, StorageError> {
             .try_get("column_position")
             .map_err(workflow_storage_error)?,
         column_name: row.try_get("column_name").map_err(workflow_storage_error)?,
+        column_wip_limit: row
+            .try_get("column_wip_limit")
+            .map_err(workflow_storage_error)?,
     }))
 }
 

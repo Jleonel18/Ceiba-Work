@@ -822,6 +822,13 @@ pub struct BoardTexts {
     pub columns_title: &'static str,
     pub columns_help: &'static str,
     pub column_name: &'static str,
+    /// The limit of a column (E5-2): its field, what is wrong in it, and
+    /// the header of the column.
+    pub column_limit: &'static str,
+    pub column_limit_invalid: &'static str,
+    /// After the count, before the limit.
+    pub of_limit: &'static str,
+    pub over_limit: &'static str,
     /// Around the name of the status.
     pub column_of: Around,
     /// The choice of a column of its own.
@@ -2424,6 +2431,10 @@ static SPANISH: Texts = Texts {
         columns_title: "Columnas del tablero",
         columns_help: "Una tarjeta que sueltas en una columna toma el primer estado de esa columna.",
         column_name: "Nombre de la columna",
+        column_limit: "Límite de tareas (opcional)",
+        column_limit_invalid: "Escribe un número entero de 1 a 999.",
+        of_limit: ", límite ",
+        over_limit: "Por encima del límite",
         column_of: ("Columna de ", ""),
         column_apart: "Columna aparte",
         raise: "Subir",
@@ -4107,6 +4118,10 @@ static ENGLISH: Texts = Texts {
         columns_title: "Board columns",
         columns_help: "A card you drop on a column takes the first status of that column.",
         column_name: "Column name",
+        column_limit: "Issue limit (optional)",
+        column_limit_invalid: "Enter a whole number from 1 to 999.",
+        of_limit: ", limit ",
+        over_limit: "Over the limit",
         column_of: ("Column of ", ""),
         column_apart: "Separate column",
         raise: "Move up",

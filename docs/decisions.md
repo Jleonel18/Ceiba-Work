@@ -1811,6 +1811,18 @@ Date of this round: November 10, 2026.
 - **Storage:** migration `0050_board_columns`: `BOARD_COLUMN (project_id, position, name)`, with a null `name` if the column has a single status, and `STATUS.board_column`, the position of its column. A column has no identifier: it is part of the workflow and is saved with it. The projects that already existed get one column per status. Undoing it goes back to one column per status.
 - **Discarded:** statuses off the board, which would hide issues; an identifier per column, which nothing needs (the limit of E5-2 will go in the same draft); one request per status moved, which would let half-done boards be seen; requiring the statuses of a column to be of the same group; choosing the status when dropping the card, with an area per status, which does not fit on a phone.
 
+## D99 · The limit of issues per column (E5-2)
+
+- **Decision (2026-12-29):** the project admin sets a limit of issues on a column of the board (`ConfigureProject`). It is optional, a whole number from 1 to 999, and works the same for a column of one status and for one of several. Until it is set, there is no limit.
+- **Going over it blocks nothing:** it is only marked. Creating, moving or importing issues works the same, and `issues` knows nothing about limits.
+- **What counts:** the cards the column shows on the board, the same number its header already has; with an active sprint, only those of the sprint. It is over when there are more issues than the limit, not on reaching it.
+- **How it looks:** the header says "5 / 3". When it is over, the number is red and has a text for screen readers, because color is not enough. Everyone who sees the board sees it.
+- **Where it is set:** in the "Board columns" window (D98), one field per column, in the same draft. A status joined to another column takes the limit of that column; one that is separated starts without a limit.
+- **The other changes of the workflow:** the limit belongs to the column and goes with it when it is reordered. When a status is removed, its column keeps it; if the column disappears, it is lost. A new status arrives without a limit.
+- **API:** each column carries `wip_limit`, a number or nothing, when reading the workflow and in `columns` and `from` of `PUT …/workflow/columns`. If it is missing in `columns`, the column is left without a limit; if in `from` it is not the stored one, the answer is `changed_meanwhile`. Out of 1 to 999 the answer is `column_limit_out_of_range` (422). `BoardColumnsConfigured` carries the limit.
+- **Storage:** migration `0051_column_limit`: `BOARD_COLUMN.wip_limit`, null without a limit. Undoing it loses the limits and nothing else.
+- **Discarded:** refusing to move issues to a full column, which would force people around the board at the first emergency; a limit per status, which nobody could read in a column of several; a limit per person, which nobody has asked for.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

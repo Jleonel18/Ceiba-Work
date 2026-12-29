@@ -5,7 +5,7 @@ use ceiba_kernel::{Id, Timestamp};
 use ceiba_workflow::application::ports::StorageError;
 use ceiba_workflow::domain::{
     BoardMode, ColumnName, ColumnRun, OrganizationId, ProjectId, RetirementMark, Status,
-    StatusCategory, StatusId, StatusName, Workflow, WorkflowTemplate,
+    StatusCategory, StatusId, StatusName, WipLimit, Workflow, WorkflowTemplate,
 };
 
 use crate::error::workflow_storage_error;
@@ -82,6 +82,7 @@ pub(crate) struct StatusColumns {
     /// The `board_column` row of that position, if there is one.
     pub column_position: Option<i64>,
     pub column_name: Option<String>,
+    pub column_wip_limit: Option<i64>,
 }
 
 /// The columns of the board, from the column of each status in order: the
@@ -105,7 +106,15 @@ fn column_runs(
                     .map(ColumnName::new)
                     .transpose()
                     .map_err(|_| broken_columns())?;
-                runs.push(ColumnRun { len: 1, name });
+                let wip_limit = status
+                    .column_wip_limit
+                    .map(wip_limit_from_stored)
+                    .transpose()?;
+                runs.push(ColumnRun {
+                    len: 1,
+                    name,
+                    wip_limit,
+                });
             }
             _ => return Err(broken_columns()),
         }
@@ -114,6 +123,13 @@ fn column_runs(
         return Err(broken_columns());
     }
     Ok(runs)
+}
+
+fn wip_limit_from_stored(limit: i64) -> Result<WipLimit, StorageError> {
+    u32::try_from(limit)
+        .ok()
+        .and_then(|limit| WipLimit::new(limit).ok())
+        .ok_or_else(|| workflow_storage_error(format!("stored column limit {limit} is not valid")))
 }
 
 fn broken_columns() -> StorageError {
@@ -194,13 +210,21 @@ pub(crate) fn positioned(workflow: &Workflow) -> impl Iterator<Item = (i64, i64,
         .map(|(index, (status, column))| (position(index), column, status))
 }
 
-/// The position of each column of the board, with its own name.
-pub(crate) fn positioned_columns(workflow: &Workflow) -> impl Iterator<Item = (i64, Option<&str>)> {
+/// The position of each column of the board, with its own name and its limit.
+pub(crate) fn positioned_columns(
+    workflow: &Workflow,
+) -> impl Iterator<Item = (i64, Option<&str>, Option<i64>)> {
     workflow
         .column_runs()
         .iter()
         .enumerate()
-        .map(|(index, run)| (position(index), run.name.as_ref().map(ColumnName::as_str)))
+        .map(|(index, run)| {
+            (
+                position(index),
+                run.name.as_ref().map(ColumnName::as_str),
+                run.wip_limit.map(|limit| i64::from(limit.get())),
+            )
+        })
 }
 
 fn position(index: usize) -> i64 {

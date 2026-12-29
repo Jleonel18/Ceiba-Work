@@ -281,6 +281,8 @@ pub enum Msg {
     BoardColumnStatusRaised(StatusId),
     /// The name typed for the column that has the status.
     BoardColumnNamed(StatusId, String),
+    /// The limit typed for the column that has the status (E5-2).
+    BoardColumnLimitTyped(StatusId, String),
     BoardColumnsSaved,
     /// The issues on the board (E4-1, D44).
     RetryIssuesPressed,
@@ -1458,6 +1460,9 @@ impl App {
             }
             Msg::BoardColumnNamed(status, name) => {
                 self.edit_board_columns(|draft| draft.name(&status, name))
+            }
+            Msg::BoardColumnLimitTyped(status, limit) => {
+                self.edit_board_columns(|draft| draft.limit(&status, limit))
             }
             Msg::BoardColumnsSaved => self.save_board_columns(),
             Msg::FinishRemovalPressed(status) => self.finish_removal(status),

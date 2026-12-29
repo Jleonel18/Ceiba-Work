@@ -1048,6 +1048,8 @@ struct BoardBody {
 struct ColumnBody {
     name: String,
     statuses: Vec<String>,
+    #[serde(default)]
+    wip_limit: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -1081,6 +1083,7 @@ impl WorkflowBody {
             .map(|column| BoardColumn {
                 name: column.name,
                 statuses: column.statuses.into_iter().map(StatusId).collect(),
+                wip_limit: column.wip_limit,
             })
             .collect();
         Ok(Workflow {
@@ -1104,6 +1107,9 @@ fn layout_body(columns: &[ColumnDraft]) -> Vec<serde_json::Value> {
             let mut body = serde_json::json!({ "statuses": statuses });
             if let Some(name) = &column.name {
                 body["name"] = name.as_str().into();
+            }
+            if let Some(limit) = column.wip_limit {
+                body["wip_limit"] = limit.into();
             }
             body
         })
@@ -3841,16 +3847,19 @@ mod tests {
             vec![BoardColumn {
                 name: "Todo".into(),
                 statuses: statuses.clone(),
+                wip_limit: None,
             }]
         );
         let drafts = [
             ColumnDraft {
                 name: Some("Todo".into()),
                 statuses,
+                wip_limit: None,
             },
             ColumnDraft {
                 name: None,
                 statuses: vec![StatusId("c".into())],
+                wip_limit: None,
             },
         ];
         assert_eq!(
@@ -3859,6 +3868,39 @@ mod tests {
                 { "name": "Todo", "statuses": ["a", "b"] },
                 { "statuses": ["c"] },
             ]})
+        );
+    }
+
+    /// The limit of a column (E5-2, D99): read when it is there, written
+    /// only when there is one.
+    #[test]
+    fn reads_and_writes_the_limit_of_a_column() {
+        let body = r#"{"statuses":[
+            {"status_id":"a","name":"Uno","category":"to_do"},
+            {"status_id":"b","name":"Dos","category":"in_progress"},
+            {"status_id":"c","name":"Tres","category":"done"}],
+            "board":{"mode":"sprint","columns":[
+                {"name":"Uno","statuses":["a"],"wip_limit":3},
+                {"name":"Dos","statuses":["b"],"wip_limit":null},
+                {"name":"Tres","statuses":["c"]}]},
+            "default_done":"c"}"#;
+        let workflow = read::<WorkflowBody>(body).unwrap().workflow().unwrap();
+        let limits: Vec<_> = workflow.columns.iter().map(|c| c.wip_limit).collect();
+        assert_eq!(limits, [Some(3), None, None]);
+        let column = |id: &str, wip_limit| ColumnDraft {
+            name: None,
+            statuses: vec![StatusId(id.into())],
+            wip_limit,
+        };
+        assert_eq!(
+            columns_body(
+                &[column("a", Some(3))],
+                &[column("a", None), column("b", Some(999))]
+            ),
+            serde_json::json!({
+                "from": [{ "statuses": ["a"], "wip_limit": 3 }],
+                "columns": [{ "statuses": ["a"] }, { "statuses": ["b"], "wip_limit": 999 }],
+            })
         );
     }
 

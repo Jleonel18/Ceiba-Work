@@ -6,9 +6,11 @@
 // its first status, next to a card in the other one (the request says
 // which, `neighbour_status`); reordering inside it keeps the status; the
 // column moves whole from its menu; and the window separates the statuses
-// again. A mouse drags on the computer and a finger (CDP touch input) on the
-// phone, where the controls of the window are at least 44 px high. The page
-// never scrolls sideways.
+// again. A column takes a limit through the window (E5-2, D99), is marked
+// when a card takes it over, keeps it after a reload and loses it when the
+// field is left blank. A mouse drags on the computer and a finger (CDP touch
+// input) on the phone, where the controls of the window are at least 44 px
+// high. The page never scrolls sideways.
 //
 // Needs a server on a new, empty database, serving the built interface:
 //
@@ -20,7 +22,7 @@
 // It founds the organization itself, so it runs once per database.
 //
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
-// Covers: E5-5
+// Covers: E5-5, E5-2
 const { chromium } = require('playwright');
 const { until } = require('./until');
 
@@ -198,7 +200,7 @@ async function saveColumns(page) {
     await page.waitForSelector('dialog[open] .draft');
     check(await page.locator('.draft-column').count() === 4, `${tag}: the window has a box per column`);
     await page.selectOption('select[aria-label="Columna de En revisión"]', { label: 'En curso' });
-    const name = page.locator('dialog[open] .draft-column input');
+    const name = page.locator('dialog[open] input[id^="draft-name-"]');
     check(await name.inputValue() === 'En curso', `${tag}: the joined column starts with the name of the status`);
     await name.fill('');
     await page.locator('dialog[open] button[type=submit]').click();
@@ -264,7 +266,7 @@ async function saveColumns(page) {
     await page.locator('#column-menu [role=menuitem]', { hasText: 'Configurar columnas' }).click();
     await page.waitForSelector('dialog[open] .draft');
     await page.selectOption('select[aria-label="Columna de En revisión"]', 'apart');
-    check(await page.locator('dialog[open] .draft-column input').count() === 0, `${tag}: a column left with one status loses its name`);
+    check(await page.locator('dialog[open] input[id^="draft-name-"]').count() === 0, `${tag}: a column left with one status loses its name`);
     await saveColumns(page);
     await columnsAre(page, ['En curso', 'En revisión', 'Por hacer', 'Hecho'], `${tag}: the statuses are apart again`);
     await reloaded(page);
@@ -273,6 +275,59 @@ async function saveColumns(page) {
     check(await page.locator('.card-status').count() === 0, `${tag}: no card says its status`);
     await noPageScroll(page, tag, 'at the end');
     await page.screenshot({ path: `${OUT}/${tag}-columns-apart.png`, fullPage: true });
+
+    // The limit of a column: «En revisión» has one card, and «En curso»,
+    // to its left, three.
+    const limitField = 'input[aria-label="Límite de tareas (opcional): En revisión"]';
+    const head = () => column(page, 'En revisión').locator('.kcol-title .n');
+    const headIs = async (text, over, what) => {
+      await until(page, (wanted) => [...document.querySelectorAll('.kcol[data-status]')]
+        .some((el) => el.querySelector('h3').textContent.trim() === 'En revisión'
+          && el.querySelector('.n').textContent.trim() === wanted), text, { timeout: 10000 }).catch(() => {});
+      const shown = (await head().innerText()).trim();
+      const marked = await head().evaluate((el) => el.classList.contains('over'));
+      const hidden = await column(page, 'En revisión').locator('.over-limit').allTextContents();
+      check(shown === text && marked === over && same(hidden, over ? ['Por encima del límite'] : []),
+        `${tag}: ${what} (${shown}, over: ${marked}, ${hidden})`);
+    };
+    const openColumns = async () => {
+      await page.locator('#board-columns').click();
+      await page.waitForSelector('dialog[open] .draft');
+    };
+    await openColumns();
+    await page.fill(limitField, '0');
+    await page.locator('dialog[open] button[type=submit]').click();
+    await page.waitForSelector('dialog[open] .err');
+    check((await page.innerText('dialog[open] .err')).includes('de 1 a 999'), `${tag}: a wrong limit is flagged under its field`);
+    await page.locator(limitField).fill('');
+    await page.locator(limitField).pressSequentially('1');
+    check(await page.locator(limitField).evaluate((el) => el === document.activeElement), `${tag}: typing keeps the focus`);
+    if (tag === 'phone') await checkTargets(page, tag);
+    await noPageScroll(page, tag, 'with a limit in the window');
+    await page.screenshot({ path: `${OUT}/${tag}-columns-limit-window.png` });
+    await saveColumns(page);
+    await headIs('1 / 1', false, 'at its limit the column is not marked');
+    check((await column(page, 'En curso').locator('.kcol-title .n').innerText()).trim() === '3',
+      `${tag}: a column without a limit shows the plain count`);
+
+    await drag(page, tag, two, 'En curso', async () => {
+      const last = await cardOf(page, three).boundingBox();
+      return pointIn(page, 'En revisión', last.y + last.height + 4);
+    });
+    await headIs('2 / 1', true, 'a card dropped takes it over its limit');
+    await bringColumn(page, 'En revisión');
+    await noPageScroll(page, tag, 'with a column over its limit');
+    await page.screenshot({ path: `${OUT}/${tag}-columns-over.png` });
+    await reloaded(page);
+    await headIs('2 / 1', true, 'the limit survives a reload');
+
+    await openColumns();
+    check(await page.locator(limitField).inputValue() === '1', `${tag}: the window shows the limit`);
+    await page.locator(limitField).fill('');
+    await saveColumns(page);
+    await headIs('2', false, 'a blank field removes the limit');
+    await reloaded(page);
+    await headIs('2', false, 'and it stays removed');
 
     check(errors.length === 0, `${tag}: no errors on the page (${errors.join('; ')})`);
     await context.close();

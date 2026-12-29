@@ -2359,6 +2359,54 @@ async fn configures_stale_columns(
     send_columns(world, &username, &key, from, step).await;
 }
 
+#[when(
+    regex = r#"^"([^"]+)" configura así las columnas del proyecto "([^"]+)" creyendo que la columna "([^"]+)" tiene el límite (\d+):$"#
+)]
+async fn configures_from_another_limit(
+    world: &mut HttpWorld,
+    username: String,
+    key: String,
+    name: String,
+    believed: u32,
+    step: &Step,
+) {
+    let mut from = columns_read_by(world, &username, &key).await;
+    for column in from.as_array_mut().unwrap() {
+        if column["name"] == name.as_str() {
+            column["wip_limit"] = json!(believed);
+        }
+    }
+    send_columns(world, &username, &key, from, step).await;
+}
+
+#[then(expr = "la respuesta trae estas columnas y límites:")]
+async fn answer_has_limits(world: &mut HttpWorld, step: &Step) {
+    let json = world.last.as_ref().unwrap().json.clone().unwrap();
+    let expected: Vec<(String, Value)> = step
+        .table
+        .as_ref()
+        .expect("a table")
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| {
+            let limit = (!row[1].is_empty()).then(|| row[1].parse::<u32>().unwrap());
+            (row[0].clone(), json!(limit))
+        })
+        .collect();
+    let columns: Vec<(String, Value)> = json["board"]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| {
+            // Always there, null without a limit.
+            let limit = column.get("wip_limit").expect("a wip_limit").clone();
+            (column["name"].as_str().unwrap().to_owned(), limit)
+        })
+        .collect();
+    assert_eq!(columns, expected);
+}
+
 /// The columns as the API gives them.
 async fn columns_read_by(world: &mut HttpWorld, username: &str, key: &str) -> Value {
     let call = Call::new(Method::GET, workflow_path(world, key));
@@ -2378,7 +2426,12 @@ async fn send_columns(world: &mut HttpWorld, username: &str, key: &str, from: Va
             statuses.push(status_id_of(world, key, name).await);
         }
         let name = (!row[0].is_empty()).then(|| row[0].clone());
-        columns.push(json!({ "name": name, "statuses": statuses }));
+        let mut column = json!({ "name": name, "statuses": statuses });
+        // A third column, if any, is the limit; empty, it is not sent.
+        if let Some(limit) = row.get(2).filter(|cell| !cell.is_empty()) {
+            column["wip_limit"] = serde_json::from_str(limit).expect("a limit is a number");
+        }
+        columns.push(column);
     }
     let call = Call {
         body: Some(json!({ "from": from, "columns": columns })),
