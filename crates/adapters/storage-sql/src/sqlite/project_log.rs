@@ -1,15 +1,18 @@
 use ceiba_insights::application::ports::{ProjectLog, StorageError};
-use ceiba_insights::domain::{Activity, ProjectId};
-use ceiba_kernel::Id;
+use ceiba_insights::domain::{Activity, ProjectChange, ProjectId};
+use ceiba_kernel::{Id, Timestamp};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 
 use super::timestamp_from_text;
-use crate::activity_row::{ACTIVITY_KINDS, ActivityColumns, activity_from_columns};
+use crate::activity_row::{
+    ACTIVITY_KINDS, ActivityColumns, REPORT_FIELDS, REPORT_KINDS, activity_from_columns,
+    change_from_columns,
+};
 use crate::error::insights_storage_error;
 
 /// What happened in each project, read from the events of the SQLite
-/// database (E10-2, D96).
+/// database (E10-2, D96; E10-1, D97).
 #[derive(Debug, Clone)]
 pub struct SqliteProjectLog {
     pool: SqlitePool,
@@ -21,18 +24,34 @@ impl SqliteProjectLog {
     }
 }
 
-fn activity_from_row(row: &SqliteRow) -> Result<Activity, StorageError> {
+fn occurred_at(row: &SqliteRow) -> Result<Timestamp, StorageError> {
     let occurred_at: String = row.try_get("occurred_at").map_err(insights_storage_error)?;
+    timestamp_from_text(&occurred_at).map_err(|error| insights_storage_error(error.message))
+}
+
+fn activity_from_row(row: &SqliteRow) -> Result<Activity, StorageError> {
     activity_from_columns(&ActivityColumns {
         id: row.try_get("id").map_err(insights_storage_error)?,
         kind: row.try_get("kind").map_err(insights_storage_error)?,
         payload: row.try_get("payload").map_err(insights_storage_error)?,
-        occurred_at: timestamp_from_text(&occurred_at)
-            .map_err(|error| insights_storage_error(error.message))?,
+        occurred_at: occurred_at(row)?,
         issue_number: row
             .try_get("issue_number")
             .map_err(insights_storage_error)?,
     })
+}
+
+fn change_from_row(row: &SqliteRow) -> Result<ProjectChange, StorageError> {
+    let text = |column| {
+        row.try_get::<String, _>(column)
+            .map_err(insights_storage_error)
+    };
+    change_from_columns(
+        &text("id")?,
+        &text("kind")?,
+        &text("payload")?,
+        occurred_at(row)?,
+    )
 }
 
 impl ProjectLog for SqliteProjectLog {
@@ -71,5 +90,23 @@ impl ProjectLog for SqliteProjectLog {
         .await
         .map_err(insights_storage_error)?;
         rows.iter().map(activity_from_row).collect()
+    }
+
+    async fn changes(&self, project: ProjectId) -> Result<Vec<ProjectChange>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, kind, payload, occurred_at FROM change_event
+             WHERE json_extract(payload, '$.project_id') = ?1
+               AND +kind IN (SELECT value FROM json_each(?2))
+               AND (kind <> 'IssueFieldChanged'
+                    OR json_extract(payload, '$.field') IN (SELECT value FROM json_each(?3)))
+             ORDER BY occurred_at, id",
+        )
+        .bind(project.as_id().to_string())
+        .bind(REPORT_KINDS)
+        .bind(REPORT_FIELDS)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(insights_storage_error)?;
+        rows.iter().map(change_from_row).collect()
     }
 }

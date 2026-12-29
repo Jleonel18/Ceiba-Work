@@ -19,7 +19,7 @@ use ceiba_identity::testing::organization_repository_contract as organization_co
 use ceiba_identity::testing::password_reset_repository_contract as reset_contract;
 use ceiba_identity::testing::session_repository_contract as session_contract;
 use ceiba_insights::application::ports::ProjectLog;
-use ceiba_insights::domain::{Activity, Happening, ProjectId as LoggedProject};
+use ceiba_insights::domain::{Activity, Happening, ProjectChange, ProjectId as LoggedProject};
 use ceiba_insights::testing::project_log_contract as log_contract;
 use ceiba_issues::domain::Issue;
 use ceiba_issues::testing::issue_repository_contract as issue_contract;
@@ -3367,7 +3367,8 @@ async fn filter_events_are_stored_with_their_change() {
     .await;
 }
 
-// The activity of a project (E10-2, D96).
+// The activity of a project (E10-2, D96) and what its reports count (E10-1,
+// D97).
 
 /// The log of the storage, with a connection to write what it reads.
 struct SqliteLog<'a> {
@@ -3375,7 +3376,7 @@ struct SqliteLog<'a> {
 }
 
 impl SqliteLog<'_> {
-    async fn write(&self, kind: &str, payload: String, entry: &Activity) {
+    async fn write(&self, kind: &str, payload: String, id: Id, at: Timestamp) {
         let mut transaction = self
             .database
             .storage
@@ -3387,10 +3388,10 @@ impl SqliteLog<'_> {
             "INSERT INTO change_event (id, kind, payload, occurred_at, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?4, ?4)",
         )
-        .bind(entry.id.to_string())
+        .bind(id.to_string())
         .bind(kind)
         .bind(payload)
-        .bind(entry.at.to_string())
+        .bind(at.to_string())
         .execute(&mut *transaction)
         .await
         .unwrap();
@@ -3401,7 +3402,13 @@ impl SqliteLog<'_> {
 impl log_contract::Recorder for SqliteLog<'_> {
     async fn record(&self, project: LoggedProject, entry: &Activity) {
         let (kind, payload) = project_log::row_of(project, entry);
-        self.write(kind, payload, entry).await;
+        self.write(kind, payload, entry.id, entry.at).await;
+    }
+
+    async fn record_change(&self, project: LoggedProject, change: &ProjectChange) {
+        let (kind, payload) = project_log::change_row_of(project, &change.what);
+        self.write(kind, payload, Id::new_v7(change.at), change.at)
+            .await;
     }
 }
 
@@ -3417,6 +3424,13 @@ impl ProjectLog for SqliteLog<'_> {
             .project_log()
             .activity(project, after, limit)
             .await
+    }
+
+    async fn changes(
+        &self,
+        project: LoggedProject,
+    ) -> Result<Vec<ProjectChange>, ceiba_insights::application::ports::StorageError> {
+        self.database.storage.project_log().changes(project).await
     }
 }
 
@@ -3480,7 +3494,48 @@ async fn log_leaves_out_what_is_no_news() {
             what: Happening::ProjectEdited,
         };
         let (_, payload) = project_log::row_of(project, &entry);
-        log.write(kind, payload, &entry).await;
+        log.write(kind, payload, entry.id, entry.at).await;
     }
     assert_eq!(log.activity(project, None, 100).await.unwrap(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_every_change_reads_back_in_order() {
+    let database = TestDatabase::create().await;
+    log_contract::every_change_reads_back_in_order(&SqliteLog {
+        database: &database,
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_each_project_counts_its_own_changes() {
+    let database = TestDatabase::create().await;
+    log_contract::each_project_counts_its_own_changes(&SqliteLog {
+        database: &database,
+    })
+    .await;
+}
+
+/// The change of another field of an issue is not even read.
+#[tokio::test(flavor = "multi_thread")]
+async fn log_changes_leave_out_what_the_reports_do_not_count() {
+    let database = TestDatabase::create().await;
+    let log = SqliteLog {
+        database: &database,
+    };
+    let new_id = || Id::new_v7(Timestamp::UNIX_EPOCH);
+    let project = LoggedProject::new(new_id());
+    let of = project.as_id();
+    for (kind, payload) in [
+        (
+            "IssueFieldChanged",
+            format!(r#"{{"project_id":"{of}","field":"title"}}"#),
+        ),
+        ("CommentAdded", format!(r#"{{"project_id":"{of}"}}"#)),
+    ] {
+        log.write(kind, payload, new_id(), Timestamp::UNIX_EPOCH)
+            .await;
+    }
+    assert_eq!(log.changes(project).await.unwrap(), []);
 }

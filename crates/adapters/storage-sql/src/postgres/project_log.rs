@@ -1,16 +1,19 @@
 use ceiba_insights::application::ports::{ProjectLog, StorageError};
-use ceiba_insights::domain::{Activity, ProjectId};
-use ceiba_kernel::Id;
+use ceiba_insights::domain::{Activity, ProjectChange, ProjectId};
+use ceiba_kernel::{Id, Timestamp};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use time::OffsetDateTime;
 
 use super::timestamp_from_sql;
-use crate::activity_row::{ACTIVITY_KINDS, ActivityColumns, activity_from_columns};
+use crate::activity_row::{
+    ACTIVITY_KINDS, ActivityColumns, REPORT_FIELDS, REPORT_KINDS, activity_from_columns,
+    change_from_columns,
+};
 use crate::error::insights_storage_error;
 
 /// What happened in each project, read from the events of the PostgreSQL
-/// database (E10-2, D96).
+/// database (E10-2, D96; E10-1, D97).
 #[derive(Debug, Clone)]
 pub struct PostgresProjectLog {
     pool: PgPool,
@@ -22,18 +25,34 @@ impl PostgresProjectLog {
     }
 }
 
-fn activity_from_row(row: &PgRow) -> Result<Activity, StorageError> {
+fn occurred_at(row: &PgRow) -> Result<Timestamp, StorageError> {
     let occurred_at: OffsetDateTime = row.try_get("occurred_at").map_err(insights_storage_error)?;
+    timestamp_from_sql(occurred_at).map_err(|error| insights_storage_error(error.message))
+}
+
+fn activity_from_row(row: &PgRow) -> Result<Activity, StorageError> {
     activity_from_columns(&ActivityColumns {
         id: row.try_get("id").map_err(insights_storage_error)?,
         kind: row.try_get("kind").map_err(insights_storage_error)?,
         payload: row.try_get("payload").map_err(insights_storage_error)?,
-        occurred_at: timestamp_from_sql(occurred_at)
-            .map_err(|error| insights_storage_error(error.message))?,
+        occurred_at: occurred_at(row)?,
         issue_number: row
             .try_get("issue_number")
             .map_err(insights_storage_error)?,
     })
+}
+
+fn change_from_row(row: &PgRow) -> Result<ProjectChange, StorageError> {
+    let text = |column| {
+        row.try_get::<String, _>(column)
+            .map_err(insights_storage_error)
+    };
+    change_from_columns(
+        &text("id")?,
+        &text("kind")?,
+        &text("payload")?,
+        occurred_at(row)?,
+    )
 }
 
 impl ProjectLog for PostgresProjectLog {
@@ -71,5 +90,24 @@ impl ProjectLog for PostgresProjectLog {
         .await
         .map_err(insights_storage_error)?;
         rows.iter().map(activity_from_row).collect()
+    }
+
+    async fn changes(&self, project: ProjectId) -> Result<Vec<ProjectChange>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id::text AS id, kind, payload::text AS payload, occurred_at
+             FROM change_event
+             WHERE payload ->> 'project_id' = $1
+               AND kind IN (SELECT jsonb_array_elements_text($2::jsonb))
+               AND (kind <> 'IssueFieldChanged'
+                    OR payload ->> 'field' IN (SELECT jsonb_array_elements_text($3::jsonb)))
+             ORDER BY occurred_at, id",
+        )
+        .bind(project.as_id().to_string())
+        .bind(REPORT_KINDS)
+        .bind(REPORT_FIELDS)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(insights_storage_error)?;
+        rows.iter().map(change_from_row).collect()
     }
 }
