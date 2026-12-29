@@ -531,6 +531,15 @@ fn a_sprint_reordering_stays_inside_its_sprint() {
 }
 
 #[test]
+fn a_reordering_finds_the_neighbour_where_it_is_seen() {
+    let repository = InMemoryIssueRepository::new();
+    block_on(contract::a_reordering_finds_the_neighbour_where_it_is_seen(
+        &repository,
+        stored_event_ids(&repository),
+    ));
+}
+
+#[test]
 fn a_sprint_reordering_ignores_the_status_of_the_neighbour() {
     let repository = InMemoryIssueRepository::new();
     block_on(contract::a_sprint_reordering_ignores_the_status_of_the_neighbour(&repository));

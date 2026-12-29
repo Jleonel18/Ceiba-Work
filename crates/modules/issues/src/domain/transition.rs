@@ -32,7 +32,8 @@ pub enum NeighbourScope {
     /// goes to unless said otherwise (D54, D98).
     Column,
     /// In the backlog view: in the same sprint as the issue, or, like it,
-    /// in none (E6-4, D57). Its status does not matter.
+    /// in none (E6-4, D57), unless the mover says in which one they see it
+    /// (D100). Its status does not matter.
     Plan,
 }
 
@@ -61,6 +62,9 @@ pub struct IssueTransition {
     scope: NeighbourScope,
     /// Where the neighbour has to be on the board.
     neighbour_status: StatusId,
+    /// Where the neighbour has to be in the backlog view, when the mover
+    /// says it (D100): `None` is where the issue is.
+    neighbour_sprint: Option<Option<SprintId>>,
     event_id: Id,
     /// The two event rows have a primary key on `event_id`; an order change
     /// alongside a status change therefore needs its own identifier.
@@ -93,6 +97,7 @@ impl Issue {
             placement,
             scope: NeighbourScope::Column,
             neighbour_status: to.id,
+            neighbour_sprint: None,
             event_id: creation.event_id,
             rank_event_id,
             actor: creation.actor,
@@ -124,6 +129,7 @@ impl Issue {
             placement,
             scope: NeighbourScope::Plan,
             neighbour_status: status.id,
+            neighbour_sprint: None,
             event_id: creation.event_id,
             rank_event_id,
             actor: creation.actor,
@@ -160,17 +166,27 @@ impl IssueTransition {
         self
     }
 
+    /// The same reordering, next to a neighbour that whoever moves sees in
+    /// `sprint`, or in none (E5-3, D100): in the continuous board the
+    /// backlog is one list. The board does not look at it.
+    pub fn with_neighbour_in_sprint(mut self, sprint: Option<SprintId>) -> Self {
+        self.neighbour_sprint = Some(sprint);
+        self
+    }
+
     /// Whether an issue of the project that is seen may be the neighbour of
     /// this placement, given the issue as stored (D54, D57): never the issue
     /// itself; on the board, one in the status it is seen in; in the backlog
-    /// view, a story, task or bug (the rows of that view) in the same
-    /// sprint as the stored issue, or in none like it, whatever its status.
+    /// view, a story, task or bug (the rows of that view) in the sprint it
+    /// is seen in, or else in the one of the stored issue (in none like it),
+    /// whatever its status.
     pub fn admits_neighbour(&self, stored: &Issue, neighbour: &NeighbourFacts) -> bool {
         neighbour.id != self.issue_id
             && match self.scope {
                 NeighbourScope::Column => neighbour.status == self.neighbour_status,
                 NeighbourScope::Plan => {
-                    neighbour.issue_type.is_planned() && neighbour.sprint == stored.sprint_id()
+                    neighbour.issue_type.is_planned()
+                        && neighbour.sprint == self.neighbour_sprint.unwrap_or(stored.sprint_id())
                 }
             }
     }

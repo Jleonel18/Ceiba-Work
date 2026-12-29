@@ -7,18 +7,24 @@ use super::ports::{
 };
 use super::writers::may_write_now;
 use crate::domain::{
-    AccountId, Creation, IssueId, NotInPlan, OrganizationId, Placement, ProjectId,
+    AccountId, Creation, IssueId, NotInPlan, OrganizationId, Placement, ProjectId, SprintId,
 };
 
 /// What a member of the project asks when they drag an issue in the backlog
 /// view (E6-4, D57): to place it next to another issue of its sprint, or of
-/// the backlog. Its status does not change.
+/// the backlog (of another one in the continuous board, D100). Its status does
+/// not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RankIssueCommand {
     pub issue: IssueId,
     /// [`Placement::After`] or [`Placement::Before`]; [`Placement::Keep`]
     /// places nothing and changes nothing.
     pub placement: Placement,
+    /// The sprint in which the member sees the neighbour, `Some(None)` for
+    /// none, when it may not be the one of the issue: in the continuous
+    /// board the backlog is one list (E5-3, D100). `None` is the sprint of
+    /// the issue (D57).
+    pub neighbour_sprint: Option<Option<SprintId>>,
 }
 
 /// Why the new order was not stored.
@@ -34,8 +40,8 @@ pub enum RankIssueError {
     /// order (D57).
     NotInPlan,
     /// The neighbour is not an issue of the same sprint (or of the backlog,
-    /// like the issue) that is seen, or the issue changed status meanwhile:
-    /// read them again (D54, D57).
+    /// like the issue, or of the sprint the member named) that is seen, or
+    /// the issue changed status meanwhile: read them again (D54, D57).
     ChangedMeanwhile,
     /// There is no available rank between the requested neighbours (D54).
     RankExhausted,
@@ -134,6 +140,10 @@ where
         else {
             let key = issue.key(&project_key);
             return Ok(KeyedIssue { issue, key });
+        };
+        let reordering = match command.neighbour_sprint {
+            Some(sprint) => reordering.with_neighbour_in_sprint(sprint),
+            None => reordering,
         };
         // The copy of the writers, refreshed once if it refuses, as every
         // write of the module does (D46).
