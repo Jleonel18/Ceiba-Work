@@ -36,6 +36,7 @@ use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
     UsernameViolation,
 };
+use ceiba_insights::application::{ListProjectActivityError, ViewReportsError};
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
     AddCommentError, AttachmentError, BulkError, BulkFailure, CreateIssueError, DeleteIssueError,
@@ -1465,6 +1466,31 @@ impl From<QueryError> for ApiError {
 impl From<UnknownValue> for ApiError {
     fn from(unknown: UnknownValue) -> Self {
         unprocessable("query_unknown_value").pointing_at(None, Some(unknown.term))
+    }
+}
+
+impl From<ListProjectActivityError> for ApiError {
+    fn from(error: ListProjectActivityError) -> Self {
+        match error {
+            ListProjectActivityError::NotAllowed => Self::not_allowed(),
+            ListProjectActivityError::NotFound => project_not_found(),
+            ListProjectActivityError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
+    }
+}
+
+impl From<ViewReportsError> for ApiError {
+    fn from(error: ViewReportsError) -> Self {
+        match error {
+            ViewReportsError::NotAllowed => Self::not_allowed(),
+            ViewReportsError::NotFound => project_not_found(),
+            ViewReportsError::SprintNotFound => sprint_not_found(),
+            ViewReportsError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
     }
 }
 

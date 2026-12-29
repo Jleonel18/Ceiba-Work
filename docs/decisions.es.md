@@ -1115,7 +1115,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 ## D57 · Ordenar el backlog (E6-4, parte del MVP)
 
 - **Decisión (aprobada por el product owner, 2026-12-01):**
-  1. **Alcance.** Del MVP entra ordenar el backlog arrastrando (D23). Quedan fuera el panel de épicas con su avance (después del MVP), arrastrar una tarea de una sección a otra para planificarla (se sigue planificando con el selector «Sprint» del formulario, D55), la paginación y los filtros. E6-4 se queda «parcial».
+  1. **Alcance.** Del MVP entra ordenar el backlog arrastrando (D23). Quedan fuera el panel de épicas con su avance (después del MVP: llegó con D95), arrastrar una tarea de una sección a otra para planificarla (se sigue planificando con el selector «Sprint» del formulario, D55), la paginación y los filtros. E6-4 se queda «parcial».
      - **Descartado:** planificar arrastrando entre secciones en esta entrega: obligaría a guardar el sprint (con revisión, D55) y el rango en la misma petición.
   2. **Pestaña «Backlog».** El proyecto gana la pestaña «Backlog» (`/projects/{id}/backlog`), entre «Tablero» y «Sprints». Muestra, de arriba abajo, el sprint activo, los sprints planificados (en el orden de la lista, D52) y el backlog, que son las tareas sin sprint. Cada sección lista sus historias, tareas y errores que se ven, con clave, tipo, título y estado, por rango y después por número, y dice cuántas tiene. Las épicas (panel de épicas, después del MVP) y las subtareas (están donde está su padre, D55) no salen; las tareas de un sprint cerrado tampoco. Lee lo mismo que el tablero: el flujo, las tareas y los sprints.
   3. **El mismo orden del proyecto.** Ordenar el backlog cambia el `Rank` de la tarea, el mismo que ordena las columnas del tablero (D54): no hay un orden aparte.
@@ -1740,7 +1740,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **En Windows,** la aplicación abría además una consola: ahora es un programa de ventana. Sus registros siguen llegando a quien la arranca con la salida de errores redirigida.
 - **Escenarios:** `E13-6-instalar-el-escritorio.feature`, en `apps/desktop`. Necesitan la aplicación instalada (`CEIBA_TEST_INSTALLED_APP` y `CEIBA_TEST_INSTALLERS`); sin ella se saltan con un aviso, como las pruebas de PostgreSQL.
 - **Cierra de D63** el empaquetado en CI.
-- **Falta para cerrar E13-6:** las firmas, que necesitan una cuenta de desarrollador de Apple y un certificado para Windows; el icono definitivo; y recorrer la aplicación a mano en Windows y Linux (CONTRIBUTING, «El escritorio, a mano»).
+- **Falta para cerrar E13-6:** las firmas, que necesitan una cuenta de desarrollador de Apple y un certificado para Windows; y recorrer la aplicación a mano en Windows y Linux (CONTRIBUTING, «El escritorio, a mano»).
 
 ## D93 · El escritorio descarga los plugins que se usan (E11-5 a E11-9)
 
@@ -1762,6 +1762,39 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **No afecta a los plugins:** la clave que los firma (D93) es propia y gratis, y sigue siendo obligatoria.
 - **Más adelante:** para Windows, solicitar la firma de [SignPath Foundation](https://signpath.org/), que firma gratis proyectos de código abierto; aparecería ella como quien publica. Para macOS no se encontró una vía gratis para una persona: el workflow está preparado para el día que haya una cuenta (D92).
 - **E13-6 sigue abierta,** porque pide instaladores firmados.
+
+## D95 · Las épicas del backlog, con su avance (E6-4)
+
+- **Decisión (2026-12-29):** la pestaña «Backlog» gana el panel «Épicas», que faltaba de E6-4 (D57). El cronograma (E7-3) ya dice cuánto lleva cada épica, pero no ayuda a ordenar lo que falta de una: aquí se elige una y las secciones se quedan solo con sus tareas.
+- **Qué lista:** las épicas por rango y después por número, con cuántas de sus hijas directas están hechas (la regla de `domain.es.md`, la misma del cronograma). Cuentan todas, también las de un sprint cerrado, que las secciones no enseñan. Una épica hecha y sin nada pendiente debajo no sale, salvo que sea la elegida. Sin épicas no hay panel.
+- **Elegir:** «Todas» (al entrar), una épica o «Sin épica». Es una forma de mirar, no un filtro guardado: vale mientras el proyecto está abierto, y no pide nada al servidor. Si la épica elegida deja de existir, vuelven todas. Crear una tarea que la elección escondería vuelve a «Todas», como hace el tablero con el sprint activo (D55).
+- **Ordenar no cambia:** la fila cae junto a la vecina que se ve, y el servidor la pone justo a su lado en la sección completa (D57). Las tareas escondidas conservan su orden.
+- **En el teléfono** el panel se pliega detrás de la épica elegida: una lista larga empujaría las filas fuera de la pantalla.
+- **Descartado:** escribir la épica en cada fila, que en un teléfono no cabe; arrastrar una tarea sobre una épica para cambiarle el padre, que ya se hace en el panel de la tarea o en bloque (E8-4).
+
+## D96 · La actividad del proyecto (E10-2)
+
+- **Decisión (2026-12-29):** cada proyecto tiene la pestaña «Actividad»: lo que ha pasado en él, por días y lo más reciente primero, con la hora, quién lo hizo y qué hizo. Lo que le pasó a una tarea se cuenta con las palabras de su historial (D50) y lleva a su panel.
+- **De dónde sale:** el módulo nuevo `insights` solo lee. Cada módulo ya deja su evento en `CHANGE_EVENT` en la misma transacción que el cambio (D12, D18), así que no se guarda nada dos veces: su puerto, `ProjectLog`, es una consulta. Lo único que se añade es un índice (migración `0049_project_activity`), sin el que cada página leería los eventos de todos los proyectos.
+- **Quién la ve:** quien puede ver el proyecto, también con solo lectura.
+- **Qué deja fuera:** lo que no es noticia para el proyecto (ordenar tareas, observar una, los filtros guardados, ordenar los estados, los pasos antes de quitar un estado y el flujo con el que nace el proyecto) y lo que solo pueden ver sus admins: su código, sus repositorios y sus plugins.
+- **De una tarea eliminada** solo se ve que se eliminó, como decidió D50 para su historial. Una página pedida después de una entrada de una tarea que se eliminó entretanto sigue funcionando.
+- **Páginas** de 50 entradas, hasta 100, después de la última vista: `GET /organizations/{org}/projects/{project}/activity?after=&limit=`, en el servidor y en el modo local.
+- **Los nombres son los que las cosas tenían entonces**, salvo el título en el enlace a la tarea, que es el actual. La clave es la actual del proyecto con el número de la tarea.
+- **Cuándo se lee:** cada vez que se vuelve a la pestaña, conservando lo que se veía hasta que llega la respuesta. No cambia sola mientras se mira, tampoco cuando el cambio se hace desde el panel de una tarea: las entradas se moverían debajo de quien las lee.
+- **Descartado:** una tabla propia alimentada por eventos, que repetiría lo que ya está guardado; filtrar por persona o por tipo, que nadie ha pedido.
+
+## D97 · Los informes del proyecto (E10-1)
+
+- **Decisión (2026-12-29):** cada proyecto tiene la pestaña «Informes»: el burndown de un sprint, la velocidad de los últimos y la distribución de sus tareas. Los ve quien puede ver el proyecto, también con solo lectura.
+- **De dónde salen:** de los cambios que ya se guardan en `CHANGE_EVENT` (D12, D18). `ProjectLog` tiene una segunda lectura que trae, en orden, solo los que cuentan, y el dominio los recorre del primero al último. No se guarda nada y no hay migración, así que los informes también cuentan los sprints de antes de que existieran. Cada visita los lee de nuevo.
+- **Qué cuenta en un sprint:** historias, tareas y errores, que son lo que se planifica (D55). Una subtarea es parte de su tarea y una épica no se planifica. Se ven en puntos o en tareas; al principio en puntos, o en tareas si ningún sprint los tiene.
+- **Burndown:** lo que queda cada vez que cambia, desde que empieza hasta que se cierra el sprint, junto al ritmo ideal: de todo al empezar a nada al acabar su último día. Lo que se añade, se reabre o se vuelve a estimar lo sube. Los cambios de un mismo instante son un solo paso. Al cerrar el sprint se queda como estaba, antes de que las tareas sin terminar salgan de él (D56). Al principio se ve el del sprint abierto o, si no hay, el del último que se cerró; se puede elegir otro.
+- **Velocidad:** los diez últimos sprints cerrados. Lo comprometido es todo lo que había en el sprint al empezar; lo terminado, lo que estaba hecho al cerrarlo, también si se añadió después.
+- **Distribución:** en qué está cada tarea ahora, sea del tipo que sea, por estado (también los vacíos, en el orden del flujo), por persona (primero quien tiene más sin terminar) y por tipo. Cuenta tareas, no puntos. Una tarea eliminada no cuenta.
+- **HTTP:** `GET /organizations/{org}/projects/{project}/reports?sprint=`, en el servidor y en el modo local. Un sprint que no ha empezado no tiene burndown: 404 `sprint_not_found`.
+- **El dibujo:** sin biblioteca de gráficos, por el peso. Las barras están en las tablas que dicen sus números; el burndown se lee con el puntero, con las flechas y en su tabla por días. Solo tinta y gris: el naranja es para la acción principal (`DESIGN.es.md`).
+- **Descartado:** una tabla con una foto de cada sprint, que repetiría lo guardado y podría contradecirlo; una línea con el alcance del sprint; la distribución en puntos; informes para proyectos sin sprints, más allá de la distribución.
 
 ## Sin decidir
 

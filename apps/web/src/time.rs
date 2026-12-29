@@ -61,12 +61,57 @@ pub fn month(iso: &str, language: Language, with_year: bool) -> String {
 
 /// Today where the person is.
 pub fn today() -> Day {
-    let now = js_sys::Date::new_0();
+    civil_day(&js_sys::Date::new_0())
+}
+
+fn civil_day(date: &js_sys::Date) -> Day {
     // Always a date the calendar has; the epoch is never reached.
-    i32::try_from(now.get_full_year())
+    i32::try_from(date.get_full_year())
         .ok()
-        .and_then(|year| Day::of(year, now.get_month() + 1, now.get_date()))
+        .and_then(|year| Day::of(year, date.get_month() + 1, date.get_date()))
         .unwrap_or_default()
+}
+
+/// An instant in milliseconds since 1970, to place it in a chart.
+pub fn millis(iso: &str) -> Option<f64> {
+    date(iso).map(|date| date.get_time())
+}
+
+/// The day an instant is of, where the person is.
+pub fn day_of(millis: f64) -> Day {
+    civil_day(&js_sys::Date::new(&JsValue::from_f64(millis)))
+}
+
+/// When a day starts where the person is.
+pub fn midnight(day: Day) -> f64 {
+    let (year, month, date) = day.date();
+    js_sys::Date::new_with_year_month_day(
+        year.unsigned_abs(),
+        i32::try_from(month).unwrap_or(1) - 1,
+        i32::try_from(date).unwrap_or(1),
+    )
+    .get_time()
+}
+
+/// «29 dic»: a day of a chart.
+pub fn short_day(day: Day, language: Language) -> String {
+    let Some(date) = date(&format!("{}T00:00:00.000Z", day.iso())) else {
+        return day.iso();
+    };
+    date.to_locale_date_string(
+        language.tag(),
+        &options(&[("day", "numeric"), ("month", "short"), ("timeZone", "UTC")]),
+    )
+    .into()
+}
+
+/// The time alone: «09:12».
+pub fn clock(iso: &str, language: Language) -> String {
+    let Some(date) = date(iso) else {
+        return iso.to_owned();
+    };
+    date.to_locale_string(language.tag(), &options(&[("timeStyle", "short")]))
+        .into()
 }
 
 /// The date and the time apart: «19 nov 2026» and «10:42».

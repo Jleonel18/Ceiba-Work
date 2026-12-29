@@ -2,7 +2,7 @@
 //! rows, or with «Subir» and «Bajar» (E6-4, D57).
 
 use ceiba_ui::gateway::{BoardIssue, IssueId, Placement, StatusId};
-use ceiba_ui::screens::board::Board;
+use ceiba_ui::screens::board::{Board, EpicFilter};
 use ceiba_ui::screens::project::{BacklogSection, ProjectPage, ProjectView};
 use ceiba_ui::{Command, Msg, Route, Screen};
 use cucumber::gherkin::Step;
@@ -178,6 +178,75 @@ fn still_in_status(world: &mut UiWorld, key: String, name: String) {
                 .expect("the issue on the server")
         });
     assert_eq!(stored, status);
+}
+
+// ---------- the epics (D95) ----------
+
+/// The epics of the panel: their key, how many of their issues are done and
+/// how many they have.
+fn epics(world: &UiWorld) -> Vec<(String, usize, usize)> {
+    page(world)
+        .backlog_epics()
+        .into_iter()
+        .map(|epic| {
+            (
+                epic.issue.key.clone(),
+                epic.progress.done,
+                epic.progress.total,
+            )
+        })
+        .collect()
+}
+
+#[then("el panel de épicas tiene:")]
+fn has_epics(world: &mut UiWorld, step: &Step) {
+    let expected: Vec<(String, usize, usize)> = step
+        .table
+        .as_ref()
+        .expect("a table")
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| {
+            (
+                row[0].clone(),
+                row[1].parse().expect("a number"),
+                row[2].parse().expect("a number"),
+            )
+        })
+        .collect();
+    assert_eq!(epics(world), expected);
+}
+
+#[then(regex = r"^las épicas del panel son (.+)$")]
+fn epics_are(world: &mut UiWorld, list: String) {
+    let shown: Vec<String> = epics(world).into_iter().map(|(key, _, _)| key).collect();
+    assert_eq!(shown, quoted(&list));
+}
+
+#[when(expr = "elige la épica {string} en el backlog")]
+async fn chooses_epic(world: &mut UiWorld, key: String) {
+    let epic = issue_id(world, &key);
+    world
+        .send(Msg::BacklogEpicChosen(EpicFilter::Epic(epic)))
+        .await;
+}
+
+#[when("elige las tareas sin épica en el backlog")]
+async fn chooses_without_epic(world: &mut UiWorld) {
+    world
+        .send(Msg::BacklogEpicChosen(EpicFilter::Without))
+        .await;
+}
+
+#[when("elige ver las tareas de todas las épicas")]
+async fn chooses_every_epic(world: &mut UiWorld) {
+    world.send(Msg::BacklogEpicChosen(EpicFilter::All)).await;
+}
+
+#[then("se ven las tareas de todas las épicas")]
+fn shows_every_epic(world: &mut UiWorld) {
+    assert_eq!(board(world).epic_filter(), &EpicFilter::All);
 }
 
 // ---------- dropping a row ----------

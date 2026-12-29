@@ -2567,6 +2567,72 @@ a.btn {
 }
 
 /* ---------- the backlog view (E6-4, D57) ---------- */
+/* the epics on the left, as the rail of the projects (D95) */
+.backlog-page {
+  display: flex;
+  align-items: flex-start;
+  gap: 32px;
+}
+.backlog-page .backlog {
+  flex: 1;
+  min-width: 0;
+}
+.epics {
+  flex: 0 0 240px;
+  min-width: 0;
+  padding-top: 6px;
+}
+.epics h2 {
+  margin-bottom: 12px;
+}
+.epics-toggle {
+  display: none;
+}
+.epic {
+  position: relative;
+}
+.epic .filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  /* the key is above, on its own button */
+  padding-top: 26px;
+}
+.epic-title {
+  overflow-wrap: anywhere;
+}
+.epic-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--rule);
+  overflow: hidden;
+}
+.epic-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.epic .epic-progress {
+  font-size: 12px;
+}
+.epic-open {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+.epic-open:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
 .backlog {
   display: grid;
   gap: 20px;
@@ -2729,6 +2795,46 @@ a.btn {
   /* four tabs fit on a phone */
   .board-page .ptabs a {
     margin-right: 12px;
+  }
+  .backlog-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  /* folded behind the epic chosen: a long list would push the rows away */
+  .epics {
+    padding-top: 0;
+  }
+  .epics h2,
+  .epics .filters {
+    display: none;
+  }
+  .epics.unfolded .filters {
+    display: grid;
+    margin-top: 8px;
+  }
+  .epics .filter {
+    min-height: 44px;
+  }
+  .epic .filter {
+    padding-top: 44px;
+  }
+  .epic-open {
+    top: 0;
+    min-width: 44px;
+    min-height: 44px;
+    text-align: left;
+  }
+  .epics-toggle {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    justify-content: space-between;
+  }
+  .epics-toggle span {
+    min-width: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
   }
   .backlog-head {
     padding: 14px 16px;
@@ -3756,6 +3862,302 @@ dialog.issue-panel .dlg-body {
 .history-list time {
   font-size: 12px;
   color: var(--ink-2);
+}
+
+/* The activity of a project (E10-2, D96): the hour of each entry beside what
+   happened, under the day. */
+.activity h3 {
+  margin: 28px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.activity .status + h3 {
+  margin-top: 4px;
+}
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 760px;
+}
+.activity-list li {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule-soft);
+  overflow-wrap: anywhere;
+}
+.activity-list time {
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.activity-list p {
+  margin: 0;
+}
+.activity-list a {
+  display: inline-block;
+  padding: 4px 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+.activity > .btn {
+  margin-top: 20px;
+}
+
+/* The reports of a project (E10-1, D97): what is done in ink, what is not
+   in the grey of the dots; one line for the burndown, bars for the rest. */
+.reports {
+  max-width: 1040px;
+}
+.report-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+.report-tools .select {
+  padding-left: 14px;
+  margin-right: 16px;
+}
+.report-tools .board-scope {
+  margin: 0;
+}
+.sheets {
+  display: grid;
+  gap: 16px;
+}
+.sheets[aria-busy="true"] {
+  opacity: 0.6;
+}
+.sheet {
+  background: var(--white);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--rule);
+  padding: 20px 24px 24px;
+  min-width: 0;
+}
+.sheet h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sheet .help {
+  margin: 8px 0 0;
+}
+.sheet .figure {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+}
+.rp-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 16px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.rp-key {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.rp-key.line,
+.rp-key.ideal {
+  width: 18px;
+  border-top: 2px solid var(--ink);
+}
+.rp-key.ideal {
+  border-top: 2px dashed var(--grey-dot);
+}
+.rp-key.rp-bar {
+  width: 10px;
+}
+.plot {
+  margin: 16px 20px 0 0;
+}
+.plot-area {
+  position: relative;
+  height: 240px;
+  margin-left: 36px;
+  touch-action: pan-y;
+}
+.plot-area:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+.plot-area svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.plot-area path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.plot-area path.ideal {
+  stroke: var(--grey-dot);
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 4;
+}
+.plot-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--rule-soft);
+}
+.plot-row i {
+  position: absolute;
+  right: calc(100% + 10px);
+  top: -9px;
+  font-style: normal;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.plot-dates {
+  position: relative;
+  height: 18px;
+  margin: 8px 0 0 36px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-3);
+}
+.plot-dates span {
+  position: absolute;
+  white-space: nowrap;
+}
+.plot-cross {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--grey-dot);
+}
+.plot-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--white);
+}
+.plot-tip {
+  position: absolute;
+  top: 0;
+  margin-left: 12px;
+  padding: 8px 12px;
+  background: var(--white);
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px var(--rule),
+    0 8px 24px -16px rgba(0, 0, 0, 0.25);
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.plot-tip.before {
+  transform: translateX(-100%);
+  margin-left: -12px;
+}
+.plot-tip b {
+  display: inline-block;
+  min-width: 24px;
+  margin-right: 8px;
+  color: var(--ink);
+}
+.plot-data {
+  margin-top: 20px;
+}
+.plot-data summary {
+  cursor: pointer;
+  font-size: 14px;
+  width: max-content;
+  max-width: 100%;
+  padding: 4px 0;
+}
+.rtable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.rtable th,
+.rtable td {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule-soft);
+  font-weight: inherit;
+  vertical-align: top;
+}
+.rtable tbody th {
+  overflow-wrap: anywhere;
+}
+.rtable td,
+.rtable thead th + th {
+  padding-left: 16px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.rtable thead th {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.rtable thead th + th {
+  width: 1%;
+  white-space: nowrap;
+  font-weight: 500;
+}
+/* The bars of a row take all of it, under its name and its numbers. */
+.rtable.with-bars tbody tr {
+  position: relative;
+}
+.rtable.with-bars tbody th,
+.rtable.with-bars tbody td {
+  padding-bottom: 30px;
+}
+.rtable.with-bars.rp-grouped tbody th,
+.rtable.with-bars.rp-grouped tbody td {
+  padding-bottom: 42px;
+}
+.rp-bars {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  display: flex;
+  gap: 2px;
+}
+.rp-grouped .rp-bars {
+  flex-direction: column;
+}
+.rp-bar {
+  height: 10px;
+  background: var(--ink);
+}
+.rp-bar.pending {
+  background: var(--grey-dot);
+}
+.rp-grouped .rp-bar,
+.rp-bars .rp-bar:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.rp-shares {
+  display: grid;
+  gap: 28px;
+  margin-top: 16px;
 }
 
 /* The comments of an issue (E4-4, D49): the list, its authors and the box. */

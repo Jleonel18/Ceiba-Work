@@ -1,6 +1,7 @@
 //! The whole interface as one state machine.
 
 mod account;
+mod activity;
 mod ai;
 mod assistant;
 mod attachments;
@@ -18,6 +19,7 @@ mod members;
 mod organization;
 mod plugins;
 mod project_plugins;
+mod reports;
 mod sprints;
 mod timeline;
 mod versions;
@@ -25,22 +27,22 @@ mod versions;
 use std::collections::BTreeMap;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, ChangedIssues, Column,
-    DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
+    AccessLevel, AccessTokens, AccountId, ActivityPage, AiReply, AiTurn, BoardIssue, ChangedIssues,
+    Column, DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
     GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
     IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
     Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
     NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
     OrganizationPlugins, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
     ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, RequestId, SavedFilter, SavedPlugins, SearchResult, Separator,
-    ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Version,
-    VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
+    ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter, SavedPlugins, SearchResult,
+    Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
+    Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
 use crate::screens::bell::Bell;
-use crate::screens::board::{BoardScope, IssueAttachmentNotice, IssuePanelTab};
+use crate::screens::board::{BoardScope, EpicFilter, IssueAttachmentNotice, IssuePanelTab};
 use crate::screens::bulk::{BulkDialog, ChangeForm};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
 use crate::screens::csv::ImportError;
@@ -51,6 +53,7 @@ use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
 use crate::screens::plugins::{Download, PluginsPage, Questions};
 use crate::screens::project::{ProjectDialog, ProjectPage, ProjectRule, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
+use crate::screens::reports::Measure;
 use crate::screens::sprints::SprintFormError;
 use crate::screens::timeline::{Day, Zoom};
 use crate::screens::versions::VersionFormError;
@@ -80,6 +83,10 @@ pub enum Route {
     ProjectListView(ProjectId),
     /// A project, on its timeline (E7-3, D77).
     ProjectTimeline(ProjectId),
+    /// A project, on its activity (E10-2, D96).
+    ProjectActivity(ProjectId),
+    /// A project, on its reports (E10-1, D97).
+    ProjectReports(ProjectId),
     /// A project, on its repositories of GitHub (E12-1).
     ProjectGitHub(ProjectId),
     /// A project, on its conversation with the AI (E14-4).
@@ -116,6 +123,8 @@ impl Route {
         | Self::ProjectBacklog(id)
         | Self::ProjectListView(id)
         | Self::ProjectTimeline(id)
+        | Self::ProjectActivity(id)
+        | Self::ProjectReports(id)
         | Self::ProjectGitHub(id)
         | Self::ProjectAi(id)
         | Self::ProjectPlugins(id) = self
@@ -312,6 +321,8 @@ pub enum Msg {
         issue: IssueId,
         gap: usize,
     },
+    /// An epic, «Todas» or «Sin épica» in the backlog view (E6-4, D95).
+    BacklogEpicChosen(EpicFilter),
     /// «Subir» and «Bajar» of a row of the backlog view (E6-4, D57).
     BacklogMoveUpPressed(IssueId),
     BacklogMoveDownPressed(IssueId),
@@ -384,6 +395,16 @@ pub enum Msg {
     /// «Crear» in an idea: its answer, and its place there.
     CreateIdeaPressed(usize, usize),
     IssuePanelTabSelected(IssuePanelTab),
+    /// «Reintentar» on the activity of the project (E10-2).
+    RetryActivityPressed,
+    /// «Cargar más» under the activity: its next page.
+    LoadMoreActivityPressed,
+    /// «Reintentar» on the reports of the project (E10-1).
+    RetryReportsPressed,
+    /// The sprint whose burndown to see, by its identifier.
+    ReportedSprintChosen(String),
+    /// Seeing the reports in points or in issues.
+    MeasureChosen(Measure),
     RetryIssueHistoryPressed,
     /// «Cargar más» under the history: its next page (D50).
     LoadMoreHistoryPressed,
@@ -512,6 +533,8 @@ pub enum Msg {
     IdeaCreated(Ticket, ProjectId, Result<BoardIssue, GatewayError>),
     IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
     IssueWatchSaved(Ticket, Result<(), GatewayError>),
+    ActivityLoaded(Ticket, Result<ActivityPage, GatewayError>),
+    ReportsLoaded(Ticket, Result<Reports, GatewayError>),
     IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
     SprintsLoaded(Ticket, Result<Vec<Sprint>, GatewayError>),
     SprintCreated(Ticket, Result<Sprint, GatewayError>),
@@ -890,6 +913,12 @@ pub enum Command {
     UnwatchIssue(Ticket, OrganizationId, ProjectId, IssueId),
     /// Reads the history only when its tab is opened (E4-7, D50).
     /// With the cursor of the page after the loaded ones (D50).
+    /// A page of the activity (E10-2): the first, or the one after a
+    /// cursor.
+    LoadActivity(Ticket, OrganizationId, ProjectId, Option<String>),
+    /// The reports of a project (E10-1), with the burndown of a sprint or of
+    /// the one the server chooses.
+    LoadReports(Ticket, OrganizationId, ProjectId, Option<String>),
     LoadIssueHistory(Ticket, OrganizationId, ProjectId, IssueId, Option<String>),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
@@ -1494,6 +1523,12 @@ impl App {
             Msg::IssueStatusChosen(status) => self.move_issue(status),
             Msg::IssueMoved(ticket, answer) => self.issue_moved(ticket, answer),
             Msg::CardDropped { issue, to, gap } => self.drop_card(issue, to, gap),
+            Msg::BacklogEpicChosen(epic) => {
+                if let Some(board) = self.board_mut() {
+                    board.epic = epic;
+                }
+                Vec::new()
+            }
             Msg::BacklogRowDropped { issue, gap } => self.drop_backlog_row(issue, gap),
             Msg::BacklogMoveUpPressed(issue) => self.move_backlog_row(issue, false),
             Msg::BacklogMoveDownPressed(issue) => self.move_backlog_row(issue, true),
@@ -1570,6 +1605,13 @@ impl App {
             Msg::IssueWatchersLoaded(ticket, answer) => self.issue_watchers_loaded(ticket, answer),
             Msg::IssueWatchSaved(ticket, answer) => self.issue_watch_saved(ticket, answer),
             Msg::IssuePanelTabSelected(tab) => self.select_issue_panel_tab(tab),
+            Msg::RetryActivityPressed => self.open_activity(),
+            Msg::LoadMoreActivityPressed => self.load_more_activity(),
+            Msg::ActivityLoaded(ticket, answer) => self.activity_loaded(ticket, answer),
+            Msg::RetryReportsPressed => self.open_reports(),
+            Msg::ReportedSprintChosen(sprint) => self.choose_reported_sprint(sprint),
+            Msg::MeasureChosen(measure) => self.choose_measure(measure),
+            Msg::ReportsLoaded(ticket, answer) => self.reports_loaded(ticket, answer),
             Msg::RetryIssueHistoryPressed => self.load_issue_history(),
             Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
             Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
@@ -1879,6 +1921,8 @@ impl App {
             | Route::ProjectBacklog(project)
             | Route::ProjectListView(project)
             | Route::ProjectTimeline(project)
+            | Route::ProjectActivity(project)
+            | Route::ProjectReports(project)
             | Route::ProjectGitHub(project)
             | Route::ProjectAi(project)
             | Route::ProjectPlugins(project) => {

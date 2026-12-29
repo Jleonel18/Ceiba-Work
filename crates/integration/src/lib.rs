@@ -33,6 +33,8 @@
 //!   statuses that [`WorkflowDoneStatuses`] asks workflow (D56).
 //! - [`ProjectsPluginAccess`] answers the question of plugins about who turns
 //!   them on and off in a project (E11-3, D80).
+//! - [`ProjectsInsightsAccess`] answers the question of insights about who
+//!   sees a project (E10-2, D96).
 //! - [`NotificationsCore`] is all that the notifications plugin asks of the
 //!   modules, and [`IssueNotificationsReaction`] the subscriber
 //!   [`ISSUE_NOTIFICATIONS`]: it tells the plugin what happens to the
@@ -49,6 +51,7 @@ mod ai;
 mod email;
 mod github;
 mod import;
+mod insights;
 mod issues;
 mod mcp;
 mod notifications;
@@ -62,6 +65,7 @@ pub use ai::AiCore;
 pub use email::EmailCore;
 pub use github::GitHubCore;
 pub use import::ProjectImportTarget;
+pub use insights::ProjectsInsightsAccess;
 pub use issues::{
     IssuesStatusRetirement, PROJECT_WRITERS, ProjectWritersReaction, ProjectsIssueAccess,
     WorkflowInitialStatus, WorkflowStatuses,

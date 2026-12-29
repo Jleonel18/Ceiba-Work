@@ -6,11 +6,15 @@
 //! card of the board: a mouse or a pen once it moves a few pixels, a finger
 //! once it holds it for [`HOLD`]; Escape puts it back. «Subir» and «Bajar»
 //! do the same from the keyboard. A click on a row opens its panel.
+//!
+//! Next to the sections, the panel «Épicas» (D95) says how far each epic is
+//! and leaves only the issues of the one chosen.
 
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::{BoardIssue, IssueId, Sprint, SprintState, StatusGroup};
 use ceiba_ui::screens::account::Loadable;
-use ceiba_ui::screens::board::CardMoveNotice;
+use ceiba_ui::screens::board::{CardMoveNotice, EpicFilter};
+use ceiba_ui::screens::timeline::Progress;
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -458,7 +462,13 @@ pub fn BacklogTab() -> impl IntoView {
     };
     let body = move || {
         match state.get() {
-        Some(State::Loaded) => view! { <Sections/> }.into_any(),
+        Some(State::Loaded) => view! {
+            <div class="backlog-page">
+                <Epics/>
+                <Sections/>
+            </div>
+        }
+        .into_any(),
         Some(State::Failed) => view! {
             <div class="failed">
                 <NoticeBox notice=move || bt().failed dot="dot signal"/>
@@ -476,6 +486,124 @@ pub fn BacklogTab() -> impl IntoView {
         <div class="status" role="status">{board_notice}{row_move_notice}{read_failures}</div>
         {body}
         {move || panel.get().then(|| view! { <IssuePanelDialog/> })}
+    }
+}
+
+/// How much of an epic is done, in per cent: only what is done entirely
+/// fills it.
+fn filled(progress: Progress) -> usize {
+    (progress.done * 100)
+        .checked_div(progress.total)
+        .unwrap_or_default()
+}
+
+/// How far an epic is, in words.
+fn progress_words(progress: Progress, texts: &BacklogTexts) -> String {
+    if progress.total == 0 {
+        return texts.epic_empty.to_owned();
+    }
+    let (before, of, after) = texts.epic_progress;
+    format!("{before}{}{of}{}{after}", progress.done, progress.total)
+}
+
+/// The epics of the project with their progress, to leave only the issues
+/// of one in the sections (E6-4, D95). Without epics there is nothing to
+/// choose, and no panel. On a phone it is folded behind the one chosen.
+#[component]
+fn Epics() -> impl IntoView {
+    let store = store();
+    let open = RwSignal::new(false);
+    let epics = Memo::new(move |_| {
+        store.project(|page| {
+            page.backlog_epics()
+                .into_iter()
+                .map(|epic| {
+                    let issue = epic.issue;
+                    (
+                        issue.id.clone(),
+                        issue.key.clone(),
+                        issue.title.clone(),
+                        epic.progress,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    let any = Memo::new(move |_| epics.with(|epics| !epics.is_empty()));
+    let chosen = Memo::new(move |_| store.project(|page| page.board().epic_filter().clone()));
+    let choose = move |epic: EpicFilter| {
+        store.send(Msg::BacklogEpicChosen(epic));
+        // On a phone the list folds, with the button pressed in it.
+        if open.get_untracked() {
+            open.set(false);
+            focus(".epics-toggle");
+        }
+    };
+    let chosen_name = move || {
+        chosen.with(|chosen| match chosen {
+            EpicFilter::All => blt().all_epics.to_owned(),
+            EpicFilter::Without => blt().without_epic.to_owned(),
+            EpicFilter::Epic(id) => epics.with(|epics| {
+                epics
+                    .iter()
+                    .find(|(epic, ..)| epic == id)
+                    .map(|(_, _, title, _)| title.clone())
+                    .unwrap_or_default()
+            }),
+        })
+    };
+    let pressed = move |epic: EpicFilter| move || chosen.with(|chosen| *chosen == epic).to_string();
+    move || {
+        any.get().then(|| {
+            view! {
+                <section class="epics" class:unfolded=move || open.get() aria-labelledby="epics-title">
+                    <h2 class="label" id="epics-title">{move || blt().epics}</h2>
+                    <button type="button" class="btn second epics-toggle" aria-controls="epics-list"
+                        aria-expanded=move || open.get().to_string()
+                        on:click=move |_| open.update(|open| *open = !*open)>
+                        <span>{move || blt().epics}": "{chosen_name}</span>
+                        {menu_icon("M3 6l5 5 5-5")}
+                    </button>
+                    <div class="filters" id="epics-list" role="group" aria-labelledby="epics-title">
+                        <button type="button" class="filter" aria-pressed=pressed(EpicFilter::All)
+                            on:click=move |_| choose(EpicFilter::All)>
+                            {move || blt().all_epics}
+                        </button>
+                        <For
+                            each=move || epics.get()
+                            key=|epic| epic.clone()
+                            children=move |(id, key, title, progress)| {
+                                let epic = EpicFilter::Epic(id.clone());
+                                let choice = epic.clone();
+                                let named = format!("{key} · {title}");
+                                let opened = id.clone();
+                                view! {
+                                    <div class="epic" data-epic=id.0.clone()>
+                                        <button type="button" class="filter" aria-pressed=pressed(epic)
+                                            on:click=move |_| choose(choice.clone())>
+                                            <span class="epic-title">{title}</span>
+                                            <span class="epic-bar" aria-hidden="true">
+                                                <i style:width=format!("{}%", filled(progress))></i>
+                                            </span>
+                                            <span class="epic-progress">{move || progress_words(progress, blt())}</span>
+                                        </button>
+                                        <button type="button" class="epic-open"
+                                            aria-label=move || around(blt().open_epic, &named)
+                                            on:click=move |_| store.send(Msg::IssueOpened(opened.clone()))>
+                                            {key}
+                                        </button>
+                                    </div>
+                                }
+                            }
+                        />
+                        <button type="button" class="filter" aria-pressed=pressed(EpicFilter::Without)
+                            on:click=move |_| choose(EpicFilter::Without)>
+                            {move || blt().without_epic}
+                        </button>
+                    </div>
+                </section>
+            }
+        })
     }
 }
 
@@ -822,5 +950,19 @@ mod tests {
         assert_eq!(section_state(None, spanish), None);
         assert_eq!(around(spanish.count, "3"), "3 tareas");
         assert_eq!(around(english.count, "3"), "3 issues");
+    }
+
+    #[test]
+    fn an_epic_says_how_much_of_it_is_done() {
+        let spanish = &texts::of(Language::Spanish).backlog;
+        let english = &texts::of(Language::English).backlog;
+        let some = Progress { done: 2, total: 3 };
+        assert_eq!(filled(some), 66);
+        assert_eq!(progress_words(some, spanish), "2 de 3 terminadas");
+        assert_eq!(progress_words(some, english), "2 of 3 done");
+        let none = Progress::default();
+        assert_eq!(filled(none), 0);
+        assert_eq!(progress_words(none, spanish), "Sin tareas");
+        assert_eq!(progress_words(none, english), "No issues");
     }
 }

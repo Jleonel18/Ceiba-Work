@@ -27,6 +27,7 @@ ceiba-ai-providers = { workspace = true, features = ["ask"], optional = true }
 ceiba-github.workspace = true
 ceiba-github-api = { workspace = true, optional = true }
 ceiba-identity.workspace = true
+ceiba-insights.workspace = true
 ceiba-integration.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true

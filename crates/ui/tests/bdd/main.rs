@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod activity;
 mod ai;
 mod assistant;
 mod attachments;
@@ -28,6 +29,7 @@ mod notifications;
 mod plugins;
 mod project_plugins;
 mod release_notes;
+mod reports;
 mod rules;
 mod screens;
 mod sprint_issues;

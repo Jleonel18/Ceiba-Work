@@ -621,6 +621,7 @@ dependencies = [
  "ceiba-email",
  "ceiba-github",
  "ceiba-identity",
+ "ceiba-insights",
  "ceiba-integration",
  "ceiba-issues",
  "ceiba-kernel",
@@ -653,6 +654,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ceiba-insights"
+version = "0.1.0"
+dependencies = [
+ "ceiba-insights",
+ "ceiba-kernel",
+ "cucumber",
+ "futures",
+]
+
+[[package]]
 name = "ceiba-integration"
 version = "0.1.0"
 dependencies = [
@@ -660,6 +671,7 @@ dependencies = [
  "ceiba-email",
  "ceiba-github",
  "ceiba-identity",
+ "ceiba-insights",
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-mcp",
@@ -858,6 +870,7 @@ dependencies = [
  "ceiba-email",
  "ceiba-github",
  "ceiba-identity",
+ "ceiba-insights",
  "ceiba-issues",
  "ceiba-kernel",
  "ceiba-notifications",
@@ -911,6 +924,7 @@ dependencies = [
  "ceiba-github-api",
  "ceiba-http",
  "ceiba-identity",
+ "ceiba-insights",
  "ceiba-integration",
  "ceiba-issues",
  "ceiba-kernel",

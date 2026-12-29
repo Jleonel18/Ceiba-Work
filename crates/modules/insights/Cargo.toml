@@ -1,0 +1,26 @@
+[package]
+name = "ceiba-insights"
+description = "Insights module: the activity and the reports of a project, read from its events."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+testing = []
+
+[dependencies]
+ceiba-kernel.workspace = true
+
+[dev-dependencies]
+ceiba-insights = { path = ".", features = ["testing"] }
+cucumber.workspace = true
+futures.workspace = true
+
+[[test]]
+name = "bdd"
+path = "tests/bdd/main.rs"
+harness = false

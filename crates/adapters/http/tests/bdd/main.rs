@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod activity;
 mod ai;
 mod attachments;
 mod backlog;
@@ -24,6 +25,7 @@ mod metrics;
 mod mvp;
 mod notifications;
 mod plugins;
+mod reports;
 mod request_id;
 mod rules;
 mod search;

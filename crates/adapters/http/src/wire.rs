@@ -3,6 +3,10 @@
 //! snake_case words.
 
 use ceiba_identity::domain::{OrganizationId, OrganizationRole, SessionStatus};
+use ceiba_insights::domain::{
+    AccountId as InsightsAccountId, OrganizationId as InsightsOrganizationId,
+    ProjectId as InsightsProjectId,
+};
 use ceiba_issues::domain::{
     AccountId as IssueAccountId, IssueId, IssueType, OrganizationId as IssueOrganizationId,
     Priority, ProjectId as IssueProjectId,
@@ -343,6 +347,22 @@ pub(crate) fn board_mode(mode: BoardMode) -> &'static str {
     match mode {
         BoardMode::Sprint => "sprint",
     }
+}
+
+/// The same organization, project and actor, for the use cases of insights
+/// (E10-2).
+pub(crate) fn insights_place(
+    organization: &str,
+    project: &str,
+    actor: ceiba_identity::domain::AccountId,
+) -> Result<(InsightsAccountId, InsightsOrganizationId, InsightsProjectId), ApiError> {
+    let organization = organization_id(organization)?;
+    let project = project_id(project)?;
+    Ok((
+        InsightsAccountId::new(actor.as_id()),
+        InsightsOrganizationId::new(organization.as_id()),
+        InsightsProjectId::new(project.as_id()),
+    ))
 }
 
 /// The same organization, project and actor, for the use cases of search

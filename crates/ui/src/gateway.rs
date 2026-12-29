@@ -1078,6 +1078,130 @@ pub struct IssueHistoryPage {
     pub next: Option<String>,
 }
 
+/// One thing that happened in a project (E10-2, D96): who, when and what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityEntry {
+    pub id: String,
+    pub actor: AccountId,
+    pub occurred_at: String,
+    pub what: Happened,
+}
+
+/// What happened in a project. Names are the ones things had then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Happened {
+    /// Something its history tells too, in the same words (E4-7).
+    ToIssue {
+        issue: IssueId,
+        number: u32,
+        change: Box<IssueHistoryEntry>,
+    },
+    IssueDeleted {
+        number: u32,
+        title: String,
+    },
+    SprintCreated(String),
+    SprintEdited(String),
+    SprintStarted(String),
+    SprintClosed(String),
+    VersionCreated(String),
+    VersionEdited(String),
+    VersionReleased(String),
+    StatusAdded(String),
+    StatusRenamed {
+        from: String,
+        to: String,
+    },
+    StatusRegrouped(String, StatusGroup),
+    StatusRemoved(String),
+    ProjectCreated,
+    ProjectEdited,
+    ProjectRulesChanged,
+    MemberAdded(AccountId, ProjectRole),
+    MemberRoleChanged(AccountId, ProjectRole),
+    MemberRemoved(AccountId),
+}
+
+/// One page of the activity of a project, the newest first, and the
+/// `after` of the next page if more follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityPage {
+    pub entries: Vec<ActivityEntry>,
+    pub next: Option<String>,
+}
+
+/// How much work: how many issues, and the points of those that have them
+/// (E10-1, D97).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Work {
+    pub issues: u32,
+    pub points: u32,
+}
+
+/// A sprint the reports tell about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportedSprint {
+    pub id: String,
+    pub name: String,
+}
+
+/// What was left of a sprint from a moment on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BurndownStep {
+    pub at: String,
+    pub left: Work,
+}
+
+/// What was left of a sprint each time it changed; the first step is its
+/// start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Burndown {
+    pub sprint: ReportedSprint,
+    /// Its last day, as `2027-01-08`.
+    pub end_date: String,
+    pub closed_at: Option<String>,
+    pub steps: Vec<BurndownStep>,
+}
+
+/// What a closed sprint took on when it started and what was done in it
+/// when it was closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintVelocity {
+    pub sprint: ReportedSprint,
+    pub committed: Work,
+    pub completed: Work,
+}
+
+/// The issues in a status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusShare {
+    pub name: String,
+    pub group: StatusGroup,
+    pub issues: u32,
+}
+
+/// The issues still open, and those done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Progress {
+    pub open: u32,
+    pub done: u32,
+}
+
+/// How a project is going (E10-1, D97).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Reports {
+    /// The ones that have started, the last one first.
+    pub sprints: Vec<ReportedSprint>,
+    pub burndown: Option<Burndown>,
+    /// The last closed sprints, the oldest first.
+    pub velocity: Vec<SprintVelocity>,
+    /// Every status, in the order of the workflow.
+    pub by_status: Vec<StatusShare>,
+    /// Whoever has the most open first; `None` for the ones of nobody.
+    pub by_assignee: Vec<(Option<AccountId>, Progress)>,
+    pub by_type: Vec<(IssueType, Progress)>,
+}
+
 /// What `PUT /issues/{issue}` sends (E4-2): every field, with the revision
 /// the edit was made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2060,6 +2184,25 @@ pub trait Gateway {
         issue: &IssueId,
         after: Option<&str>,
     ) -> Result<IssueHistoryPage, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/activity` (E10-2, D96):
+    /// the first page, or the one after the cursor `after`.
+    async fn project_activity(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        after: Option<&str>,
+    ) -> Result<ActivityPage, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/reports` (E10-1, D97).
+    /// Without a sprint, the burndown is of the open one or, failing that,
+    /// of the last one closed.
+    async fn project_reports(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: Option<&str>,
+    ) -> Result<Reports, GatewayError>;
 }
 
 #[cfg(test)]

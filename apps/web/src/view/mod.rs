@@ -2,6 +2,7 @@
 //! decide nothing (D34).
 
 mod account;
+mod activity;
 mod ai;
 mod assistant;
 mod attachments;
@@ -22,6 +23,7 @@ mod plugins;
 mod project;
 mod project_plugins;
 mod projects;
+mod reports;
 mod sprints;
 mod timeline;
 mod versions;

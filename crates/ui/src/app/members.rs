@@ -120,6 +120,10 @@ impl App {
         candidates.sort_by(|a, b| a.username.cmp(&b.username));
         page.members = Loadable::Loaded(members);
         page.candidates = candidates;
+        page.people = people
+            .into_iter()
+            .map(|person| (person.account_id, person.username))
+            .collect();
         Vec::new()
     }
 

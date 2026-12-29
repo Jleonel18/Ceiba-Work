@@ -110,7 +110,7 @@ pub(super) fn around(pair: (&str, &str), value: &str) -> String {
     format!("{}{value}{}", pair.0, pair.1)
 }
 
-fn history_sentence(
+pub(super) fn history_sentence(
     entry: &IssueHistoryEntry,
     text: &BoardTexts,
     name_of: &impl Fn(&AccountId) -> String,

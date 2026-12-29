@@ -24,6 +24,7 @@ ceiba-ai.workspace = true
 ceiba-email.workspace = true
 ceiba-github.workspace = true
 ceiba-identity.workspace = true
+ceiba-insights.workspace = true
 ceiba-issues.workspace = true
 ceiba-kernel.workspace = true
 ceiba-notifications.workspace = true
@@ -49,6 +50,7 @@ ceiba-email = { workspace = true, features = ["testing"] }
 ceiba-github = { workspace = true, features = ["testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
 ceiba-kernel = { workspace = true, features = ["testing"] }
+ceiba-insights = { workspace = true, features = ["testing"] }
 ceiba-issues = { workspace = true, features = ["testing"] }
 ceiba-notifications = { workspace = true, features = ["testing"] }
 ceiba-planning = { workspace = true, features = ["testing"] }

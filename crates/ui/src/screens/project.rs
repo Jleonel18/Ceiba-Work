@@ -10,8 +10,9 @@ use crate::gateway::{
     ProjectId, ProjectRole, ProjectRules, Sprint, SprintState, Version,
 };
 use crate::screens::account::Loadable;
+use crate::screens::activity::ActivityTab;
 use crate::screens::ai::AiTab;
-use crate::screens::board::Board;
+use crate::screens::board::{Board, EpicSummary};
 use crate::screens::bulk::DrawnSelection;
 use crate::screens::create::{KeyError, NameError};
 use crate::screens::github::GitHubTab;
@@ -19,6 +20,7 @@ use crate::screens::list::ListTab;
 use crate::screens::organization::CopyTarget;
 use crate::screens::project_plugins::ProjectPluginsTab;
 use crate::screens::release_notes::{NotesView, ReleaseNotes};
+use crate::screens::reports::ReportsTab;
 use crate::screens::sprints::{
     SprintCloseConfirmation, SprintForm, SprintStartConfirmation, SprintStartNotice,
 };
@@ -291,6 +293,10 @@ pub enum ProjectTab {
     /// Its versions (E7-1, D84).
     Versions,
     Members,
+    /// What happened in it (E10-2, D96).
+    Activity,
+    /// How it is going (E10-1, D97).
+    Reports,
     /// Its repositories of GitHub (E12-1), only for its admins.
     GitHub,
     /// The conversation with the AI (E14-4).
@@ -317,6 +323,9 @@ pub struct ProjectPage {
     pub(crate) loading: Option<Ticket>,
     /// The active people of the organization not in the project.
     pub(crate) candidates: Vec<Candidate>,
+    /// Everyone the organization names, in the project or not: whoever left
+    /// it is still in its activity (E10-2).
+    pub(crate) people: Vec<(AccountId, String)>,
     pub(crate) code: Option<String>,
     pub(crate) code_loading: Option<Ticket>,
     /// The project code could not be loaded; it can be retried.
@@ -334,6 +343,8 @@ pub struct ProjectPage {
     pub(crate) plugins: ProjectPluginsTab,
     pub(crate) timeline: Timeline,
     pub(crate) list: ListTab,
+    pub(crate) activity: ActivityTab,
+    pub(crate) reports: ReportsTab,
 }
 
 impl ProjectPage {
@@ -352,6 +363,7 @@ impl ProjectPage {
             members: Loadable::Loading,
             loading: None,
             candidates: Vec::new(),
+            people: Vec::new(),
             code: None,
             code_loading: None,
             code_failed: false,
@@ -365,6 +377,8 @@ impl ProjectPage {
             plugins: ProjectPluginsTab::default(),
             timeline: Timeline::default(),
             list: ListTab::default(),
+            activity: ActivityTab::default(),
+            reports: ReportsTab::default(),
         }
     }
 
@@ -653,6 +667,15 @@ impl ProjectPage {
         Some(sections)
     }
 
+    /// The epics of the panel of the backlog view (E6-4, D95); none until
+    /// its sections are read.
+    pub fn backlog_epics(&self) -> Vec<EpicSummary<'_>> {
+        if self.backlog_sections().is_none() {
+            return Vec::new();
+        }
+        self.board.epics()
+    }
+
     /// Whether a row of the backlog view may be dragged (E6-4, D57): as a
     /// card of the board, one move at a time in the project.
     pub fn can_drag_backlog(&self) -> bool {
@@ -712,6 +735,29 @@ impl ProjectPage {
             .flatten()
             .filter(|member| member.role != ProjectRole::ReadOnly)
             .collect()
+    }
+
+    pub fn activity(&self) -> &ActivityTab {
+        &self.activity
+    }
+
+    pub fn reports(&self) -> &ReportsTab {
+        &self.reports
+    }
+
+    /// The name of a person, in the project or not, once they are read. None
+    /// for one the organization no longer names.
+    pub fn person_name(&self, account: &AccountId) -> Option<&str> {
+        let member = || {
+            let members = self.members.loaded()?;
+            let member = members.iter().find(|one| one.account_id == *account)?;
+            Some(member.username.as_str())
+        };
+        self.people
+            .iter()
+            .find(|(id, _)| id == account)
+            .map(|(_, username)| username.as_str())
+            .or_else(member)
     }
 
     pub fn timeline(&self) -> &Timeline {

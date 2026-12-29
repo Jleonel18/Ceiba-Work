@@ -10,9 +10,10 @@ use crate::gateway::{
 use crate::gateway::{IssueComment, IssueHistoryPage, IssueWatcher, Placement};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    BoardScope, CardMove, CardMoveNotice, IssueCommentError, IssueCommentNotice, IssueDeleteNotice,
-    IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanel,
-    IssuePanelTab, IssueTitleError, IssueWatchNotice, NewIssueForm, ParentError, is_subtask_of,
+    Board, BoardScope, CardMove, CardMoveNotice, EpicFilter, IssueCommentError, IssueCommentNotice,
+    IssueDeleteNotice, IssueEditError, IssueEditForm, IssueEditNotice, IssueFormNotice,
+    IssueMoveNotice, IssuePanel, IssuePanelTab, IssueTitleError, IssueWatchNotice, NewIssueForm,
+    ParentError, is_subtask_of,
 };
 use crate::screens::project::ProjectView;
 
@@ -319,6 +320,11 @@ impl App {
                 // none (D58), so the board stays as it was.
                 if !board.shows(&issue) && !board.in_closed_sprint(&issue) {
                     board.scope = BoardScope::All;
+                }
+                // Nor would the backlog view show it with another epic chosen
+                // (D95).
+                if Board::listed_in_backlog(&issue) && !board.epic_filter().lets_through(&issue) {
+                    board.epic = EpicFilter::All;
                 }
                 // A read started before this answer would not bring it.
                 let stale = board.issues_loading.take().is_some();

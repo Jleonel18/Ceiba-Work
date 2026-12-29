@@ -11,8 +11,8 @@ use ceiba_ai::testing::{FakeKeyVault, FakeProvider, InMemoryConnectionStore};
 use ceiba_email::testing::InMemoryPreferenceRepository;
 use ceiba_github::testing::{FakeGitHub, FakeVault, InMemoryRepositoryStore};
 use ceiba_http::{
-    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
-    PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, InsightsPorts, IssuePorts, McpPorts,
+    NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{
     AccountRepository, EventPublisher, PasswordHasher, SaveOutcome, SecurityError, StorageError,
@@ -26,13 +26,14 @@ use ceiba_identity::testing::{
     InMemoryAccountRepository, InMemoryKnownDeviceRepository, InMemoryLoginAttemptRepository,
     InMemoryOrganizationRepository, InMemoryPasswordResetRepository, InMemorySessionRepository,
 };
+use ceiba_insights::testing::InMemoryProjectLog;
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssueNotificationsReaction,
     IssuesStatusRetirement, McpCore, NotificationsCore, OpenIssuesOfVersions, PlanningSprints,
-    PlanningVersions, ProjectImportTarget, ProjectSearchableIssues, ProjectsIssueAccess,
-    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess,
-    RulesOfProjects, SprintClosedReaction, VersionReleasedReaction, WorkflowDoneStatuses,
-    WorkflowInitialStatus, WorkflowStatuses,
+    PlanningVersions, ProjectImportTarget, ProjectSearchableIssues, ProjectsInsightsAccess,
+    ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsSearchAccess,
+    ProjectsWorkflowAccess, RulesOfProjects, SprintClosedReaction, VersionReleasedReaction,
+    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -383,6 +384,7 @@ pub type TestPlanningAccess = ProjectsPlanningAccess<InMemoryProjectRepository, 
 /// What search asks of projects and of the modules that own what a query
 /// names (E8-1), over the same repositories.
 pub type TestSearchAccess = ProjectsSearchAccess<InMemoryProjectRepository, TestAccess>;
+type TestInsightsAccess = ProjectsInsightsAccess<InMemoryProjectRepository, TestAccess>;
 pub type TestSearchableIssues = ProjectSearchableIssues<
     InMemoryAccountRepository,
     InMemoryProjectRepository,
@@ -619,6 +621,8 @@ pub struct TestPorts {
     pub planning_access: TestPlanningAccess,
     pub project_plugin_access: TestProjectPluginAccess,
     pub saved_filters: InMemorySavedFilterRepository,
+    pub project_log: InMemoryProjectLog,
+    pub insights_access: TestInsightsAccess,
     pub search_access: TestSearchAccess,
     pub searchable_issues: TestSearchableIssues,
     pub import_target: TestImportTarget,
@@ -650,6 +654,7 @@ impl TestPorts {
         let issue_access = ProjectsIssueAccess::new(projects.clone(), access.clone());
         let planning_access = ProjectsPlanningAccess::new(projects.clone(), access.clone());
         let project_plugin_access = ProjectsPluginAccess::new(projects.clone(), access.clone());
+        let insights_access = ProjectsInsightsAccess::new(projects.clone(), access.clone());
         let search_access = ProjectsSearchAccess::new(projects.clone(), access.clone());
         let initial_status = WorkflowInitialStatus::new(workflows.clone());
         let workflow_status = WorkflowStatuses::new(workflows.clone());
@@ -824,6 +829,8 @@ impl TestPorts {
             planning_access,
             project_plugin_access,
             saved_filters: InMemorySavedFilterRepository::default(),
+            project_log: InMemoryProjectLog::new(),
+            insights_access,
             search_access,
             searchable_issues,
             plugin_choices,
@@ -1027,6 +1034,18 @@ impl SearchPorts for TestPorts {
     }
     fn import_target(&self) -> &Self::ImportTarget {
         &self.import_target
+    }
+}
+
+impl InsightsPorts for TestPorts {
+    type ProjectLog = InMemoryProjectLog;
+    type InsightsAccess = TestInsightsAccess;
+
+    fn project_log(&self) -> &Self::ProjectLog {
+        &self.project_log
+    }
+    fn insights_access(&self) -> &Self::InsightsAccess {
+        &self.insights_access
     }
 }
 

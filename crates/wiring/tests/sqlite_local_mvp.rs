@@ -412,6 +412,53 @@ async fn local_mvp_journey_runs_on_sqlite_and_survives_reopening_the_database() 
         .unwrap();
     assert_eq!(sprint_two["state"], "active");
 
+    // What the modules left written, told as the activity of the project
+    // (E10-2): the newest first, without the reordering of the backlog.
+    let path = format!("{base}/activity?limit=5");
+    let activity = expect_status(&app, Method::GET, &path, None, StatusCode::OK).await;
+    let kinds: Vec<&str> = activity["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| field(entry, "kind"))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "sprint_started",
+            "issue_changed",
+            "sprint_closed",
+            "issue_commented",
+            "issue_moved"
+        ]
+    );
+    let moved = &activity["entries"][1];
+    assert_eq!(moved["issue_number"], 2);
+    assert_eq!(moved["field"], "sprint");
+    assert_eq!(moved["old_value"], json!(sprint_one_id));
+    assert_eq!(moved["new_value"], json!(sprint_two_id));
+    assert_eq!(
+        activity["entries"][4]["to"],
+        workflow["statuses"][1]["name"]
+    );
+    assert!(activity["next"].is_string());
+
+    // And counted in its reports (E10-1): what was unfinished left the
+    // closed sprint and is what the open one started with.
+    let path = format!("{base}/reports");
+    let reports = expect_status(&app, Method::GET, &path, None, StatusCode::OK).await;
+    assert_eq!(reports["burndown"]["sprint_id"], json!(sprint_two_id));
+    assert_eq!(reports["burndown"]["steps"][0]["issues"], 1);
+    let velocity = &reports["velocity"][0];
+    assert_eq!(velocity["sprint_id"], json!(sprint_one_id));
+    assert_eq!(velocity["committed"]["issues"], 2);
+    assert_eq!(velocity["completed"]["issues"], 1);
+    let by_status = &reports["distribution"]["by_status"];
+    assert_eq!(by_status[0]["status_id"], json!(todo));
+    assert_eq!(by_status[0]["issues"], 2);
+    assert_eq!(by_status[1]["issues"], 1);
+    assert_eq!(by_status[2]["issues"], 1);
+
     let reported = errors.text();
     assert!(
         reported.is_empty(),
