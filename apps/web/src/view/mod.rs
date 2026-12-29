@@ -23,6 +23,7 @@ mod plugins;
 mod project;
 mod project_plugins;
 mod projects;
+mod reports;
 mod sprints;
 mod timeline;
 mod versions;

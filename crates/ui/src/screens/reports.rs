@@ -6,8 +6,9 @@ use crate::gateway::{Reports, Work};
 use crate::screens::account::Loadable;
 
 /// What the burndown and the velocity are counted in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Measure {
+    #[default]
     Points,
     Issues,
 }
@@ -46,6 +47,11 @@ impl Default for ReportsTab {
 impl ReportsTab {
     pub fn shown(&self) -> &Loadable<Reports> {
         &self.shown
+    }
+
+    /// They are being read: the ones shown may change.
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
     }
 
     /// The last reading failed: the ones shown are from before it.

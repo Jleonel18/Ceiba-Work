@@ -26,6 +26,7 @@ use super::github::GitHubTab;
 use super::list::ListTabView;
 use super::organization::{CodeBox, ConfirmFoot};
 use super::project_plugins::ProjectPluginsTab;
+use super::reports::ReportsTab;
 use super::sprints::SprintsTab;
 use super::timeline::TimelineTab;
 use super::versions::VersionsTab;
@@ -138,6 +139,13 @@ fn Loaded() -> impl IntoView {
             </main>
         }
         .into_any(),
+        Some(ProjectTab::Reports) => view! {
+            <main class="board-page">
+                <ProjectHead/>
+                <ReportsTab/>
+            </main>
+        }
+        .into_any(),
         Some(ProjectTab::Activity) => view! {
             <main class="board-page">
                 <ProjectHead/>
@@ -228,6 +236,7 @@ fn ProjectHead() -> impl IntoView {
             ProjectTab::Versions => Route::ProjectVersions(id),
             ProjectTab::Members => Route::ProjectMembers(id),
             ProjectTab::Activity => Route::ProjectActivity(id),
+            ProjectTab::Reports => Route::ProjectReports(id),
             ProjectTab::GitHub => Route::ProjectGitHub(id),
             ProjectTab::Ai => Route::ProjectAi(id),
             ProjectTab::Plugins => Route::ProjectPlugins(id),
@@ -274,6 +283,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
                 {tab_link(ProjectTab::Versions, |t| t.versions.tab)}
                 {tab_link(ProjectTab::Timeline, |t| t.timeline.tab)}
+                {tab_link(ProjectTab::Reports, |t| t.reports.tab)}
                 {tab_link(ProjectTab::Activity, |t| t.activity.tab)}
                 {move || (!local()).then(|| tab_link(ProjectTab::Members, |t| t.board.tab_members))}
                 {move || github.get().then(|| tab_link(ProjectTab::GitHub, |t| t.github.tab))}

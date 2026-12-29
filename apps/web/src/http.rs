@@ -25,6 +25,9 @@ use ceiba_ui::gateway::{
     IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
     NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
+use ceiba_ui::gateway::{
+    Burndown, BurndownStep, Progress, ReportedSprint, Reports, SprintVelocity, StatusShare, Work,
+};
 use ceiba_ui::gateway::{Column, FilterDraft, SavedFilter, SavedPlugins, SearchResult};
 use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportProblem, ImportReport, Separator};
 use serde::de::DeserializeOwned;
@@ -2611,6 +2614,23 @@ impl Gateway for HttpGateway {
         .await
     }
 
+    async fn project_reports(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        sprint: Option<&str>,
+    ) -> Result<Reports, GatewayError> {
+        // The identifier is one of those the server gave.
+        let query = sprint
+            .map(|sprint| format!("?sprint={sprint}"))
+            .unwrap_or_default();
+        let path = project_path(organization, project, &format!("/reports{query}"));
+        fetch("GET", &path, None, |text| {
+            read::<ReportsBody>(&text)?.reports()
+        })
+        .await
+    }
+
     async fn project_activity(
         &self,
         organization: &OrganizationId,
@@ -2634,6 +2654,161 @@ impl Gateway for HttpGateway {
             })
         })
         .await
+    }
+}
+
+/// The reports of a project as the API writes them (E10-1, D97).
+#[derive(Deserialize)]
+struct ReportsBody {
+    sprints: Vec<ReportedSprintBody>,
+    burndown: Option<BurndownBody>,
+    velocity: Vec<VelocityBody>,
+    distribution: DistributionBody,
+}
+
+#[derive(Deserialize)]
+struct ReportedSprintBody {
+    sprint_id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct WorkBody {
+    issues: u32,
+    points: u32,
+}
+
+#[derive(Deserialize)]
+struct BurndownBody {
+    #[serde(flatten)]
+    sprint: ReportedSprintBody,
+    end_date: String,
+    closed_at: Option<String>,
+    steps: Vec<BurndownStepBody>,
+}
+
+#[derive(Deserialize)]
+struct BurndownStepBody {
+    at: String,
+    #[serde(flatten)]
+    left: WorkBody,
+}
+
+#[derive(Deserialize)]
+struct VelocityBody {
+    #[serde(flatten)]
+    sprint: ReportedSprintBody,
+    committed: WorkBody,
+    completed: WorkBody,
+}
+
+#[derive(Deserialize)]
+struct DistributionBody {
+    by_status: Vec<StatusShareBody>,
+    by_assignee: Vec<AssigneeShareBody>,
+    by_type: Vec<TypeShareBody>,
+}
+
+#[derive(Deserialize)]
+struct StatusShareBody {
+    name: String,
+    category: String,
+    issues: u32,
+}
+
+#[derive(Deserialize)]
+struct AssigneeShareBody {
+    account_id: Option<String>,
+    open: u32,
+    done: u32,
+}
+
+#[derive(Deserialize)]
+struct TypeShareBody {
+    r#type: String,
+    open: u32,
+    done: u32,
+}
+
+impl From<ReportedSprintBody> for ReportedSprint {
+    fn from(body: ReportedSprintBody) -> Self {
+        Self {
+            id: body.sprint_id,
+            name: body.name,
+        }
+    }
+}
+
+impl From<WorkBody> for Work {
+    fn from(body: WorkBody) -> Self {
+        Self {
+            issues: body.issues,
+            points: body.points,
+        }
+    }
+}
+
+impl ReportsBody {
+    fn reports(self) -> Result<Reports, GatewayError> {
+        let distribution = self.distribution;
+        Ok(Reports {
+            sprints: self.sprints.into_iter().map(Into::into).collect(),
+            burndown: self.burndown.map(|body| Burndown {
+                sprint: body.sprint.into(),
+                end_date: body.end_date,
+                closed_at: body.closed_at,
+                steps: body
+                    .steps
+                    .into_iter()
+                    .map(|step| BurndownStep {
+                        at: step.at,
+                        left: step.left.into(),
+                    })
+                    .collect(),
+            }),
+            velocity: self
+                .velocity
+                .into_iter()
+                .map(|body| SprintVelocity {
+                    sprint: body.sprint.into(),
+                    committed: body.committed.into(),
+                    completed: body.completed.into(),
+                })
+                .collect(),
+            by_status: distribution
+                .by_status
+                .into_iter()
+                .map(|body| {
+                    Ok(StatusShare {
+                        group: status_group(&body.category)?,
+                        name: body.name,
+                        issues: body.issues,
+                    })
+                })
+                .collect::<Result<_, _>>()?,
+            by_assignee: distribution
+                .by_assignee
+                .into_iter()
+                .map(|body| {
+                    let progress = Progress {
+                        open: body.open,
+                        done: body.done,
+                    };
+                    (body.account_id.map(AccountId), progress)
+                })
+                .collect(),
+            by_type: distribution
+                .by_type
+                .into_iter()
+                .map(|body| {
+                    let progress = Progress {
+                        open: body.open,
+                        done: body.done,
+                    };
+                    Ok((issue_type(&body.r#type)?, progress))
+                })
+                .collect::<Result<_, _>>()?,
+        })
     }
 }
 
@@ -3596,6 +3771,8 @@ fn issue_type_text(issue_type: IssueType) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
@@ -3627,6 +3804,33 @@ mod tests {
         assert_eq!(change.kind, IssueHistoryKind::Transitioned);
         assert_eq!(change.to_status_name.as_deref(), Some("Hecho"));
         assert_eq!(entries[1].what, Happened::ProjectCreated);
+    }
+
+    #[test]
+    fn the_reports_are_read_as_the_api_writes_them() {
+        let body = r#"{"sprints":[{"sprint_id":"s","name":"Sprint 1"}],
+            "burndown":{"sprint_id":"s","name":"Sprint 1","end_date":"2027-01-08","closed_at":null,
+                "steps":[{"at":"2026-12-29T10:00:00Z","issues":2,"points":5}]},
+            "velocity":[{"sprint_id":"s","name":"Sprint 1",
+                "committed":{"issues":2,"points":5},"completed":{"issues":1,"points":3}}],
+            "distribution":{
+                "by_status":[{"status_id":"t","name":"Hecho","category":"done","issues":1}],
+                "by_assignee":[{"account_id":null,"open":1,"done":0}],
+                "by_type":[{"type":"bug","open":0,"done":1}]}}"#;
+        let reports = read::<ReportsBody>(body).unwrap().reports().unwrap();
+        let burndown = reports.burndown.unwrap();
+        assert_eq!(burndown.sprint, reports.sprints[0]);
+        assert_eq!(burndown.steps[0].left.points, 5);
+        assert_eq!(reports.velocity[0].completed.points, 3);
+        assert_eq!(reports.by_status[0].group, StatusGroup::Done);
+        assert_eq!(
+            reports.by_assignee[0],
+            (None, Progress { open: 1, done: 0 })
+        );
+        assert_eq!(reports.by_type[0].0, IssueType::Bug);
+        // A kind of issue this page does not know is not made up.
+        let unknown = body.replace("\"bug\"", "\"other\"");
+        assert!(read::<ReportsBody>(&unknown).unwrap().reports().is_err());
     }
 
     #[test]
