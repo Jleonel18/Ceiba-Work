@@ -8,6 +8,7 @@ use ceiba_identity::application::ports::{
     LoginAttemptRepository, OrganizationRepository, PasswordHasher, PasswordResetRepository,
     SessionRepository, SessionTokens, TeamCodeGenerator,
 };
+use ceiba_insights::application::ports::{ProjectAccess as InsightsAccess, ProjectLog};
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, InitialStatus, IssueRepository, PlanningSprint,
     PlanningVersion, ProjectAccess as IssueAccess, ProjectRules as IssueRules, WorkflowStatus,
@@ -200,6 +201,16 @@ pub trait SearchPorts: PlanningPorts {
     fn import_target(&self) -> &Self::ImportTarget;
 }
 
+/// The implementations of the ports of the insights module (E10-2), on top
+/// of [`PlanningPorts`].
+pub trait InsightsPorts: PlanningPorts {
+    type ProjectLog: ProjectLog + Send + Sync;
+    type InsightsAccess: InsightsAccess + Send + Sync;
+
+    fn project_log(&self) -> &Self::ProjectLog;
+    fn insights_access(&self) -> &Self::InsightsAccess;
+}
+
 /// The implementations of the ports of the plugins module (E11-4), on top
 /// of [`PlanningPorts`].
 pub trait PluginPorts: PlanningPorts {
@@ -262,7 +273,7 @@ pub trait GitHubPorts: AiPorts {
 }
 
 /// The ports of the email plugin (E15).
-pub trait EmailPorts: GitHubPorts + SearchPorts {
+pub trait EmailPorts: GitHubPorts + SearchPorts + InsightsPorts {
     type EmailPreferences: PreferenceRepository + Send + Sync;
     type EmailCore: EmailCore + Send + Sync;
 

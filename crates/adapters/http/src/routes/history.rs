@@ -183,7 +183,7 @@ pub(crate) struct HistoryResponse {
 /// query is read by hand instead of adding axum's `query` feature. Other
 /// names are ignored; a value that does not parse is 400
 /// `malformed_request` (D50).
-fn page_asked(query: Option<&str>) -> Result<(Option<Id>, Option<usize>), ApiError> {
+pub(super) fn page_asked(query: Option<&str>) -> Result<(Option<Id>, Option<usize>), ApiError> {
     let mut after = None;
     let mut limit = None;
     for pair in query.unwrap_or_default().split('&') {

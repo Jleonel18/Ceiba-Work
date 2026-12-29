@@ -412,6 +412,37 @@ async fn local_mvp_journey_runs_on_sqlite_and_survives_reopening_the_database() 
         .unwrap();
     assert_eq!(sprint_two["state"], "active");
 
+    // What the modules left written, told as the activity of the project
+    // (E10-2): the newest first, without the reordering of the backlog.
+    let path = format!("{base}/activity?limit=5");
+    let activity = expect_status(&app, Method::GET, &path, None, StatusCode::OK).await;
+    let kinds: Vec<&str> = activity["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| field(entry, "kind"))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "sprint_started",
+            "issue_changed",
+            "sprint_closed",
+            "issue_commented",
+            "issue_moved"
+        ]
+    );
+    let moved = &activity["entries"][1];
+    assert_eq!(moved["issue_number"], 2);
+    assert_eq!(moved["field"], "sprint");
+    assert_eq!(moved["old_value"], json!(sprint_one_id));
+    assert_eq!(moved["new_value"], json!(sprint_two_id));
+    assert_eq!(
+        activity["entries"][4]["to"],
+        workflow["statuses"][1]["name"]
+    );
+    assert!(activity["next"].is_string());
+
     let reported = errors.text();
     assert!(
         reported.is_empty(),

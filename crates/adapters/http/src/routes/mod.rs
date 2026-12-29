@@ -10,6 +10,7 @@
 mod access_tokens;
 mod account;
 mod accounts;
+mod activity;
 mod ai;
 mod attachments;
 mod bulk;
@@ -108,11 +109,13 @@ pub fn router<P: EmailPorts>(ports: Arc<P>, config: HttpConfig) -> Router {
             .merge(local_only::<P>())
             .merge(with_actor::<P>())
             .merge(search_routes::<P>())
+            .merge(insights_routes::<P>())
     } else {
         let api = open::<P>()
             .merge(without_session(state.clone()))
             .merge(with_actor::<P>())
             .merge(search_routes::<P>())
+            .merge(insights_routes::<P>())
             .merge(server_only::<P>());
         if config.metrics_token.is_some() {
             api.route("/metrics", get(metrics::scrape::<P>))
@@ -256,6 +259,14 @@ fn search_routes<P: EmailPorts>() -> Router<AppState<P>> {
             "/organizations/{org}/projects/{project}/filters/{filter}",
             put(filters::edit::<P>).delete(filters::delete::<P>),
         )
+}
+
+/// What the insights module tells of a project (E10-2), in both modes.
+fn insights_routes<P: EmailPorts>() -> Router<AppState<P>> {
+    Router::new().route(
+        "/organizations/{org}/projects/{project}/activity",
+        get(activity::list::<P>),
+    )
 }
 
 /// The routes that act as an account ([`crate::session::Actor`]): the one

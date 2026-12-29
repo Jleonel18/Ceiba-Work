@@ -53,7 +53,7 @@ pub use config::{
     MIN_METRICS_TOKEN_LENGTH, MetricsToken,
 };
 pub use ports::{
-    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
-    PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, InsightsPorts, IssuePorts, McpPorts,
+    NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
 };
 pub use routes::{API_PREFIX, router};

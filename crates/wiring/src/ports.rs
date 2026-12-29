@@ -6,17 +6,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ceiba_http::{
-    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, IssuePorts, McpPorts, NotificationPorts,
-    PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
+    AiPorts, EmailPorts, GitHubPorts, IdentityPorts, InsightsPorts, IssuePorts, McpPorts,
+    NotificationPorts, PlanningPorts, PluginPorts, ProjectPorts, SearchPorts, WorkflowPorts,
 };
 use ceiba_identity::application::ports::{EventPublisher as IdentityEventPublisher, StorageError};
 use ceiba_identity::domain::IdentityEvent;
 use ceiba_integration::{
     AiCore, EmailCore, GitHubCore, IdentityOrganizationAccess, IssuesStatusRetirement, McpCore,
     NotificationsCore, OpenIssuesOfVersions, PlanningSprints, PlanningVersions,
-    ProjectImportTarget, ProjectSearchableIssues, ProjectsIssueAccess, ProjectsPlanningAccess,
-    ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess, RulesOfProjects,
-    WorkflowInitialStatus, WorkflowStatuses,
+    ProjectImportTarget, ProjectSearchableIssues, ProjectsInsightsAccess, ProjectsIssueAccess,
+    ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsSearchAccess, ProjectsWorkflowAccess,
+    RulesOfProjects, WorkflowInitialStatus, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssuesEventPublisher, StorageError as IssuesStorageError,
@@ -369,6 +369,11 @@ pub struct Ports<E: Engine, O> {
     sprints: E::Sprints,
     versions: E::Versions,
     saved_filters: E::SavedFilters,
+    project_log: E::ProjectLog,
+    insights_access: ProjectsInsightsAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >,
     search_access: ProjectsSearchAccess<
         E::Projects,
         IdentityOrganizationAccess<E::Accounts, E::Organizations>,
@@ -474,6 +479,11 @@ impl<E: Engine, O: Outside> Ports<E, O> {
             sprints: storage.sprints(),
             versions: storage.versions(),
             saved_filters: storage.saved_filters(),
+            project_log: storage.project_log(),
+            insights_access: ProjectsInsightsAccess::new(
+                storage.projects(),
+                IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
+            ),
             search_access: ProjectsSearchAccess::new(
                 storage.projects(),
                 IdentityOrganizationAccess::new(storage.accounts(), storage.organizations()),
@@ -745,6 +755,21 @@ impl<E: Engine, O: Outside> SearchPorts for Ports<E, O> {
     }
     fn import_target(&self) -> &Self::ImportTarget {
         &self.import_target
+    }
+}
+
+impl<E: Engine, O: Outside> InsightsPorts for Ports<E, O> {
+    type ProjectLog = E::ProjectLog;
+    type InsightsAccess = ProjectsInsightsAccess<
+        E::Projects,
+        IdentityOrganizationAccess<E::Accounts, E::Organizations>,
+    >;
+
+    fn project_log(&self) -> &Self::ProjectLog {
+        &self.project_log
+    }
+    fn insights_access(&self) -> &Self::InsightsAccess {
+        &self.insights_access
     }
 }
 
