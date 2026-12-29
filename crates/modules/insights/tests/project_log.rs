@@ -37,3 +37,17 @@ fn a_deleted_issue_leaves_only_its_deletion() {
         &InMemoryProjectLog::new(),
     ));
 }
+
+#[test]
+fn every_change_reads_back_in_order() {
+    block_on(contract::every_change_reads_back_in_order(
+        &InMemoryProjectLog::new(),
+    ));
+}
+
+#[test]
+fn each_project_counts_its_own_changes() {
+    block_on(contract::each_project_counts_its_own_changes(
+        &InMemoryProjectLog::new(),
+    ));
+}

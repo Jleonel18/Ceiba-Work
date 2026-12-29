@@ -6,7 +6,9 @@ use ceiba_kernel::Id;
 
 use super::project_log_contract::Recorder;
 use crate::application::ports::{ProjectAccess, ProjectLog, ProjectPermission, StorageError};
-use crate::domain::{AccountId, Activity, Happening, IssueId, OrganizationId, ProjectId};
+use crate::domain::{
+    AccountId, Activity, Happening, IssueId, OrganizationId, ProjectChange, ProjectId,
+};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -56,6 +58,7 @@ impl ProjectAccess for InMemoryProjectAccess {
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryProjectLog {
     entries: Arc<Mutex<Vec<(ProjectId, Activity)>>>,
+    changes: Arc<Mutex<Vec<(ProjectId, ProjectChange)>>>,
 }
 
 impl InMemoryProjectLog {
@@ -67,11 +70,21 @@ impl InMemoryProjectLog {
     pub fn put(&self, project: ProjectId, entry: Activity) {
         locked(&self.entries).push((project, entry));
     }
+
+    /// Writes down a change the reports count. It is apart from the
+    /// activity: in the databases both are the same event.
+    pub fn put_change(&self, project: ProjectId, change: ProjectChange) {
+        locked(&self.changes).push((project, change));
+    }
 }
 
 impl Recorder for InMemoryProjectLog {
     async fn record(&self, project: ProjectId, entry: &Activity) {
         self.put(project, entry.clone());
+    }
+
+    async fn record_change(&self, project: ProjectId, change: &ProjectChange) {
+        self.put_change(project, change.clone());
     }
 }
 
@@ -117,5 +130,15 @@ impl ProjectLog for InMemoryProjectLog {
             .take(limit)
             .cloned()
             .collect())
+    }
+
+    async fn changes(&self, project: ProjectId) -> Result<Vec<ProjectChange>, StorageError> {
+        let mut changes: Vec<ProjectChange> = locked(&self.changes)
+            .iter()
+            .filter(|(of, _)| *of == project)
+            .map(|(_, change)| change.clone())
+            .collect();
+        changes.sort_by_key(|change| change.at);
+        Ok(changes)
     }
 }

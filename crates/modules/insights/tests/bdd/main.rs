@@ -3,6 +3,7 @@
 use cucumber::World;
 
 mod activity;
+mod reports;
 mod support;
 
 use support::InsightsWorld;

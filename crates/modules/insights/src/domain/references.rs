@@ -36,3 +36,11 @@ reference!(
     /// Identifier of an issue in the issues module.
     IssueId
 );
+reference!(
+    /// Identifier of a status in the workflow module.
+    StatusId
+);
+reference!(
+    /// Identifier of a sprint in the planning module.
+    SprintId
+);

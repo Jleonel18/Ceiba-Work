@@ -1,4 +1,4 @@
-//! Shared contract of [`ProjectLog`] (E10-2). The in-memory adapter and
+//! Shared contract of [`ProjectLog`] (E10-2, E10-1). The in-memory adapter and
 //! each SQL adapter run these same cases.
 
 use std::fmt::Debug;
@@ -8,13 +8,17 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::ProjectLog;
 use crate::domain::{
-    AccountId, Activity, Happening, IssueId, IssueRef, IssueType, ProjectId, Role, StatusGroup,
+    AccountId, Activity, Change, Happening, IssueId, IssueRef, IssueType, ProjectChange, ProjectId,
+    Role, SprintId, SprintPlan, Status, StatusGroup, StatusId,
 };
 
 /// Writes down what happened, as the modules do in their own way: the port
 /// itself only reads.
 pub trait Recorder {
     fn record(&self, project: ProjectId, entry: &Activity) -> impl Future<Output = ()>;
+
+    fn record_change(&self, project: ProjectId, change: &ProjectChange)
+    -> impl Future<Output = ()>;
 }
 
 fn must<T, E: Debug>(result: Result<T, E>) -> T {
@@ -223,4 +227,112 @@ pub async fn a_deleted_issue_leaves_only_its_deletion<L: ProjectLog + Recorder>(
         must(log.activity(project, Some(entries[2].id), 1).await),
         [first]
     );
+}
+
+/// Everything the reports count, once or twice where it may say nothing.
+fn every_change() -> Vec<Change> {
+    let (issue, status) = (IssueId::new(new_id()), StatusId::new(new_id()));
+    let (other, sprint) = (StatusId::new(new_id()), SprintId::new(new_id()));
+    let of = |id, name: &str, group| Status {
+        id,
+        name: name.to_owned(),
+        group,
+    };
+    let plan = |name: &str, end: &str| SprintPlan {
+        name: name.to_owned(),
+        end: end.to_owned(),
+    };
+    vec![
+        Change::WorkflowCreated(vec![
+            of(status, "Por hacer", StatusGroup::ToDo),
+            of(other, "Hecho, «ñ»", StatusGroup::Done),
+        ]),
+        Change::StatusAdded(of(
+            StatusId::new(new_id()),
+            "En curso",
+            StatusGroup::InProgress,
+        )),
+        Change::StatusRenamed {
+            status,
+            name: "Pendiente".to_owned(),
+        },
+        Change::StatusRegrouped {
+            status,
+            group: StatusGroup::InProgress,
+        },
+        Change::StatusesReordered(vec![other, status]),
+        Change::IssueCreated {
+            issue,
+            issue_type: IssueType::Bug,
+            status,
+        },
+        Change::IssueMoved { issue, to: other },
+        Change::IssueEstimated {
+            issue,
+            points: Some(8),
+        },
+        Change::IssueEstimated {
+            issue,
+            points: None,
+        },
+        Change::IssuePlanned {
+            issue,
+            sprint: Some(sprint),
+        },
+        Change::IssuePlanned {
+            issue,
+            sprint: None,
+        },
+        Change::IssueAssigned {
+            issue,
+            assignee: Some(AccountId::new(new_id())),
+        },
+        Change::IssueAssigned {
+            issue,
+            assignee: None,
+        },
+        Change::SprintStarted {
+            sprint,
+            plan: plan("Sprint 1", "2027-01-08"),
+        },
+        Change::SprintEdited {
+            sprint,
+            plan: plan("Entrega", "2027-01-15"),
+        },
+        Change::SprintClosed(sprint),
+        Change::IssueDeleted(issue),
+        Change::StatusRemoved(status),
+    ]
+}
+
+/// Every change reads back as it was, the oldest first, whatever the order
+/// they were written in, also those of an issue deleted since.
+pub async fn every_change_reads_back_in_order<L: ProjectLog + Recorder>(log: &L) {
+    let project = project();
+    let changes: Vec<ProjectChange> = (0_u8..)
+        .zip(every_change())
+        .map(|(minute, what)| ProjectChange {
+            at: at(minute),
+            what,
+        })
+        .collect();
+    for change in changes.iter().rev() {
+        log.record_change(project, change).await;
+    }
+    assert_eq!(must(log.changes(project).await), changes);
+}
+
+/// The changes of a project stay in it.
+pub async fn each_project_counts_its_own_changes<L: ProjectLog + Recorder>(log: &L) {
+    let (one, other) = (project(), project());
+    let change = |minute| ProjectChange {
+        at: at(minute),
+        what: Change::IssueDeleted(IssueId::new(new_id())),
+    };
+    let (mine, theirs) = (change(1), change(2));
+    log.record_change(one, &mine).await;
+    log.record_change(other, &theirs).await;
+    assert_eq!(must(log.changes(one).await), [mine]);
+    assert_eq!(must(log.changes(other).await), [theirs]);
+    assert_eq!(must(log.changes(project()).await), []);
 }

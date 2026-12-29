@@ -4,7 +4,7 @@ use std::future::Future;
 
 use ceiba_kernel::Id;
 
-use crate::domain::{AccountId, Activity, OrganizationId, ProjectId};
+use crate::domain::{AccountId, Activity, OrganizationId, ProjectChange, ProjectId};
 
 /// Failure of the storage behind a port.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,4 +48,11 @@ pub trait ProjectLog {
         after: Option<Id>,
         limit: usize,
     ) -> impl Future<Output = Result<Vec<Activity>, StorageError>> + Send;
+
+    /// Every change of the project the reports count (D97), the oldest
+    /// first. Two of the same instant go by their identifier.
+    fn changes(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<Vec<ProjectChange>, StorageError>> + Send;
 }

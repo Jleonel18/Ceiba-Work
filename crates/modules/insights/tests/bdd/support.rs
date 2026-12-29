@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use ceiba_insights::application::ports::ProjectPermission;
-use ceiba_insights::application::{ActivityPage, ListProjectActivityError};
-use ceiba_insights::domain::{AccountId, IssueRef, OrganizationId, ProjectId};
+use ceiba_insights::application::{ActivityPage, ListProjectActivityError, ViewReportsError};
+use ceiba_insights::domain::{
+    AccountId, IssueRef, OrganizationId, ProjectId, Reports, SprintId, StatusId,
+};
 use ceiba_insights::testing::{InMemoryProjectAccess, InMemoryProjectLog};
 use ceiba_kernel::{Id, Timestamp};
 use cucumber::World;
@@ -18,6 +20,10 @@ pub struct InsightsWorld {
     /// The issues by their number.
     pub issues: HashMap<u32, IssueRef>,
     pub page: Option<Result<ActivityPage, ListProjectActivityError>>,
+    /// By the name they were given first.
+    pub statuses: HashMap<String, StatusId>,
+    pub sprints: HashMap<String, SprintId>,
+    pub reports: Option<Result<Reports, ViewReportsError>>,
 }
 
 pub fn new_id() -> Id {
@@ -34,6 +40,9 @@ impl InsightsWorld {
             log: InMemoryProjectLog::new(),
             issues: HashMap::new(),
             page: None,
+            statuses: HashMap::new(),
+            sprints: HashMap::new(),
+            reports: None,
         }
     }
 
