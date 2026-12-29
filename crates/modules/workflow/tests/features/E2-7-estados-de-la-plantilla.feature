@@ -8,9 +8,9 @@ Característica: Empezar con los estados de la plantilla
 
   La plantilla solo decide con qué estados nace el flujo (D24, D83); después
   el admin del proyecto lo cambia como el de cualquier otro (E5-1). Los de
-  Scrum están en E5-1-definir-estados.feature. Elegir entre tablero por
-  sprints y Kanban continuo es E5-3: hasta entonces el tablero es el mismo
-  con todas, y sin sprint activo muestra todas las tareas.
+  Scrum están en E5-1-definir-estados.feature. La plantilla decide también
+  con qué tablero nace el proyecto, continuo con Kanban y por sprints con las
+  otras (E5-3-modo-del-tablero.feature).
 
   Escenario: Un proyecto Kanban nace con un paso para lo que está listo y otro para revisar
     Dado que "marta" creó el proyecto "KAN" con la plantilla Kanban en español

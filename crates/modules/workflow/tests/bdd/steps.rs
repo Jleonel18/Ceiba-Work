@@ -122,6 +122,7 @@ async fn configure_as(
         &world.workflows,
         &world.access,
         &world.issues,
+        &world.sprints,
         &world.events,
         &world.clock,
         &world.ids,
@@ -1377,4 +1378,71 @@ async fn status_has_issues(world: &mut WorkflowWorld, name: String, key: String)
     let status = status_named(world, &key, &name).await;
     let project = project_id(world, &key);
     world.issues.add_issue(project, status);
+}
+
+// The mode of the board (E5-3)
+
+fn board_mode(words: &str) -> BoardMode {
+    match words {
+        "continuo" => BoardMode::Kanban,
+        "por sprints" => BoardMode::Sprint,
+        other => panic!("unknown board {other:?}"),
+    }
+}
+
+#[given(expr = "que el proyecto {string} tiene un sprint activo")]
+async fn has_active_sprint(world: &mut WorkflowWorld, key: String) {
+    let project = project_id(world, &key);
+    world.sprints.start(project);
+}
+
+#[when(regex = r#"^"([^"]+)" pasa el tablero del proyecto "([^"]+)" a (continuo|por sprints)$"#)]
+async fn sets_board_mode(world: &mut WorkflowWorld, username: String, key: String, mode: String) {
+    let change = WorkflowChange::SetBoardMode {
+        mode: board_mode(&mode),
+    };
+    world.changed = Some(configure(world, &username, &key, change).await);
+}
+
+#[then(regex = r#"^el tablero del proyecto "([^"]+)" es (continuo|por sprints)$"#)]
+async fn board_is(world: &mut WorkflowWorld, key: String, mode: String) {
+    assert_eq!(stored(world, &key).await.board().mode, board_mode(&mode));
+}
+
+#[then(expr = "el flujo del proyecto {string} está en la revisión {int}")]
+async fn workflow_revision(world: &mut WorkflowWorld, key: String, revision: u32) {
+    assert_eq!(stored(world, &key).await.revision(), revision);
+}
+
+#[then(
+    regex = r#"^se emite el evento "BoardModeChanged" del proyecto "([^"]+)" por "([^"]+)" a (continuo|por sprints)$"#
+)]
+async fn board_mode_changed(
+    world: &mut WorkflowWorld,
+    key: String,
+    username: String,
+    mode: String,
+) {
+    let event = event_by(world, "BoardModeChanged", &key, &username);
+    let WorkflowEvent::BoardModeChanged {
+        mode: event_mode, ..
+    } = event
+    else {
+        panic!("expected BoardModeChanged: {event:?}");
+    };
+    assert_eq!(event_mode, board_mode(&mode));
+}
+
+#[then(expr = "no se pregunta por los sprints activos")]
+async fn sprints_not_asked(world: &mut WorkflowWorld) {
+    assert_eq!(world.sprints.asked(), []);
+}
+
+#[then(expr = "no se emite ningún {string}")]
+async fn no_event_named(world: &mut WorkflowWorld, name: String) {
+    let events = world.events.published();
+    assert!(
+        events.iter().all(|event| event.name() != name),
+        "{events:?}"
+    );
 }

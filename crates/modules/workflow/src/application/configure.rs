@@ -2,13 +2,13 @@ use ceiba_kernel::{Clock, IdGenerator};
 
 use super::authorization::{Refusal, authorize};
 use super::ports::{
-    EventPublisher, ProjectAccess, Retirement, SaveOutcome, StatusRetirement, StorageError,
-    WorkflowAction, WorkflowRepository,
+    ActiveSprints, EventPublisher, ProjectAccess, Retirement, SaveOutcome, StatusRetirement,
+    StorageError, WorkflowAction, WorkflowRepository,
 };
 use super::removal::{RemovalOutcome, ResumeStatusRemoval, ResumeStatusRemovalError};
 use crate::domain::{
-    AccountId, Change, ColumnLayout, OrganizationId, ProjectId, RetirementMark, StatusCategory,
-    StatusId, Workflow, WorkflowEvent, WorkflowViolation,
+    AccountId, BoardMode, Change, ColumnLayout, OrganizationId, ProjectId, RetirementMark,
+    StatusCategory, StatusId, Workflow, WorkflowEvent, WorkflowViolation,
 };
 
 /// A change of the workflow an admin of the project asks for (E5-1).
@@ -43,6 +43,10 @@ pub enum WorkflowChange {
     SetDefaultDone {
         status: StatusId,
     },
+    /// By sprints or continuous (E5-3).
+    SetBoardMode {
+        mode: BoardMode,
+    },
 }
 
 /// Why the workflow was not changed.
@@ -60,6 +64,9 @@ pub enum ConfigureWorkflowError {
     /// The status to remove has issues: move them first (E4-3, D40). It is
     /// back in the workflow (D42).
     StatusHasIssues,
+    /// The board cannot be continuous while a sprint is active: close it
+    /// first (E5-3, D100).
+    SprintActive,
     /// The workflow changed since it was read: read it again and decide
     /// again.
     Changed,
@@ -90,27 +97,30 @@ impl From<WorkflowViolation> for ConfigureWorkflowError {
 
 /// Use case: an admin of the project changes its workflow (E5-1): adds,
 /// renames, regroups, reorders or removes statuses, chooses the default done
-/// status or groups the statuses into the columns of the board (E5-5).
+/// status, groups the statuses into the columns of the board (E5-5) or
+/// chooses whether the board works by sprints (E5-3).
 /// Returns the workflow as it was saved.
 ///
 /// Removing a status has three steps (D42): it is saved as retiring, the
 /// issues module decides whether it can go, and it leaves the workflow or
 /// comes back. Removing a status that is already retiring resumes a removal
 /// left halfway with its mark.
-pub struct ConfigureWorkflow<'a, W, A, R, E, C, G> {
+pub struct ConfigureWorkflow<'a, W, A, R, S, E, C, G> {
     workflows: &'a W,
     access: &'a A,
     retirement: &'a R,
+    sprints: &'a S,
     events: &'a E,
     clock: &'a C,
     ids: &'a G,
 }
 
-impl<'a, W, A, R, E, C, G> ConfigureWorkflow<'a, W, A, R, E, C, G>
+impl<'a, W, A, R, S, E, C, G> ConfigureWorkflow<'a, W, A, R, S, E, C, G>
 where
     W: WorkflowRepository,
     A: ProjectAccess,
     R: StatusRetirement,
+    S: ActiveSprints,
     E: EventPublisher,
     C: Clock,
     G: IdGenerator,
@@ -119,6 +129,7 @@ where
         workflows: &'a W,
         access: &'a A,
         retirement: &'a R,
+        sprints: &'a S,
         events: &'a E,
         clock: &'a C,
         ids: &'a G,
@@ -127,6 +138,7 @@ where
             workflows,
             access,
             retirement,
+            sprints,
             events,
             clock,
             ids,
@@ -175,6 +187,18 @@ where
                 workflow.configure_columns(&columns, context)
             }
             WorkflowChange::SetDefaultDone { status } => workflow.set_default_done(status, context),
+            WorkflowChange::SetBoardMode { mode } => {
+                // Asking for the mode it has is answered by the workflow,
+                // whatever the sprints; nothing is saved until they allow it.
+                let changed = workflow.set_board_mode(mode, context);
+                if changed.is_ok()
+                    && mode == BoardMode::Kanban
+                    && self.sprints.any_active(project).await?
+                {
+                    return Err(ConfigureWorkflowError::SprintActive);
+                }
+                changed
+            }
         }?;
         self.save(&workflow, event).await?;
         Ok(workflow)

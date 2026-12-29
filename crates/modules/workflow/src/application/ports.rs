@@ -122,6 +122,18 @@ pub trait EventPublisher {
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
+/// Whether a project has any active sprint, which keeps its board by sprints
+/// (E5-3, D100). Sprints belong to the planning module, so this module asks
+/// it through this port; the composition root implements it with that
+/// module's query. A sprint that starts between the answer and the save is
+/// not undone: the continuous board shows its issues like the others.
+pub trait ActiveSprints {
+    fn any_active(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+}
+
 /// The decision of the issues module when asked to retire a status for a
 /// mark (D42). It decides once per mark: asking again with the same mark
 /// answers the same.

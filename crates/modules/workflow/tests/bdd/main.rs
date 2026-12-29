@@ -22,7 +22,7 @@ use ceiba_workflow::domain::{
 use ceiba_workflow::testing::InMemoryWorkflowRepository;
 use cucumber::World;
 use cucumber::tag::Ext as _;
-use support::{FakeIssues, FakeProjectAccess, FixedClock, RecordingEventPublisher};
+use support::{FakeIssues, FakeProjectAccess, FakeSprints, FixedClock, RecordingEventPublisher};
 
 /// State shared by the steps of one scenario. Cucumber builds a fresh one
 /// per scenario, so scenarios never leak state into each other.
@@ -31,6 +31,7 @@ pub struct WorkflowWorld {
     pub workflows: InMemoryWorkflowRepository,
     pub access: FakeProjectAccess,
     pub issues: FakeIssues,
+    pub sprints: FakeSprints,
     pub events: RecordingEventPublisher,
     pub clock: FixedClock,
     pub ids: UuidV7Generator<SystemClock>,
@@ -75,6 +76,7 @@ impl Default for WorkflowWorld {
         Self {
             issues: FakeIssues::new(clock.clone(), workflows.clone()),
             workflows,
+            sprints: FakeSprints::default(),
             access: FakeProjectAccess::default(),
             events: RecordingEventPublisher::default(),
             clock,
@@ -103,6 +105,7 @@ pub enum Rejection {
     Violation(WorkflowViolation),
     Changed,
     StatusHasIssues,
+    SprintActive,
     /// The storage failed: the reason is not something a person decides.
     Storage,
 }
@@ -141,6 +144,8 @@ impl Rejection {
             }
             "una columna se quedaría sin estados" => Self::Violation(V::EmptyColumn),
             "las columnas ya están así" => Self::Violation(V::SameColumns),
+            "el tablero ya funciona así" => Self::Violation(V::SameBoardMode),
+            "hay un sprint activo" => Self::SprintActive,
             "el límite está fuera de rango" => Self::Violation(V::ColumnLimitOutOfRange),
             "el grupo por hacer se quedaría sin estados" => {
                 Self::Violation(V::CategoryLeftEmpty(StatusCategory::ToDo))
@@ -176,6 +181,7 @@ impl From<ConfigureWorkflowError> for Rejection {
             ConfigureWorkflowError::Violation(violation) => Self::Violation(violation),
             ConfigureWorkflowError::Changed => Self::Changed,
             ConfigureWorkflowError::StatusHasIssues => Self::StatusHasIssues,
+            ConfigureWorkflowError::SprintActive => Self::SprintActive,
             ConfigureWorkflowError::Storage(_) => Self::Storage,
         }
     }

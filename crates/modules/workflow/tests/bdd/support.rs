@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use ceiba_kernel::{Clock, Id, Timestamp};
 use ceiba_workflow::application::ports::{
-    EventPublisher, ProjectAccess, ProjectPermission, Retirement, SaveOutcome, StatusRetirement,
-    StorageError, WorkflowAction, WorkflowRepository as _,
+    ActiveSprints, EventPublisher, ProjectAccess, ProjectPermission, Retirement, SaveOutcome,
+    StatusRetirement, StorageError, WorkflowAction, WorkflowRepository as _,
 };
 use ceiba_workflow::domain::{
     AccountId, Change, OrganizationId, ProjectId, RetirementMark, StatusId, WorkflowEvent,
@@ -30,6 +30,31 @@ impl EventPublisher for RecordingEventPublisher {
     async fn publish(&self, event: WorkflowEvent) -> Result<(), StorageError> {
         self.published.lock().unwrap().push(event);
         Ok(())
+    }
+}
+
+/// Answers what planning would about the active sprints of a project
+/// (E5-3), and records whether it was asked.
+#[derive(Debug, Default)]
+pub struct FakeSprints {
+    active: Mutex<HashSet<ProjectId>>,
+    asked: Mutex<Vec<ProjectId>>,
+}
+
+impl FakeSprints {
+    pub fn start(&self, project: ProjectId) {
+        self.active.lock().unwrap().insert(project);
+    }
+
+    pub fn asked(&self) -> Vec<ProjectId> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl ActiveSprints for FakeSprints {
+    async fn any_active(&self, project: ProjectId) -> Result<bool, StorageError> {
+        self.asked.lock().unwrap().push(project);
+        Ok(self.active.lock().unwrap().contains(&project))
     }
 }
 

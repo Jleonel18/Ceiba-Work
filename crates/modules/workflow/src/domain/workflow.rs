@@ -42,6 +42,8 @@ pub enum WorkflowViolation {
     ColumnLimitOutOfRange,
     /// The columns are already like that.
     SameColumns,
+    /// The board already works that way (E5-3, D100).
+    SameBoardMode,
     /// The status is being removed: it can be neither renamed, nor moved to
     /// another group, nor made the default done status (D42).
     StatusRetiring,
@@ -409,6 +411,27 @@ impl Workflow {
                     wip_limit: column.wip_limit,
                 })
                 .collect(),
+            account_id: change.actor,
+            occurred_at: now,
+        })
+    }
+
+    /// Makes the board work by sprints or continuously (E5-3, D100).
+    /// Whether an active sprint allows it is not the workflow's to know.
+    pub fn set_board_mode(
+        &mut self,
+        mode: BoardMode,
+        change: Change,
+    ) -> Result<WorkflowEvent, WorkflowViolation> {
+        if self.board_mode == mode {
+            return Err(WorkflowViolation::SameBoardMode);
+        }
+        self.board_mode = mode;
+        let now = self.touch(change.now);
+        Ok(WorkflowEvent::BoardModeChanged {
+            event_id: change.event_id,
+            project_id: self.project_id,
+            mode,
             account_id: change.actor,
             occurred_at: now,
         })
