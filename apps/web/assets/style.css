@@ -2567,6 +2567,72 @@ a.btn {
 }
 
 /* ---------- the backlog view (E6-4, D57) ---------- */
+/* the epics on the left, as the rail of the projects (D95) */
+.backlog-page {
+  display: flex;
+  align-items: flex-start;
+  gap: 32px;
+}
+.backlog-page .backlog {
+  flex: 1;
+  min-width: 0;
+}
+.epics {
+  flex: 0 0 240px;
+  min-width: 0;
+  padding-top: 6px;
+}
+.epics h2 {
+  margin-bottom: 12px;
+}
+.epics-toggle {
+  display: none;
+}
+.epic {
+  position: relative;
+}
+.epic .filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  /* the key is above, on its own button */
+  padding-top: 26px;
+}
+.epic-title {
+  overflow-wrap: anywhere;
+}
+.epic-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--rule);
+  overflow: hidden;
+}
+.epic-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.epic .epic-progress {
+  font-size: 12px;
+}
+.epic-open {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+.epic-open:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
 .backlog {
   display: grid;
   gap: 20px;
@@ -2729,6 +2795,46 @@ a.btn {
   /* four tabs fit on a phone */
   .board-page .ptabs a {
     margin-right: 12px;
+  }
+  .backlog-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  /* folded behind the epic chosen: a long list would push the rows away */
+  .epics {
+    padding-top: 0;
+  }
+  .epics h2,
+  .epics .filters {
+    display: none;
+  }
+  .epics.unfolded .filters {
+    display: grid;
+    margin-top: 8px;
+  }
+  .epics .filter {
+    min-height: 44px;
+  }
+  .epic .filter {
+    padding-top: 44px;
+  }
+  .epic-open {
+    top: 0;
+    min-width: 44px;
+    min-height: 44px;
+    text-align: left;
+  }
+  .epics-toggle {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    justify-content: space-between;
+  }
+  .epics-toggle span {
+    min-width: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
   }
   .backlog-head {
     padding: 14px 16px;

@@ -10,7 +10,9 @@
 // place sends nothing, that Escape puts the row back and that a plain click
 // opens the panel; that «Subir» and «Bajar» move a row one place, that the
 // button pressed from the keyboard keeps the focus while its row is drawn
-// again, and that the ends are `aria-disabled`; and on the phone, that the page never scrolls
+// again, and that the ends are `aria-disabled`; that the panel «Épicas»
+// (D95) shows the progress of the epic, leaves only its issues, opens it and
+// orders next to the rows seen; and on the phone, that it is folded, that the page never scrolls
 // sideways, the tabs fit, the buttons are at least 44 × 44 px, a real
 // finger (CDP touch input) that holds a row drags it, and a quick swipe
 // lifts nothing.
@@ -132,6 +134,12 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   }
   a = await call('POST', `${base}/issues`, { type: 'epic', title: 'Lanzamiento' });
   check(a.status === 201, `create the epic (${a.status})`);
+  issues[a.body.key] = a.body;
+  // PC-3 and PC-5 are of the epic, and nothing of it is done.
+  for (const key of ['PC-3', 'PC-5']) {
+    a = await call('PUT', `${base}/issues/${issues[key].issue_id}`, { revision: 1, title: issues[key].title, parent_id: issues['PC-6'].issue_id });
+    check(a.status === 200, `put ${key} in the epic (${a.status})`);
+  }
   const sprints = {};
   for (const name of ['PC Sprint 1', 'PC Sprint 2']) {
     a = await call('POST', `${base}/sprints`, { name, start_date: '2026-12-01', end_date: '2026-12-14' });
@@ -268,6 +276,42 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   check(/^Subir PC-1 /.test(afterUp || ''), `«Subir» of PC-1 keeps the focus (${afterUp})`);
   check(ranks.length === 6, `one rank per key press (${ranks.length - 4})`);
 
+  // The panel of the epics (D95).
+  const epic = page.locator(`.epic[data-epic="${issues['PC-6'].issue_id}"]`);
+  const every = page.locator('.epics .filter', { hasText: 'Todas' });
+  check((await epic.locator('.epic-progress').innerText()) === '0 de 2 terminadas', 'the epic says how far it is');
+  check((await every.getAttribute('aria-pressed')) === 'true', '«Todas» is chosen at first');
+  await epic.locator('.filter').click();
+  check(same(await keysOf(page, 'Backlog'), ['PC-3', 'PC-5']) && same(await keysOf(page, 'PC Sprint 1'), []), 'the epic leaves only its issues');
+  await page.screenshot({ path: `${OUT}/backlog-epic.png`, fullPage: true });
+  await mouseDrag(page, 'PC-5', top('PC-3'));
+  await settled(page);
+  check(ranks.length === 7 && ranks[6].before === issues['PC-3'].issue_id, `ordered next to the row seen (${JSON.stringify(ranks[6])})`);
+  await page.locator('.epics .filter', { hasText: 'Sin épica' }).click();
+  check(same(await keysOf(page, 'Backlog'), ['PC-4']), '«Sin épica» leaves the ones without');
+  await every.click();
+  check(same(await keysOf(page, 'Backlog'), ['PC-5', 'PC-3', 'PC-4']), '«Todas» brings them all back, in the new order');
+  await epic.locator('.epic-open').click();
+  await page.waitForSelector('dialog.issue-panel', { timeout: 5000 });
+  check((await page.locator('dialog.issue-panel').innerText()).includes('Lanzamiento'), 'the key opens the epic');
+  await page.keyboard.press('Escape');
+  await until(page, () => !document.querySelector('dialog.issue-panel'));
+  // One of the two gets done: the bar follows.
+  a = await call('PUT', `${base}/issues/${issues['PC-3'].issue_id}/status`, { from: statusId('Por hacer'), to: statusId('Hecho') });
+  check(a.status === 200, `finish PC-3 (${a.status})`);
+  await page.reload();
+  await page.waitForSelector('.epic');
+  check((await epic.locator('.epic-progress').innerText()) === '1 de 2 terminadas', 'the epic counts the one done');
+  const bar = await epic.locator('.epic-bar').evaluate((el) => el.firstElementChild.getBoundingClientRect().width / el.getBoundingClientRect().width);
+  check(Math.abs(bar - 0.5) < 0.02, `its bar is half full (${bar})`);
+  await page.screenshot({ path: `${OUT}/backlog-epics.png`, fullPage: true });
+  // PC-5 goes back to its place, for the phone.
+  await down('PC-5').click();
+  await settled(page);
+  await down('PC-5').click();
+  await settled(page);
+  check(same(await keysOf(page, 'Backlog'), ['PC-3', 'PC-4', 'PC-5']), 'the order is as before');
+
   // On a phone.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'es-ES' });
   await phone.request.post(`${BASE}/api/v1/sessions`, { data: { username: 'lucia.m', password: 'Clave-segura-1' } });
@@ -287,6 +331,16 @@ async function touchDrag(page, key, ty, { hold, swipe = false }) {
   const sizes = await small.$$eval('.backlog-order .btn', (buttons) => buttons.map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
   check(sizes.length > 0 && sizes.every(([w, h]) => w >= 44 && h >= 44), `phone: «Subir» and «Bajar» are at least 44 × 44 px (${JSON.stringify(sizes[0])})`);
   await small.screenshot({ path: `${OUT}/backlog-phone.png`, fullPage: true });
+  const toggle = small.locator('.epics-toggle');
+  check((await toggle.innerText()).trim() === 'Épicas: Todas' && !(await small.locator('.epics .filters').isVisible()), 'phone: the epics are folded behind the one chosen');
+  await toggle.click();
+  const epicSizes = await small.$$eval('.epics button', (buttons) => buttons.map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
+  check(epicSizes.every(([w, h]) => w >= 44 && h >= 44), `phone: the buttons of the epics are at least 44 × 44 px (${JSON.stringify(epicSizes)})`);
+  await small.screenshot({ path: `${OUT}/backlog-phone-epics.png`, fullPage: true });
+  await small.locator('.epic .filter').click();
+  check((await toggle.innerText()).trim() === 'Épicas: Lanzamiento' && !(await small.locator('.epics .filters').isVisible()), 'phone: choosing one folds them again');
+  await toggle.click();
+  await small.locator('.epics .filter', { hasText: 'Todas' }).click();
 
   // A quick swipe lifts nothing.
   let state = await touchDrag(small, 'PC-5', 0, { hold: 30, swipe: true });

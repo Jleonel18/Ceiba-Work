@@ -1056,6 +1056,15 @@ pub struct BacklogTexts {
     pub status_of: Around,
     pub row_role: &'static str,
     pub row_help: &'static str,
+    // The panel of the epics (D95).
+    pub epics: &'static str,
+    pub all_epics: &'static str,
+    pub without_epic: &'static str,
+    /// Around how many of its issues are done and how many it has.
+    pub epic_progress: (&'static str, &'static str, &'static str),
+    pub epic_empty: &'static str,
+    /// Around the key and the title of the epic.
+    pub open_epic: Around,
     pub sprints_failed: Notice,
     /// What a row dropped, or moved with «Subir» or «Bajar», answered.
     pub row_changed_meanwhile: Notice,
@@ -3029,6 +3038,12 @@ static SPANISH: Texts = Texts {
         status_of: ("Estado: ", ""),
         row_role: "fila arrastrable",
         row_help: "Para ordenar una fila con el teclado, usa sus botones «Subir» y «Bajar».",
+        epics: "Épicas",
+        all_epics: "Todas",
+        without_epic: "Sin épica",
+        epic_progress: ("", " de ", " terminadas"),
+        epic_empty: "Sin tareas",
+        open_epic: ("Abrir ", ""),
         sprints_failed: Notice {
             title: "No pudimos cargar los sprints.",
             detail: "Sin ellos no sabemos en qué sección va cada tarea.",
@@ -4596,6 +4611,12 @@ static ENGLISH: Texts = Texts {
         status_of: ("Status: ", ""),
         row_role: "draggable row",
         row_help: "To order a row with the keyboard, use its «Move up» and «Move down» buttons.",
+        epics: "Epics",
+        all_epics: "All",
+        without_epic: "No epic",
+        epic_progress: ("", " of ", " done"),
+        epic_empty: "No issues",
+        open_epic: ("Open ", ""),
         sprints_failed: Notice {
             title: "We could not load the sprints.",
             detail: "Without them we cannot tell which section each issue goes in.",

@@ -1115,7 +1115,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 ## D57 · Ordenar el backlog (E6-4, parte del MVP)
 
 - **Decisión (aprobada por el product owner, 2026-12-01):**
-  1. **Alcance.** Del MVP entra ordenar el backlog arrastrando (D23). Quedan fuera el panel de épicas con su avance (después del MVP), arrastrar una tarea de una sección a otra para planificarla (se sigue planificando con el selector «Sprint» del formulario, D55), la paginación y los filtros. E6-4 se queda «parcial».
+  1. **Alcance.** Del MVP entra ordenar el backlog arrastrando (D23). Quedan fuera el panel de épicas con su avance (después del MVP: llegó con D95), arrastrar una tarea de una sección a otra para planificarla (se sigue planificando con el selector «Sprint» del formulario, D55), la paginación y los filtros. E6-4 se queda «parcial».
      - **Descartado:** planificar arrastrando entre secciones en esta entrega: obligaría a guardar el sprint (con revisión, D55) y el rango en la misma petición.
   2. **Pestaña «Backlog».** El proyecto gana la pestaña «Backlog» (`/projects/{id}/backlog`), entre «Tablero» y «Sprints». Muestra, de arriba abajo, el sprint activo, los sprints planificados (en el orden de la lista, D52) y el backlog, que son las tareas sin sprint. Cada sección lista sus historias, tareas y errores que se ven, con clave, tipo, título y estado, por rango y después por número, y dice cuántas tiene. Las épicas (panel de épicas, después del MVP) y las subtareas (están donde está su padre, D55) no salen; las tareas de un sprint cerrado tampoco. Lee lo mismo que el tablero: el flujo, las tareas y los sprints.
   3. **El mismo orden del proyecto.** Ordenar el backlog cambia el `Rank` de la tarea, el mismo que ordena las columnas del tablero (D54): no hay un orden aparte.
@@ -1762,6 +1762,15 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **No afecta a los plugins:** la clave que los firma (D93) es propia y gratis, y sigue siendo obligatoria.
 - **Más adelante:** para Windows, solicitar la firma de [SignPath Foundation](https://signpath.org/), que firma gratis proyectos de código abierto; aparecería ella como quien publica. Para macOS no se encontró una vía gratis para una persona: el workflow está preparado para el día que haya una cuenta (D92).
 - **E13-6 sigue abierta,** porque pide instaladores firmados.
+
+## D95 · Las épicas del backlog, con su avance (E6-4)
+
+- **Decisión (2026-12-29):** la pestaña «Backlog» gana el panel «Épicas», que faltaba de E6-4 (D57). El cronograma (E7-3) ya dice cuánto lleva cada épica, pero no ayuda a ordenar lo que falta de una: aquí se elige una y las secciones se quedan solo con sus tareas.
+- **Qué lista:** las épicas por rango y después por número, con cuántas de sus hijas directas están hechas (la regla de `domain.es.md`, la misma del cronograma). Cuentan todas, también las de un sprint cerrado, que las secciones no enseñan. Una épica hecha y sin nada pendiente debajo no sale, salvo que sea la elegida. Sin épicas no hay panel.
+- **Elegir:** «Todas» (al entrar), una épica o «Sin épica». Es una forma de mirar, no un filtro guardado: vale mientras el proyecto está abierto, y no pide nada al servidor. Si la épica elegida deja de existir, vuelven todas. Crear una tarea que la elección escondería vuelve a «Todas», como hace el tablero con el sprint activo (D55).
+- **Ordenar no cambia:** la fila cae junto a la vecina que se ve, y el servidor la pone justo a su lado en la sección completa (D57). Las tareas escondidas conservan su orden.
+- **En el teléfono** el panel se pliega detrás de la épica elegida: una lista larga empujaría las filas fuera de la pantalla.
+- **Descartado:** escribir la épica en cada fila, que en un teléfono no cabe; arrastrar una tarea sobre una épica para cambiarle el padre, que ya se hace en el panel de la tarea o en bloque (E8-4).
 
 ## Sin decidir
 

@@ -1116,7 +1116,7 @@ Date of this round: November 10, 2026.
 ## D57 · Order the backlog (E6-4, MVP part)
 
 - **Decision (approved by the product owner, 2026-12-01):**
-  1. **Scope.** From the MVP, ordering the backlog by dragging is in (D23). Out of scope: the epics panel with its progress (after the MVP), dragging an issue from one section to another to plan it (planning is still done with the form's “Sprint” selector, D55), pagination and filters. E6-4 stays “partial”.
+  1. **Scope.** From the MVP, ordering the backlog by dragging is in (D23). Out of scope: the epics panel with its progress (after the MVP: it came with D95), dragging an issue from one section to another to plan it (planning is still done with the form's “Sprint” selector, D55), pagination and filters. E6-4 stays “partial”.
      - **Discarded:** planning by dragging between sections in this delivery: it would force saving the sprint (with revision, D55) and the rank in the same request.
   2. **“Backlog” tab.** The project gains the “Backlog” tab (`/projects/{id}/backlog`), between “Board” and “Sprints”. It shows, from top to bottom, the active sprint, the planned sprints (in the list order, D52) and the backlog, which is the issues without a sprint. Each section lists its visible stories, tasks and bugs, with key, type, title and status, by rank and then by number, and says how many it has. Epics (epics panel, after the MVP) and subtasks (they are where their parent is, D55) do not appear; nor do the issues of a closed sprint. It reads the same as the board: the workflow, the issues and the sprints.
   3. **The same project order.** Ordering the backlog changes the issue's `Rank`, the same one that orders the board's columns (D54): there is no separate order.
@@ -1763,6 +1763,15 @@ Date of this round: November 10, 2026.
 - **It does not affect the plugins:** the key that signs them (D93) is ours and free, and it is still required.
 - **Later:** for Windows, applying to [SignPath Foundation](https://signpath.org/), which signs open source projects for free; it would appear as the publisher. For macOS no free way was found for a person: the workflow is ready for the day there is an account (D92).
 - **E13-6 stays open,** because it asks for signed installers.
+
+## D95 · The epics of the backlog, with their progress (E6-4)
+
+- **Decision (2026-12-29):** the "Backlog" tab gains the "Epics" panel, which was missing from E6-4 (D57). The timeline (E7-3) already says how far each epic is, but it does not help to order what is left of one: here one is chosen and the sections keep only its issues.
+- **What it lists:** the epics by rank and then by number, with how many of their direct children are done (the rule of `domain.md`, the same one as the timeline). All of them count, also those of a closed sprint, which the sections do not show. An epic that is done with nothing left below it does not appear, unless it is the one chosen. Without epics there is no panel.
+- **Choosing:** "All" (at first), an epic or "No epic". It is a way of looking, not a saved filter: it lasts while the project is open, and it asks the server for nothing. If the epic chosen no longer exists, all of them come back. Creating an issue that the choice would hide goes back to "All", as the board does with the active sprint (D55).
+- **Ordering does not change:** the row lands next to the neighbour that is seen, and the server puts it right beside it in the whole section (D57). The hidden issues keep their order.
+- **On a phone** the panel folds behind the epic chosen: a long list would push the rows off the screen.
+- **Discarded:** writing the epic on every row, which does not fit on a phone; dragging an issue onto an epic to change its parent, which is already done in the panel of the issue or in bulk (E8-4).
 
 ## Undecided
 
