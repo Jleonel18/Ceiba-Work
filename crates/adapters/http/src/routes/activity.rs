@@ -4,7 +4,9 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::http::HeaderName;
 use ceiba_insights::application::ListProjectActivity;
-use ceiba_insights::domain::{Activity, Happening, IssueRef, IssueType, Role, StatusGroup};
+use ceiba_insights::domain::{
+    Activity, BoardMode, Happening, IssueRef, IssueType, Role, StatusGroup,
+};
 use serde::Serialize;
 
 use super::history::page_asked;
@@ -108,6 +110,9 @@ enum HappeningResponse {
     StatusRemoved {
         name: String,
     },
+    BoardModeChanged {
+        mode: &'static str,
+    },
     ProjectCreated,
     ProjectEdited,
     ProjectRulesChanged,
@@ -131,6 +136,14 @@ pub(super) fn issue_type(issue_type: IssueType) -> &'static str {
         IssueType::Task => "task",
         IssueType::Bug => "bug",
         IssueType::Subtask => "subtask",
+    }
+}
+
+/// As the API names the modes of the board.
+fn mode(mode: BoardMode) -> &'static str {
+    match mode {
+        BoardMode::Sprint => "sprint",
+        BoardMode::Kanban => "kanban",
     }
 }
 
@@ -208,6 +221,7 @@ impl From<Happening> for HappeningResponse {
                 group: group(to),
             },
             Happening::StatusRemoved { name } => Self::StatusRemoved { name },
+            Happening::BoardModeChanged { mode: to } => Self::BoardModeChanged { mode: mode(to) },
             Happening::ProjectCreated => Self::ProjectCreated,
             Happening::ProjectEdited => Self::ProjectEdited,
             Happening::ProjectRulesChanged => Self::ProjectRulesChanged,

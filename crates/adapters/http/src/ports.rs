@@ -18,7 +18,8 @@ use ceiba_mcp::application::ports::Core as McpCore;
 use ceiba_notifications::application::ports::{Core as NotificationsCore, NotificationRepository};
 use ceiba_planning::application::ports::{
     EventPublisher as PlanningEventPublisher, OpenIssues, ProjectAccess as PlanningAccess,
-    ProjectRules as PlanningRules, SprintRepository, VersionEventPublisher, VersionRepository,
+    ProjectRules as PlanningRules, SprintBoard, SprintRepository, VersionEventPublisher,
+    VersionRepository,
 };
 use ceiba_plugins::application::ports::{
     PluginAccess, PluginChoiceRepository, PluginPrograms, ProjectPluginAccess,
@@ -32,7 +33,8 @@ use ceiba_search::application::ports::{
     SearchableIssues,
 };
 use ceiba_workflow::application::ports::{
-    EventPublisher as WorkflowEventPublisher, ProjectAccess, StatusRetirement, WorkflowRepository,
+    ActiveSprints, EventPublisher as WorkflowEventPublisher, ProjectAccess, StatusRetirement,
+    WorkflowRepository,
 };
 
 /// The implementations of the identity ports the adapter calls the use
@@ -121,11 +123,15 @@ pub trait WorkflowPorts: ProjectPorts {
     type WorkflowAccess: ProjectAccess + Send + Sync;
     type StatusRetirement: StatusRetirement + Send + Sync;
     type WorkflowEvents: WorkflowEventPublisher + Send + Sync;
+    /// Whether a project has an active sprint, asked before its board is
+    /// made continuous (E5-3, D100).
+    type ActiveSprints: ActiveSprints + Send + Sync;
 
     fn workflows(&self) -> &Self::Workflows;
     fn workflow_access(&self) -> &Self::WorkflowAccess;
     fn status_retirement(&self) -> &Self::StatusRetirement;
     fn workflow_events(&self) -> &Self::WorkflowEvents;
+    fn active_sprints(&self) -> &Self::ActiveSprints;
 }
 
 /// The implementations of the ports of the issues module (D43), on top of
@@ -169,6 +175,8 @@ pub trait PlanningPorts: IssuePorts {
     type PlanningRules: PlanningRules + Send + Sync;
     /// Whether a version has open issues, for one of those rules.
     type OpenIssues: OpenIssues + Send + Sync;
+    /// Whether the board takes sprints, before one starts (E5-3, D100).
+    type SprintBoard: SprintBoard + Send + Sync;
     /// Wakes the subscribers of the log, such as the reaction of issues to
     /// a closed sprint (E6-3, D56).
     type PlanningEvents: PlanningEventPublisher + Send + Sync;
@@ -180,6 +188,7 @@ pub trait PlanningPorts: IssuePorts {
     fn planning_access(&self) -> &Self::PlanningAccess;
     fn planning_rules(&self) -> &Self::PlanningRules;
     fn open_issues(&self) -> &Self::OpenIssues;
+    fn sprint_board(&self) -> &Self::SprintBoard;
     fn planning_events(&self) -> &Self::PlanningEvents;
     fn version_events(&self) -> &Self::VersionEvents;
 }

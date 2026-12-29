@@ -227,12 +227,13 @@ fn not_added(error: ConfigureWorkflowError) -> Result<RowProblem, StorageError> 
             | WorkflowViolation::ColumnLimitOutOfRange
             | WorkflowViolation::SameColumns
             | WorkflowViolation::StatusRetiring
-            | WorkflowViolation::NotRetiring => RowProblem::Refused,
+            | WorkflowViolation::NotRetiring
+            | WorkflowViolation::SameBoardMode => RowProblem::Refused,
         },
         ConfigureWorkflowError::Changed => RowProblem::ChangedMeanwhile,
-        ConfigureWorkflowError::NotPrepared | ConfigureWorkflowError::StatusHasIssues => {
-            RowProblem::Refused
-        }
+        ConfigureWorkflowError::NotPrepared
+        | ConfigureWorkflowError::StatusHasIssues
+        | ConfigureWorkflowError::SprintActive => RowProblem::Refused,
         ConfigureWorkflowError::Storage(error) => return Err(failed(error.message)),
     })
 }
@@ -618,6 +619,7 @@ where
             &self.workflows,
             &self.workflow_access,
             &self.retirement,
+            &self.issue_sprints,
             &self.workflow_events,
             &self.clock,
             &self.ids,

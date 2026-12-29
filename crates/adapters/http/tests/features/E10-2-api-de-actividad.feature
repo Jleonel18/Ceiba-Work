@@ -40,6 +40,7 @@ Característica: Actividad del proyecto por HTTP
       | issue_moved           | issue_id, issue_number, from, to                    |
       | issue_changed         | issue_id, issue_number, field, old_value, new_value |
       | issue_created         | issue_id, issue_number, issue_type, title           |
+      | board_mode_changed    | mode                                                |
       | status_removed        | name                                                |
       | status_regrouped      | name, group                                         |
       | status_renamed        | from, to                                            |
@@ -53,6 +54,7 @@ Característica: Actividad del proyecto por HTTP
     Y cada entrada lleva event_id, actor_id y occurred_at en RFC 3339 y UTC
     Y la entrada de actividad "issue_created" trae "issue_type" con "bug"
     Y la entrada de actividad "status_regrouped" trae "group" con "in_progress"
+    Y la entrada de actividad "board_mode_changed" trae "mode" con "kanban"
     Y la entrada de actividad "member_added" trae "role" con "read_only"
 
   Escenario: La actividad se lee por páginas
@@ -61,7 +63,7 @@ Característica: Actividad del proyecto por HTTP
     Y la respuesta trae 20 entradas de actividad y una página más
     Cuando "luis" pide la siguiente página de la actividad del proyecto "APP" de 20 en 20
     Entonces el servidor responde 200
-    Y la respuesta trae 4 entradas de actividad y ninguna página más
+    Y la respuesta trae 5 entradas de actividad y ninguna página más
 
   Esquema del escenario: Una página de actividad mal pedida es malformed_request
     Cuando "sara" consulta la actividad del proyecto "APP" con la consulta "<consulta>"

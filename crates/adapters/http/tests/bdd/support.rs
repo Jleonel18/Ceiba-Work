@@ -33,7 +33,7 @@ use ceiba_integration::{
     PlanningVersions, ProjectImportTarget, ProjectSearchableIssues, ProjectsInsightsAccess,
     ProjectsIssueAccess, ProjectsPlanningAccess, ProjectsPluginAccess, ProjectsSearchAccess,
     ProjectsWorkflowAccess, RulesOfProjects, SprintClosedReaction, VersionReleasedReaction,
-    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowStatuses,
+    WorkflowDoneStatuses, WorkflowInitialStatus, WorkflowSprintBoard, WorkflowStatuses,
 };
 use ceiba_issues::application::ports::{
     EventPublisher as IssueEventPublisher, StorageError as IssueStorageError,
@@ -294,6 +294,7 @@ pub type TestIssueVersions = PlanningVersions<InMemoryVersionRepository>;
 
 /// The rules of the projects (D86), and what planning asks for one of them.
 pub type TestRules = RulesOfProjects<InMemoryProjectRepository>;
+pub type TestSprintBoard = WorkflowSprintBoard<InMemoryWorkflowRepository>;
 pub type TestOpenIssues = OpenIssuesOfVersions<InMemoryIssueRepository, InMemoryWorkflowRepository>;
 
 /// Delivers a closed sprint, or a released version (D84), to its reaction of
@@ -600,6 +601,7 @@ pub struct TestPorts {
     pub issue_versions: TestIssueVersions,
     pub rules: TestRules,
     pub open_issues: TestOpenIssues,
+    pub sprint_board: TestSprintBoard,
     pub planning_events: DeliverAtOnce,
     pub issue_events: NotifyAtOnce,
     pub notifications: InMemoryNotificationRepository,
@@ -664,6 +666,7 @@ impl TestPorts {
         let issue_versions = PlanningVersions::new(versions.clone());
         let rules = RulesOfProjects::new(projects.clone());
         let open_issues = OpenIssuesOfVersions::new(issues.clone(), workflows.clone());
+        let sprint_board = WorkflowSprintBoard::new(workflows.clone());
         let planning_events = DeliverAtOnce {
             reaction: SprintClosedReaction::new(
                 issues.clone(),
@@ -804,6 +807,7 @@ impl TestPorts {
             issue_versions,
             rules,
             open_issues,
+            sprint_board,
             planning_events,
             issue_events,
             notifications_core,
@@ -930,6 +934,7 @@ impl WorkflowPorts for TestPorts {
     type WorkflowAccess = TestWorkflowAccess;
     type StatusRetirement = TestStatusRetirement;
     type WorkflowEvents = RecordingWorkflowEvents;
+    type ActiveSprints = TestIssueSprints;
 
     fn workflows(&self) -> &Self::Workflows {
         &self.workflows
@@ -942,6 +947,9 @@ impl WorkflowPorts for TestPorts {
     }
     fn workflow_events(&self) -> &Self::WorkflowEvents {
         &self.workflow_events
+    }
+    fn active_sprints(&self) -> &Self::ActiveSprints {
+        &self.issue_sprints
     }
 }
 
@@ -987,6 +995,7 @@ impl PlanningPorts for TestPorts {
     type PlanningAccess = TestPlanningAccess;
     type PlanningRules = TestRules;
     type OpenIssues = TestOpenIssues;
+    type SprintBoard = TestSprintBoard;
     type PlanningEvents = DeliverAtOnce;
     type VersionEvents = DeliverAtOnce;
 
@@ -1004,6 +1013,9 @@ impl PlanningPorts for TestPorts {
     }
     fn open_issues(&self) -> &Self::OpenIssues {
         &self.open_issues
+    }
+    fn sprint_board(&self) -> &Self::SprintBoard {
+        &self.sprint_board
     }
     fn planning_events(&self) -> &Self::PlanningEvents {
         &self.planning_events

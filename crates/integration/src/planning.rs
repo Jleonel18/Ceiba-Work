@@ -16,10 +16,10 @@ use ceiba_issues::domain::{
 };
 use ceiba_kernel::{EventHandler, HandlerError, IdGenerator, Subscription};
 use ceiba_planning::application::ports::{
-    PlanningAction, ProjectAccess, ProjectPermission, SprintRepository, StorageError,
+    PlanningAction, ProjectAccess, ProjectPermission, SprintBoard, SprintRepository, StorageError,
     VersionRepository,
 };
-use ceiba_planning::application::{FindSprint, FindVersion};
+use ceiba_planning::application::{FindSprint, FindVersion, HasActiveSprint};
 use ceiba_planning::domain::{
     AccountId, OrganizationId, ProjectId, SprintEvent, SprintId, SprintState, VersionEvent,
     VersionId,
@@ -30,9 +30,11 @@ use ceiba_projects::domain::{
     AccountId as ProjectsAccountId, OrganizationId as ProjectsOrganizationId, ProjectAction,
     ProjectId as ProjectsProjectId,
 };
-use ceiba_workflow::application::FindDoneStatuses;
-use ceiba_workflow::application::ports::WorkflowRepository;
-use ceiba_workflow::domain::ProjectId as WorkflowProjectId;
+use ceiba_workflow::application::ports::{
+    ActiveSprints, StorageError as WorkflowStorageError, WorkflowRepository,
+};
+use ceiba_workflow::application::{FindBoardMode, FindDoneStatuses};
+use ceiba_workflow::domain::{BoardMode, ProjectId as WorkflowProjectId};
 
 /// Planning's [`ProjectAccess`] over projects' `CheckProjectPermission`.
 #[derive(Debug, Clone)]
@@ -121,6 +123,50 @@ where
             Some(SprintState::Closed) => SprintInPlanning::Closed,
             Some(SprintState::Planned | SprintState::Active) => SprintInPlanning::Open,
         })
+    }
+}
+
+/// Workflow's [`ActiveSprints`] over planning's `HasActiveSprint` (E5-3,
+/// D100), on the same bridge that issues asks about a sprint.
+impl<S> ActiveSprints for PlanningSprints<S>
+where
+    S: SprintRepository + Sync,
+{
+    async fn any_active(&self, project: WorkflowProjectId) -> Result<bool, WorkflowStorageError> {
+        HasActiveSprint::new(&self.sprints)
+            .execute(ProjectId::new(project.as_id()))
+            .await
+            .map_err(|error| WorkflowStorageError {
+                message: error.message,
+            })
+    }
+}
+
+/// Planning's [`SprintBoard`] over workflow's `FindBoardMode` (E5-3, D100):
+/// a project whose workflow is not prepared yet takes sprints.
+#[derive(Debug, Clone)]
+pub struct WorkflowSprintBoard<W> {
+    workflows: W,
+}
+
+impl<W> WorkflowSprintBoard<W> {
+    pub fn new(workflows: W) -> Self {
+        Self { workflows }
+    }
+}
+
+impl<W> SprintBoard for WorkflowSprintBoard<W>
+where
+    W: WorkflowRepository + Sync,
+{
+    async fn takes_sprints(&self, project: ProjectId) -> Result<bool, StorageError> {
+        let mode = FindBoardMode::new(&self.workflows)
+            .execute(WorkflowProjectId::new(project.as_id()))
+            .await
+            .map_err(|error| StorageError {
+                message: error.message,
+            })?;
+        Ok(mode != Some(BoardMode::Kanban))
     }
 }
 

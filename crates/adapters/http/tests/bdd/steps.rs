@@ -2331,6 +2331,24 @@ async fn reorders_statuses(world: &mut HttpWorld, username: String, key: String,
     world.last = Some(send_from(world, &username, call).await);
 }
 
+// The mode of the board (E5-3, D100).
+
+#[when(regex = r#"^"([^"]+)" elige en el proyecto "([^"]+)" el tablero con el cuerpo (.+)$"#)]
+async fn chooses_board_mode(world: &mut HttpWorld, username: String, key: String, body: String) {
+    let call = Call {
+        body: Some(serde_json::from_str(&body).unwrap()),
+        ..Call::new(Method::PUT, format!("{}/mode", workflow_path(world, &key)))
+    };
+    world.last = Some(send_from(world, &username, call).await);
+}
+
+#[given(regex = r#"^que "([^"]+)" eligió en el proyecto "([^"]+)" el tablero con el cuerpo (.+)$"#)]
+async fn chose_board_mode(world: &mut HttpWorld, username: String, key: String, body: String) {
+    chooses_board_mode(world, username, key, body).await;
+    let answer = world.last.as_ref().expect("an answer");
+    assert_eq!(answer.status, 200, "{}", answer.text);
+}
+
 #[given(regex = r#"^que "([^"]+)" configuró así las columnas del proyecto "([^"]+)":$"#)]
 #[when(regex = r#"^"([^"]+)" configura así las columnas del proyecto "([^"]+)":$"#)]
 async fn configures_columns(world: &mut HttpWorld, username: String, key: String, step: &Step) {

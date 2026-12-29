@@ -26,6 +26,9 @@
 //!   project with projects' `CheckProjectPermission` (D52), and
 //!   [`PlanningSprints`] what a sprint is before an issue goes to it, with
 //!   planning's `FindSprint` (D55).
+//! - [`PlanningSprints`] also tells workflow whether a sprint is active, and
+//!   [`WorkflowSprintBoard`] tells planning whether the board takes sprints
+//!   (E5-3, D100).
 //! - [`PlanningVersions`] and [`VersionReleasedReaction`], the subscriber
 //!   [`VERSION_RELEASED`], do the same with the versions (E7-1, D84).
 //! - [`SprintClosedReaction`] is the subscriber [`SPRINT_CLOSED`]: it moves
@@ -74,7 +77,7 @@ pub use mcp::McpCore;
 pub use notifications::{ISSUE_NOTIFICATIONS, IssueNotificationsReaction, NotificationsCore};
 pub use planning::{
     PlanningSprints, PlanningVersions, ProjectsPlanningAccess, SPRINT_CLOSED, SprintClosedReaction,
-    VERSION_RELEASED, VersionReleasedReaction, WorkflowDoneStatuses,
+    VERSION_RELEASED, VersionReleasedReaction, WorkflowDoneStatuses, WorkflowSprintBoard,
 };
 pub use plugins::ProjectsPluginAccess;
 pub use rules::{OpenIssuesOfVersions, RulesOfProjects};

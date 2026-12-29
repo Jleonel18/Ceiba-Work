@@ -598,6 +598,11 @@ pub(crate) fn status_not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "status_not_found")
 }
 
+/// A mode the board does not have: only `sprint` and `kanban` (E5-3).
+pub(crate) fn unknown_board_mode() -> ApiError {
+    unprocessable("unknown_board_mode")
+}
+
 /// A group the workflow does not have: only `to_do`, `in_progress` and
 /// `done`.
 pub(crate) fn unknown_status_category() -> ApiError {
@@ -639,6 +644,7 @@ impl From<WorkflowViolation> for ApiError {
             WorkflowViolation::EmptyColumn => unprocessable("column_without_statuses"),
             WorkflowViolation::ColumnLimitOutOfRange => unprocessable("column_limit_out_of_range"),
             WorkflowViolation::SameColumns => conflict("columns_unchanged"),
+            WorkflowViolation::SameBoardMode => conflict("board_mode_unchanged"),
             // Neither renamed, nor regrouped, nor the default done while
             // it is being removed (D42).
             WorkflowViolation::StatusRetiring => conflict("status_retiring"),
@@ -669,6 +675,7 @@ impl From<ConfigureWorkflowError> for ApiError {
             ConfigureWorkflowError::Changed => changed_meanwhile(),
             // Move its issues first (E4-3, D40, D42).
             ConfigureWorkflowError::StatusHasIssues => conflict("status_has_issues"),
+            ConfigureWorkflowError::SprintActive => conflict("sprint_active"),
             ConfigureWorkflowError::Storage(error) => error.into(),
         }
     }
@@ -738,6 +745,7 @@ impl From<StartSprintError> for ApiError {
             StartSprintError::Violation(violation) => violation.into(),
             StartSprintError::ChangedMeanwhile => changed_meanwhile(),
             StartSprintError::AnotherSprintActive => conflict("another_sprint_active"),
+            StartSprintError::BoardWithoutSprints => conflict("board_without_sprints"),
             StartSprintError::Storage(error) => error.into(),
         }
     }

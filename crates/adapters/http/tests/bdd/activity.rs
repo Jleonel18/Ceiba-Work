@@ -2,7 +2,8 @@
 
 use axum::http::Method;
 use ceiba_insights::domain::{
-    AccountId, Activity, Happening, IssueId, IssueRef, IssueType, ProjectId, Role, StatusGroup,
+    AccountId, Activity, BoardMode, Happening, IssueId, IssueRef, IssueType, ProjectId, Role,
+    StatusGroup,
 };
 use ceiba_kernel::{Id, Timestamp};
 use cucumber::gherkin::Step;
@@ -50,6 +51,9 @@ fn one_of_each(person: AccountId) -> Vec<Happening> {
         },
         Happening::StatusRemoved {
             name: text("Revisión"),
+        },
+        Happening::BoardModeChanged {
+            mode: BoardMode::Kanban,
         },
         Happening::IssueCreated {
             issue: first,

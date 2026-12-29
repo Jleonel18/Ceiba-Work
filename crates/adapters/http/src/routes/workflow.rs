@@ -106,6 +106,7 @@ async fn change<P: WorkflowPorts>(
         ports.workflows(),
         ports.workflow_access(),
         ports.status_retirement(),
+        ports.active_sprints(),
         ports.workflow_events(),
         ports.clock(),
         ports.ids(),
@@ -270,6 +271,26 @@ pub(crate) async fn configure_columns<P: WorkflowPorts>(
         columns: layout(request.columns)?,
     };
     change(&state, &actor, &organization, &project, configured).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ModeRequest {
+    /// Read as text so that an unknown one is `unknown_board_mode` (422),
+    /// not a malformed body.
+    mode: String,
+}
+
+/// `PUT /organizations/{org}/projects/{project}/workflow/mode` (E5-3): by
+/// sprints or continuous.
+pub(crate) async fn set_board_mode<P: WorkflowPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+    PathParams((organization, project)): PathParams<(String, String)>,
+    JsonBody(request): JsonBody<ModeRequest>,
+) -> Result<Answer, ApiError> {
+    let mode = wire::parse_board_mode(&request.mode)?;
+    let chosen = WorkflowChange::SetBoardMode { mode };
+    change(&state, &actor, &organization, &project, chosen).await
 }
 
 #[derive(Deserialize)]
