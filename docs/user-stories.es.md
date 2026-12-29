@@ -55,6 +55,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S20 · El tablero de cada equipo**: E5-5 (hecha, D98): varios estados en una columna, con nombre propio. Y E5-2 (hecha, D99): un límite de tareas por columna, que se marca al pasarse. Y E5-3 (hecha, D100): tablero por sprints o continuo.
 
+**S21 · Quién administra la organización**: E18-4 (hecha, D101): el owner y los admins nombran y quitan admins.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -189,7 +191,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E18-1 | —      | Como **usuario**, quiero crear mi propia organización y quedar como su owner.                                                                                                                                                                                                  |       |
 | E18-2 | —      | Como **usuario**, quiero unirme a otra organización con su código del equipo y entrar en ella como miembro.                                                                                                                                                                    |       |
 | E18-3 | —      | Como **usuario** que pertenece a varias organizaciones, quiero cambiar de una a otra.                                                                                                                                                                                          |       |
-| E18-4 | —      | Como **owner o admin de la organización**, quiero nombrar y quitar admins.                                                                                                                                                                                                     |       |
+| E18-4 | S21    | Como **owner o admin de la organización**, quiero nombrar y quitar admins.                                                                                                                                                                                                     | ✅    |
 | E18-5 | —      | Como **owner**, quiero transferir la propiedad de la organización a otro miembro activo, que debe aceptarla; hasta entonces sigo siendo owner, y después quedo como admin. Hay una transferencia a la vez, vence a los 7 días, puedo cancelarla y el destino puede rechazarla. |       |
 | E18-6 | —      | Como **owner**, quiero eliminar mi organización.                                                                                                                                                                                                                               |       |
 | E18-7 | —      | Como **quien opera el servidor**, quiero activar el registro abierto, para que cualquiera pueda crear su cuenta y su organización.                                                                                                                                             |       |

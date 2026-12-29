@@ -55,6 +55,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S20 · The board of each team**: E5-5 (done, D98): several statuses in one column, with its own name. And E5-2 (done, D99): a limit of issues per column, marked when it is exceeded. And E5-3 (done, D100): a sprint board or a continuous one.
 
+**S21 · Who runs the organization**: E18-4 (done, D101): the owner and the admins appoint and remove admins.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -189,7 +191,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E18-1 | —      | As a **user**, I want to create my own organization and become its owner.                                                                                                                                                                                                                    |      |
 | E18-2 | —      | As a **user**, I want to join another organization with its team code and enter it as a member.                                                                                                                                                                                              |      |
 | E18-3 | —      | As a **user** who belongs to several organizations, I want to switch from one to another.                                                                                                                                                                                                    |      |
-| E18-4 | —      | As the **organization's owner or an admin**, I want to appoint and remove admins.                                                                                                                                                                                                            |      |
+| E18-4 | S21    | As the **organization's owner or an admin**, I want to appoint and remove admins.                                                                                                                                                                                                            | ✅    |
 | E18-5 | —      | As the **owner**, I want to transfer ownership of the organization to another active member, who must accept it; until then I remain the owner, and afterwards I become an admin. There is one transfer at a time, it expires after 7 days, I can cancel it and the recipient can reject it. |      |
 | E18-6 | —      | As the **owner**, I want to delete my organization.                                                                                                                                                                                                                                          |      |
 | E18-7 | —      | As **whoever runs the server**, I want to enable open sign-up, so that anyone can create their account and their organization.                                                                                                                                                               |      |

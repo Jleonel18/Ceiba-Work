@@ -266,7 +266,7 @@ pub trait OrganizationRepository {
     /// other's member (two Admins expelling each other), exactly one gets
     /// [`SaveMemberOutcome::Saved`]; neither waits for the other forever. A
     /// membership of another organization is an error. `None` is only for
-    /// a change that no member makes (none exists yet outside tests).
+    /// a change that no member makes (no use case has one; tests do).
     ///
     /// An organization has exactly one Owner (E3-3): a save that would make
     /// a second one, or that gives the Owner another role and so would leave

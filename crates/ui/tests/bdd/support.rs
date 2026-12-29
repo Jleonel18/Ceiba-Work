@@ -64,6 +64,7 @@ pub enum Call {
     RegenerateTeamCode,
     IssueResetCode,
     Expel,
+    ChangeOrganizationRole,
     Readmit,
     ListProjects,
     OpenProject,
@@ -1358,6 +1359,39 @@ impl Gateway for FakeServer {
             account.organizations.insert(name, false)
         });
         Ok(())
+    }
+
+    async fn change_organization_role(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+        role: OrganizationRole,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::ChangeOrganizationRole)?;
+        if self.local.get() {
+            return Err(Self::code("not_found"));
+        }
+        let name = self.managing(organization)?;
+        let (current, expelled) = self
+            .accounts
+            .borrow()
+            .get(username)
+            .and_then(|account| Some((account.role, *account.organizations.get(&name)?)))
+            .ok_or_else(|| Self::code("account_not_found"))?;
+        if role == OrganizationRole::Owner {
+            return Err(Self::code("owner_by_transfer"));
+        }
+        if current == OrganizationRole::Owner {
+            return Err(Self::code("target_is_owner"));
+        }
+        if expelled {
+            return Err(Self::code("member_expelled"));
+        }
+        if current == role {
+            return Err(Self::code("same_organization_role"));
+        }
+        self.with_account(username, |account| account.role = role);
+        self.answer(Call::ChangeOrganizationRole)
     }
 
     async fn list_projects(
@@ -3752,6 +3786,8 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         "internal" | GatewayError::UNREADABLE => 500,
         "changed_meanwhile"
         | "already_expelled"
+        | "member_expelled"
+        | "owner_deactivated"
         | "not_expelled"
         | "last_project_admin"
         | "workflow_not_prepared"

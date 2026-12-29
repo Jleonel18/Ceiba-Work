@@ -100,6 +100,12 @@ pub struct UiWorld {
     /// «Que las descargas tardan»: the answer of a download waits in
     /// `held_answers` (E11-5).
     pub slow_downloads: bool,
+    /// «El servidor tarda en responder la lectura de los miembros»: those
+    /// reads wait in `held`.
+    pub slow_member_reads: bool,
+    /// «El código del equipo tarda en llegar»: it is read when asked, and
+    /// its answer waits in `held_answers`.
+    pub slow_team_code: bool,
     /// Holds the successful answer of the next watch or unwatch (E4-7).
     pub slow_watch_answers: bool,
     pub held_answers: VecDeque<Msg>,
@@ -146,6 +152,8 @@ impl Default for UiWorld {
             slow_imports: false,
             slow_downloads: false,
             downloads: Vec::new(),
+            slow_member_reads: false,
+            slow_team_code: false,
             slow_watch_answers: false,
             held_answers: VecDeque::new(),
             finishing: None,
@@ -215,6 +223,7 @@ impl UiWorld {
                     | Command::CreateProject(..)
                     | Command::JoinProject(..)
                     | Command::LogOut(..)
+                    | Command::ChangeOrganizationRole(..)
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
                     | Command::SaveEmails { .. }
@@ -246,7 +255,12 @@ impl UiWorld {
             let look = matches!(command, Command::PreviewImport(..));
             let import = matches!(command, Command::ImportIssues(..));
             let reads = matches!(command, Command::LoadWorkflow(..));
-            if (self.slow && changes) || (self.slow_reads && reads) {
+            let member_read = matches!(command, Command::LoadMembers(..));
+            let team_code_read = matches!(command, Command::LoadTeamCode(..));
+            if (self.slow && changes)
+                || (self.slow_reads && reads)
+                || (self.slow_member_reads && member_read)
+            {
                 self.held.push_back(command);
                 continue;
             }
@@ -271,6 +285,7 @@ impl UiWorld {
                     || (self.slow_workflow_answers && workflow_read)
                     || (self.slow_move_answers && issue_move)
                     || watch_answer
+                    || (self.slow_team_code && team_code_read)
                     || slow_history_answer
                     || (self.slow_searches && search)
                     || (self.slow_bulk_answers && bulk)
@@ -311,6 +326,8 @@ impl UiWorld {
         self.slow_move_answers = false;
         self.slow_issue_history = false;
         self.slow_watch_answers = false;
+        self.slow_member_reads = false;
+        self.slow_team_code = false;
         self.slow_searches = false;
         self.slow_bulk_answers = false;
         self.slow_exports = false;

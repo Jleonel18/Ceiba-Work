@@ -137,6 +137,14 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::Readmit(ticket, organization, username) => {
             Msg::Readmitted(ticket, gateway.readmit(&organization, &username).await)
         }
+        Command::ChangeOrganizationRole(ticket, organization, username, role) => {
+            Msg::OrganizationRoleChanged(
+                ticket,
+                gateway
+                    .change_organization_role(&organization, &username, role)
+                    .await,
+            )
+        }
         Command::Copy(target, text) => {
             let copied = clipboard.copy(&text).await;
             Msg::Copied(target, text, copied)

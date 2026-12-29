@@ -590,6 +590,34 @@ pub struct Texts {
     pub expel_help: Around,
     pub expel_lead: &'static str,
     pub expel: &'static str,
+    // Appointing and removing admins (E18-4): the options of a row's menu,
+    // which are also the main button of each dialog.
+    pub make_admin: &'static str,
+    pub remove_admin: &'static str,
+    pub step_down: &'static str,
+    /// Before the person.
+    pub make_admin_title: &'static str,
+    /// Around the name of the organization, for an admin.
+    pub make_admin_lead: Around,
+    /// The same for the owner, whom no admin can remove.
+    pub make_admin_lead_owner: Around,
+    /// Around the person.
+    pub remove_admin_title: Around,
+    /// Around the name of the organization.
+    pub remove_admin_lead: Around,
+    /// Around the name of the organization.
+    pub step_down_lead: Around,
+    /// Around the person.
+    pub now_admin: Around,
+    /// Around the person.
+    pub no_longer_admin: Around,
+    pub you_are_no_longer_admin: &'static str,
+    pub owner_deactivated: Notice,
+    /// The title around the person, and the detail, of each refusal.
+    pub account_deactivated: (Around, &'static str),
+    pub member_expelled: (Around, &'static str),
+    pub target_is_owner: (Around, &'static str),
+    pub account_not_found: (Around, &'static str),
     /// Around the person and then the organization.
     pub readmitted: (&'static str, &'static str, &'static str),
     pub readmitted_detail: &'static str,
@@ -2324,6 +2352,47 @@ static SPANISH: Texts = Texts {
     ),
     expel_lead: "Su historial se conserva y puedes readmitirlo cuando quieras desde «Expulsados».",
     expel: "Expulsar",
+    make_admin: "Nombrar admin",
+    remove_admin: "Quitar como admin",
+    step_down: "Dejar de ser admin",
+    make_admin_title: "Nombrar admin a ",
+    make_admin_lead: (
+        "Podrá ver y cambiar el código del equipo, dar códigos de un solo uso, expulsar a otras personas, nombrar y quitar admins (también a ti) y configurar la IA y los plugins de ",
+        ".",
+    ),
+    make_admin_lead_owner: (
+        "Podrá ver y cambiar el código del equipo, dar códigos de un solo uso, expulsar a otras personas, nombrar y quitar admins y configurar la IA y los plugins de ",
+        ".",
+    ),
+    remove_admin_title: ("Quitar a ", " como admin"),
+    remove_admin_lead: (
+        "Seguirá en ",
+        " y en sus proyectos, con el papel que tiene en cada uno. Si conserva el código del equipo, podrá seguir compartiéndolo: puedes cambiarlo desde esta página.",
+    ),
+    step_down_lead: (
+        "Seguirás en ",
+        " y en tus proyectos, pero no podrás deshacer este cambio: solo el owner u otro admin podrá volver a nombrarte.",
+    ),
+    now_admin: ("", " ya es admin."),
+    no_longer_admin: ("", " ya no es admin."),
+    you_are_no_longer_admin: "Ya no eres admin.",
+    owner_deactivated: Notice {
+        title: "Por ahora no puedes dejar de ser admin.",
+        detail: "La cuenta del owner está desactivada y nadie más podría quedar al cargo.",
+    },
+    account_deactivated: (
+        ("La cuenta de ", " está desactivada."),
+        "No se puede nombrar admin a una cuenta desactivada.",
+    ),
+    member_expelled: (
+        ("", " ya no está en la organización."),
+        "Para cambiar su papel, primero hay que readmitir a esta persona.",
+    ),
+    target_is_owner: (
+        ("", " es owner."),
+        "El papel del owner solo cambia al transferir la propiedad.",
+    ),
+    account_not_found: (("No encontramos a ", "."), "Volvimos a cargar la lista."),
     readmitted: ("", " vuelve a ser miembro de ", "."),
     readmitted_detail: "Entra con su cuenta de siempre. Los admins de cada proyecto deciden si vuelve a sus proyectos.",
     reset_code_title: "Código de un solo uso para ",
@@ -4037,6 +4106,47 @@ static ENGLISH: Texts = Texts {
     ),
     expel_lead: "Their history is kept, and you can readmit them any time from «Expelled».",
     expel: "Expel",
+    make_admin: "Make admin",
+    remove_admin: "Remove as admin",
+    step_down: "Stop being admin",
+    make_admin_title: "Make admin: ",
+    make_admin_lead: (
+        "They'll be able to see and change the team code, give one-time codes, expel other people, appoint and remove admins (you included), and set up the AI and the plugins of ",
+        ".",
+    ),
+    make_admin_lead_owner: (
+        "They'll be able to see and change the team code, give one-time codes, expel other people, appoint and remove admins, and set up the AI and the plugins of ",
+        ".",
+    ),
+    remove_admin_title: ("Remove ", " as admin"),
+    remove_admin_lead: (
+        "They stay in ",
+        " and in their projects, with the role they have in each. If they kept the team code, they can still share it: you can change it on this page.",
+    ),
+    step_down_lead: (
+        "You'll stay in ",
+        " and in your projects, but you can't undo this: only the owner or another admin can appoint you again.",
+    ),
+    now_admin: ("", " is now an admin."),
+    no_longer_admin: ("", " is no longer an admin."),
+    you_are_no_longer_admin: "You're no longer an admin.",
+    owner_deactivated: Notice {
+        title: "You can't stop being admin for now.",
+        detail: "The owner's account is deactivated and nobody else could be left in charge.",
+    },
+    account_deactivated: (
+        ("", "'s account is deactivated."),
+        "A deactivated account can't be made admin.",
+    ),
+    member_expelled: (
+        ("", " is no longer in the organization."),
+        "Readmit them before changing their role.",
+    ),
+    target_is_owner: (
+        ("", " is the owner."),
+        "The owner's role only changes by transferring the ownership.",
+    ),
+    account_not_found: (("We couldn't find ", "."), "We reloaded the list."),
     readmitted: ("", " is a member of ", " again."),
     readmitted_detail: "They sign in with their usual account. Each project's admins decide whether they rejoin their projects.",
     reset_code_title: "One-time code for ",

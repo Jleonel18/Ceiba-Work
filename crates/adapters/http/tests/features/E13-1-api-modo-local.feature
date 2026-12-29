@@ -66,6 +66,7 @@ Característica: La API dentro del escritorio, en modo local
       | GET /organizations/{org}/members                                  |
       | POST /organizations/{org}/members/ana/password-reset              |
       | POST /organizations/{org}/members/ana/expulsion                   |
+      | PUT /organizations/{org}/members/ana/role                         |
       | POST /organizations/{org}/projects/join                           |
       | GET /organizations/{org}/projects/{LOC}/members                   |
       | GET /organizations/{org}/projects/{LOC}/code                      |

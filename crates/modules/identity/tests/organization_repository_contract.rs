@@ -316,3 +316,36 @@ fn a_member_change_by_a_deactivated_actor_is_refused() {
         stored_event_ids(&accounts),
     ));
 }
+
+#[test]
+fn admins_removing_each_other_at_once_save_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::admins_removing_each_other_at_once_save_exactly_one(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn appointing_and_expelling_one_member_at_once_save_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::appointing_and_expelling_one_member_at_once_save_exactly_one(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn stepping_down_while_being_expelled_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::stepping_down_while_being_expelled_saves_exactly_one(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}

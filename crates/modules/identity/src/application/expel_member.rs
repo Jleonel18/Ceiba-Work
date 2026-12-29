@@ -1,12 +1,12 @@
 use ceiba_kernel::{Clock, IdGenerator};
 
-use super::authorization::member_allowed_to;
+use super::authorization::{member_allowed_to, member_named};
 use super::ports::{
     AccountRepository, EventPublisher, OrganizationRepository, SaveMemberOutcome, StorageError,
 };
 use crate::domain::{
     AccountId, ExpelViolation, IdentityEvent, OrganizationAction, OrganizationId,
-    OrganizationMember, ReadmitViolation, Username,
+    OrganizationMember, ReadmitViolation,
 };
 
 /// Why a member was not expelled.
@@ -77,27 +77,6 @@ impl From<ReadmitViolation> for ReadmitMemberError {
             ReadmitViolation::NotExpelled => Self::NotExpelled,
         }
     }
-}
-
-/// The membership in `organization` of the account with this username, if
-/// it has one. A text that breaks the username rules is nobody's.
-async fn member_named<A, O>(
-    accounts: &A,
-    organizations: &O,
-    organization: OrganizationId,
-    username: &str,
-) -> Result<Option<OrganizationMember>, StorageError>
-where
-    A: AccountRepository,
-    O: OrganizationRepository,
-{
-    let Ok(username) = Username::new(username) else {
-        return Ok(None);
-    };
-    let Some(account) = accounts.find_by_username(&username).await? else {
-        return Ok(None);
-    };
-    organizations.find_member(organization, account.id()).await
 }
 
 /// Use case: the Owner or an Admin expels a member of their organization

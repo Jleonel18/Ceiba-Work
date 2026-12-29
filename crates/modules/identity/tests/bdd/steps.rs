@@ -18,6 +18,7 @@ use ceiba_identity::application::{
     PasswordChanged, RegisterWithTeamCode, RegisterWithTeamCodeCommand, ViewTeamCode,
     ViewTeamCodeError,
 };
+use ceiba_identity::application::{ChangeOrganizationRole, ChangeOrganizationRoleError};
 use ceiba_identity::application::{
     CheckOrganizationPermission, ExpelMember, ExpelMemberError, FindMemberStanding,
     FindOrganizationOwner, MemberStanding, ReadmitMember, ReadmitMemberError, RegenerateTeamCode,
@@ -357,8 +358,9 @@ async fn member_count_is(world: &mut IdentityWorld, expected: usize) {
     assert_eq!(members.len(), expected);
 }
 
-/// Naming admins is a later story (E18-4), so the scenario stores the
-/// member's next revision with the new role directly.
+/// Stores the member's next revision with the new role directly, without the
+/// use case of E18-4: the scenarios that start with an admin care neither who
+/// appointed them nor about that event.
 #[given(expr = "que {string} es admin de la organización")]
 async fn is_admin(world: &mut IdentityWorld, username: String) {
     let account_id = account_named(world, &username).await.id();
@@ -1751,11 +1753,18 @@ async fn regenerate_team_code(
     world: &IdentityWorld,
     username: &str,
 ) -> Result<String, RegenerateTeamCodeError> {
+    regenerate_team_code_with(world, &organizations(world), username).await
+}
+
+async fn regenerate_team_code_with<O: OrganizationRepository>(
+    world: &IdentityWorld,
+    organizations: &O,
+    username: &str,
+) -> Result<String, RegenerateTeamCodeError> {
     let actor = account_named(world, username).await.id();
-    let organizations = organizations(world);
     RegenerateTeamCode::new(
         &world.accounts,
-        &organizations,
+        organizations,
         &world.events,
         &world.clock,
         &world.ids,
@@ -2007,6 +2016,7 @@ fn organization_action_from_text(text: &str) -> OrganizationAction {
         "trabajar en sus proyectos" => OrganizationAction::UseProjects,
         "elegir los plugins" => OrganizationAction::ManagePlugins,
         "conectar la IA" => OrganizationAction::ConfigureAi,
+        "nombrar y quitar admins" => OrganizationAction::ManageAdmins,
         other => panic!("unknown action {other:?}"),
     }
 }
@@ -2046,8 +2056,10 @@ async fn exactly_one_owner(world: &mut IdentityWorld) {
 /// What happens to the actor right after it is authorized.
 #[derive(Debug, Clone)]
 enum Meanwhile {
-    /// The account with this username expels the actor.
+    /// The account with this username expels the watched account.
     ExpelledBy(String),
+    /// The account with this username removes the actor as an admin.
+    RemovedAsAdminBy(String),
     /// The actor's account is deactivated.
     Deactivated,
 }
@@ -2055,11 +2067,12 @@ enum Meanwhile {
 /// The organizations of the scenario's storage, which change the actor's
 /// standing right after the use case reads the actor's membership to
 /// authorize it: between the authorization and the save, every time, with
-/// no race to win.
+/// no race to win. A scenario may watch the member being changed instead of
+/// the actor, to change it right after it is read.
 struct InterruptedOrganizations<'w> {
     world: &'w IdentityWorld,
     inner: InMemoryOrganizationRepository,
-    /// The actor and what happens to it; taken the first time its
+    /// The watched account and what happens to it; taken the first time its
     /// membership is read.
     pending: std::sync::Mutex<Option<(AccountId, String, Meanwhile)>>,
 }
@@ -2086,6 +2099,11 @@ impl<'w> InterruptedOrganizations<'w> {
         match due {
             Some((_, actor, Meanwhile::ExpelledBy(by))) => {
                 expel(self.world, &by, &actor).await.unwrap();
+            }
+            Some((_, actor, Meanwhile::RemovedAsAdminBy(by))) => {
+                change_role(self.world, &by, &actor, OrganizationRole::Member)
+                    .await
+                    .unwrap();
             }
             Some((_, actor, Meanwhile::Deactivated)) => deactivate(self.world, &actor).await,
             None => {}
@@ -2183,6 +2201,8 @@ enum Interrupted {
     Expulsion(Result<(), ExpelMemberError>),
     Readmission(Result<(), ReadmitMemberError>),
     CodeIssue(Result<(), IssuePasswordResetError>),
+    Regeneration(Result<String, RegenerateTeamCodeError>),
+    RoleChange(Result<(), ChangeOrganizationRoleError>),
 }
 
 /// `actor` starts `action` on `target`, and `meanwhile` happens to it right
@@ -2209,6 +2229,19 @@ async fn act_meanwhile(
                     .await
                     .map(|_| ()),
             ),
+            "quitar como admin a" => Interrupted::RoleChange(
+                change_role_with(
+                    world,
+                    &organizations,
+                    actor,
+                    target,
+                    OrganizationRole::Member,
+                )
+                .await,
+            ),
+            "regenerar el código del equipo" => Interrupted::Regeneration(
+                regenerate_team_code_with(world, &organizations, actor).await,
+            ),
             other => panic!("unknown action {other:?}"),
         }
     };
@@ -2216,6 +2249,8 @@ async fn act_meanwhile(
         Interrupted::Expulsion(result) => world.expulsion = Some(result),
         Interrupted::Readmission(result) => world.readmission = Some(result),
         Interrupted::CodeIssue(result) => world.code_issue = Some(result),
+        Interrupted::Regeneration(result) => world.team_code_regeneration = Some(result),
+        Interrupted::RoleChange(result) => world.role_change = Some(result),
     }
 }
 
@@ -2813,4 +2848,216 @@ async fn account_is_local(world: &mut IdentityWorld, username: String) {
 #[then("la apertura se rechaza porque el espacio de trabajo ya está abierto")]
 async fn local_workspace_is_already_open(world: &mut IdentityWorld) {
     assert_eq!(world.registration, Some(Err(Rejection::AlreadyOpen)));
+}
+
+// ---------------------------------------------------------------------------
+// Appointing and removing admins (E18-4)
+// ---------------------------------------------------------------------------
+
+async fn change_role(
+    world: &IdentityWorld,
+    actor: &str,
+    username: &str,
+    role: OrganizationRole,
+) -> Result<(), ChangeOrganizationRoleError> {
+    change_role_with(world, &organizations(world), actor, username, role).await
+}
+
+async fn change_role_with<O: OrganizationRepository>(
+    world: &IdentityWorld,
+    organizations: &O,
+    actor: &str,
+    username: &str,
+    role: OrganizationRole,
+) -> Result<(), ChangeOrganizationRoleError> {
+    let actor = account_named(world, actor).await.id();
+    ChangeOrganizationRole::new(
+        &world.accounts,
+        organizations,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(actor, organization(world), username, role)
+    .await
+}
+
+#[given(expr = "que {string} nombró admin a {string}")]
+#[when(expr = "{string} nombra admin a {string}")]
+async fn appoints_admin(world: &mut IdentityWorld, actor: String, username: String) {
+    change_role(world, &actor, &username, OrganizationRole::Admin)
+        .await
+        .unwrap();
+}
+
+#[given(expr = "que {string} quitó como admin a {string}")]
+#[when(expr = "{string} quita como admin a {string}")]
+async fn removes_admin(world: &mut IdentityWorld, actor: String, username: String) {
+    change_role(world, &actor, &username, OrganizationRole::Member)
+        .await
+        .unwrap();
+}
+
+#[when(expr = "{string} intenta nombrar admin a {string}")]
+async fn tries_to_appoint(world: &mut IdentityWorld, actor: String, username: String) {
+    world.role_change = Some(change_role(world, &actor, &username, OrganizationRole::Admin).await);
+}
+
+#[when(expr = "{string} intenta quitar como admin a {string}")]
+async fn tries_to_remove_admin(world: &mut IdentityWorld, actor: String, username: String) {
+    world.role_change = Some(change_role(world, &actor, &username, OrganizationRole::Member).await);
+}
+
+#[when(expr = "{string} intenta hacer owner a {string}")]
+async fn tries_to_make_owner(world: &mut IdentityWorld, actor: String, username: String) {
+    world.role_change = Some(change_role(world, &actor, &username, OrganizationRole::Owner).await);
+}
+
+#[then(expr = "el cambio de rol se rechaza porque {}")]
+async fn role_change_is_refused(world: &mut IdentityWorld, reason: String) {
+    let expected = match reason.as_str() {
+        "no tiene permiso" => ChangeOrganizationRoleError::NotAllowed,
+        "la cuenta no existe" => ChangeOrganizationRoleError::AccountNotFound,
+        "es el owner" => ChangeOrganizationRoleError::TargetIsOwner,
+        "el owner solo cambia al transferir la propiedad" => {
+            ChangeOrganizationRoleError::OwnerByTransfer
+        }
+        "está expulsado" => ChangeOrganizationRoleError::MemberExpelled,
+        "ya tiene ese rol" => ChangeOrganizationRoleError::SameRole,
+        "la cuenta está desactivada" => ChangeOrganizationRoleError::AccountDeactivated,
+        "la cuenta del owner está desactivada" => ChangeOrganizationRoleError::OwnerDeactivated,
+        "algo cambió mientras tanto" => ChangeOrganizationRoleError::Changed,
+        other => panic!("unknown rejection reason {other:?}"),
+    };
+    assert_eq!(world.role_change, Some(Err(expected)));
+}
+
+#[then(expr = "el cambio de rol de {string} a {word} lo hizo {string}")]
+async fn role_change_was_made_by(
+    world: &mut IdentityWorld,
+    username: String,
+    role: String,
+    actor: String,
+) {
+    let account = account_named(world, &username).await.id();
+    let actor = account_named(world, &actor).await.id();
+    let made = world.events.published().iter().any(|event| {
+        matches!(
+            event,
+            IdentityEvent::OrganizationRoleChanged { account_id, role: new, changed_by, .. }
+                if *account_id == account && *new == role_named(&role) && *changed_by == actor
+        )
+    });
+    assert!(made, "{:?}", world.events.published());
+}
+
+#[then(expr = "{string} puede consultar el código del equipo")]
+async fn can_view_team_code(world: &mut IdentityWorld, username: String) {
+    assert!(allowed_to(world, &username, OrganizationAction::ViewTeamCode).await);
+}
+
+#[when(expr = "{string} y {string} se quitan como admin a la vez el uno al otro")]
+async fn remove_each_other_at_once(world: &mut IdentityWorld, first: String, second: String) {
+    // Both authorize and read the other before either saves.
+    let (first, second) = futures::join!(
+        change_role(world, &first, &second, OrganizationRole::Member),
+        change_role(world, &second, &first, OrganizationRole::Member),
+    );
+    world.simultaneous_role_changes = vec![first, second];
+}
+
+#[then("solo uno de los dos cambios de rol se acepta")]
+async fn only_one_role_change_is_accepted(world: &mut IdentityWorld) {
+    let accepted = world
+        .simultaneous_role_changes
+        .iter()
+        .filter(|result| result.is_ok())
+        .count();
+    assert_eq!(
+        accepted, 1,
+        "results: {:?}",
+        world.simultaneous_role_changes
+    );
+}
+
+#[then("el otro cambio de rol se rechaza porque algo cambió mientras tanto")]
+async fn the_other_role_change_is_stale(world: &mut IdentityWorld) {
+    let rejected: Vec<_> = world
+        .simultaneous_role_changes
+        .iter()
+        .filter(|result| result.is_err())
+        .collect();
+    assert_eq!(rejected, [&Err(ChangeOrganizationRoleError::Changed)]);
+}
+
+#[then(expr = "solo uno de {string} y {string} es admin de la organización")]
+async fn only_one_of_them_is_admin(world: &mut IdentityWorld, first: String, second: String) {
+    let first = allowed_to(world, &first, OrganizationAction::ManageAdmins).await;
+    let second = allowed_to(world, &second, OrganizationAction::ManageAdmins).await;
+    assert!(first != second, "admins: {first} and {second}");
+}
+
+#[when(
+    regex = r#"^"([^"]*)" quita como admin a "([^"]*)" justo después de que "([^"]*)" empiece a (expulsar a|generar un código para restablecer la contraseña de|quitar como admin a) "([^"]*)"$"#
+)]
+async fn removed_right_after_authorization(
+    world: &mut IdentityWorld,
+    removed_by: String,
+    removed: String,
+    actor: String,
+    action: String,
+    target: String,
+) {
+    assert_eq!(removed, actor, "the scenario removes the one who acts");
+    let meanwhile = Meanwhile::RemovedAsAdminBy(removed_by);
+    act_meanwhile(world, &actor, &action, &target, meanwhile).await;
+}
+
+#[when(
+    expr = "{string} quita como admin a {string} justo después de que {string} empiece a regenerar el código del equipo"
+)]
+async fn removed_while_regenerating(
+    world: &mut IdentityWorld,
+    removed_by: String,
+    removed: String,
+    actor: String,
+) {
+    assert_eq!(removed, actor, "the scenario removes the one who acts");
+    let meanwhile = Meanwhile::RemovedAsAdminBy(removed_by);
+    act_meanwhile(
+        world,
+        &actor,
+        "regenerar el código del equipo",
+        "",
+        meanwhile,
+    )
+    .await;
+}
+
+#[when(
+    expr = "{string} expulsa a {string} justo después de que {string} lea a {string} para nombrarlo admin"
+)]
+async fn expelled_while_being_appointed(
+    world: &mut IdentityWorld,
+    expelled_by: String,
+    expelled: String,
+    actor: String,
+    target: String,
+) {
+    assert_eq!(expelled, target, "the scenario expels the one appointed");
+    let result = {
+        let world = &*world;
+        // Watching the target: the expulsion happens right after it is read.
+        let organizations =
+            InterruptedOrganizations::new(world, &target, Meanwhile::ExpelledBy(expelled_by)).await;
+        change_role_with(
+            world,
+            &organizations,
+            &actor,
+            &target,
+            OrganizationRole::Admin,
+        )
+        .await
+    };
+    world.role_change = Some(result);
 }

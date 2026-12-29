@@ -35,6 +35,16 @@ pub enum CopyTarget {
 pub enum OrganizationNotice {
     /// Readmitted: the person's name.
     Readmitted(String),
+    /// The person now has this role (E18-4).
+    RoleChanged {
+        username: String,
+        role: OrganizationRole,
+    },
+    /// The change of the person's role was refused.
+    RoleRefused {
+        username: String,
+        refusal: RoleRefusal,
+    },
     /// `changed_meanwhile`: the list was loaded again.
     ChangedMeanwhile,
     /// `not_allowed`: the role changed meanwhile; the page was loaded again.
@@ -42,6 +52,30 @@ pub enum OrganizationNotice {
     /// Anything the screen has no words of its own for, explained by its
     /// kind (E19-3).
     Failed(Failure),
+}
+
+/// Why the role of a person could not be changed (E18-4, D101).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleRefusal {
+    /// `owner_deactivated`: nobody steps down meanwhile.
+    OwnerDeactivated,
+    /// `account_deactivated`.
+    AccountDeactivated,
+    /// `member_expelled`.
+    MemberExpelled,
+    /// `target_is_owner`.
+    TargetIsOwner,
+    /// `account_not_found`.
+    AccountNotFound,
+}
+
+/// A change of role whose answer was lost: the next list of people says
+/// whether it was made (D101).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnconfirmedRole {
+    pub(crate) username: String,
+    pub(crate) role: OrganizationRole,
+    pub(crate) failure: Failure,
 }
 
 /// Why no one-time code was issued, said inside its dialog.
@@ -69,6 +103,12 @@ pub enum OrganizationDialog {
         issued: Option<IssuedResetCode>,
         notice: Option<ResetCodeNotice>,
     },
+    /// Confirm the new role of a person (E18-4).
+    ChangeRole {
+        username: String,
+        role: OrganizationRole,
+        pending: Option<Ticket>,
+    },
     /// Confirm a new team code (E1-8).
     RegenerateTeamCode { pending: Option<Ticket> },
 }
@@ -78,6 +118,7 @@ impl OrganizationDialog {
         match self {
             Self::Expel { pending, .. }
             | Self::ResetCode { pending, .. }
+            | Self::ChangeRole { pending, .. }
             | Self::RegenerateTeamCode { pending } => pending.is_some(),
         }
     }
@@ -99,6 +140,7 @@ pub struct OrganizationPage {
     pub(crate) dialog: Option<OrganizationDialog>,
     pub(crate) notice: Option<OrganizationNotice>,
     pub(crate) readmitting: Option<(Ticket, String)>,
+    pub(crate) unconfirmed: Option<UnconfirmedRole>,
 }
 
 impl OrganizationPage {
@@ -116,6 +158,7 @@ impl OrganizationPage {
             dialog: None,
             notice: None,
             readmitting: None,
+            unconfirmed: None,
         }
     }
 
@@ -162,14 +205,36 @@ impl OrganizationPage {
         self.role.manages_members()
     }
 
+    /// The role of the person looking, as the list of people last said it.
+    pub fn role(&self) -> OrganizationRole {
+        self.role
+    }
+
     pub fn me(&self) -> &str {
         &self.me
     }
 
-    /// Whether a row has actions: only for those who manage, never on the
-    /// owner's row nor on one's own (D36).
+    /// Whether the person looking has actions on the person of a row (a
+    /// one-time code, expelling, readmitting, the role): only for those who
+    /// manage, never on the owner's row nor on one's own (D36). Stepping
+    /// down on one's own row is told by [`Self::role_offer`] alone.
     pub fn has_actions(&self, member: &OrganizationMember) -> bool {
         self.manages() && member.username != self.me && member.role != OrganizationRole::Owner
+    }
+
+    /// The role the person's row offers to give them (E18-4, D101): the
+    /// other one for someone else, and «member» on the own row of an admin,
+    /// who may step down. None for the owner nor for someone expelled.
+    pub fn role_offer(&self, member: &OrganizationMember) -> Option<OrganizationRole> {
+        let own = member.username == self.me;
+        if member.expelled || !(own && self.manages() || self.has_actions(member)) {
+            return None;
+        }
+        match member.role {
+            OrganizationRole::Owner => None,
+            OrganizationRole::Admin => Some(OrganizationRole::Member),
+            OrganizationRole::Member => (!own).then_some(OrganizationRole::Admin),
+        }
     }
 
     pub fn team_code(&self) -> Option<&str> {

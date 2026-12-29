@@ -16,6 +16,7 @@
 mod access_tokens;
 mod authenticate;
 mod authorization;
+mod change_organization_role;
 mod change_password;
 mod check_organization_permission;
 mod expel_member;
@@ -46,6 +47,7 @@ pub use access_tokens::{
     RevokeAccessTokenError, TokenBearer,
 };
 pub use authenticate::{Authenticate, AuthenticateError, Authenticated};
+pub use change_organization_role::{ChangeOrganizationRole, ChangeOrganizationRoleError};
 pub use change_password::{
     ChangePassword, ChangePasswordCommand, ChangePasswordError, PasswordChanged,
 };

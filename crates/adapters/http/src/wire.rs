@@ -50,6 +50,16 @@ pub(crate) fn role(role: OrganizationRole) -> &'static str {
     }
 }
 
+/// `owner` is read too: the use case is who refuses to give it.
+pub(crate) fn parse_role(text: &str) -> Result<OrganizationRole, ApiError> {
+    match text {
+        "owner" => Ok(OrganizationRole::Owner),
+        "admin" => Ok(OrganizationRole::Admin),
+        "member" => Ok(OrganizationRole::Member),
+        _ => Err(error_mapping::unknown_organization_role()),
+    }
+}
+
 pub(crate) fn session_status(status: SessionStatus) -> &'static str {
     match status {
         SessionStatus::Active => "active",
@@ -423,6 +433,10 @@ mod tests {
             assert_eq!(project_role(parse_project_role(role).unwrap()), role);
         }
         assert!(parse_project_role("owner").is_err());
+        for text in ["owner", "admin", "member"] {
+            assert_eq!(role(parse_role(text).unwrap()), text);
+        }
+        assert!(parse_role("Admin").is_err());
         assert!(parse_project_role("Admin").is_err());
         for template in ["scrum", "kanban", "bugs"] {
             assert_eq!(

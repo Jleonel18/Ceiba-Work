@@ -7,8 +7,8 @@ use super::ports::{
     SaveOutcome, SaveSessionOutcome, SecurityError, SessionRepository, SessionTokens, StorageError,
 };
 use crate::domain::{
-    Account, AccountId, IdentityEvent, OrganizationAction, OrganizationId, Password,
-    PasswordPolicyViolation, PasswordReset, PasswordResetId, SessionToken, Username,
+    Account, AccountId, IdentityEvent, OrganizationAction, OrganizationId, OrganizationMember,
+    Password, PasswordPolicyViolation, PasswordReset, PasswordResetId, SessionToken, Username,
 };
 
 /// A code that was just issued. The code is handed out only here: whoever
@@ -202,9 +202,10 @@ pub struct CompletePasswordResetCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompletePasswordResetError {
     /// Unknown, expired or used, the password changed since it was issued,
-    /// the account is deactivated, or it is now the Owner of an organization
-    /// (whose password nobody else may reset, D22): the same answer for all,
-    /// so nobody learns which codes exist. The person asks for a new one.
+    /// the account is deactivated, it is now the Owner of an organization
+    /// (whose password nobody else may reset, D22), or whoever issued it may
+    /// no longer issue codes (D101): the same answer for all, so nobody
+    /// learns which codes exist. The person asks for a new one.
     InvalidCode,
     Password(PasswordPolicyViolation),
     Storage(StorageError),
@@ -237,6 +238,8 @@ impl From<SecurityError> for CompletePasswordResetError {
 /// The code is checked again against who the person is now: one issued
 /// before they became the Owner of an organization (for example, by an
 /// Admin before the server was converted to organizations) no longer works.
+/// It is also checked against whoever issued it: it works only while they
+/// may still issue codes in an organization of the person (D101).
 ///
 /// Every known device of the account is forgotten too (E1-11): the person
 /// did not prove who they are from any of them.
@@ -392,16 +395,38 @@ where
         if !account.is_active() || !reset.works(account.credential_version(), now) {
             return Err(CompletePasswordResetError::InvalidCode);
         }
-        let accepts = self
-            .organizations
-            .memberships_of(account.id())
-            .await?
+        let memberships = self.organizations.memberships_of(account.id()).await?;
+        let accepts = memberships
             .iter()
             .all(|member| member.role().accepts_password_reset_by_others());
-        if !accepts {
+        if !accepts || !self.issuer_still_may(&reset, &memberships).await? {
             return Err(CompletePasswordResetError::InvalidCode);
         }
         Ok((reset, account))
+    }
+
+    /// Whether whoever issued the code may still issue one in an
+    /// organization of the person. Expelled memberships of the person count:
+    /// expelling them does not end a code already issued.
+    async fn issuer_still_may(
+        &self,
+        reset: &PasswordReset,
+        memberships: &[OrganizationMember],
+    ) -> Result<bool, StorageError> {
+        for member in memberships {
+            let issuer = member_allowed_to(
+                self.accounts,
+                self.organizations,
+                reset.issued_by(),
+                member.organization_id(),
+                OrganizationAction::IssuePasswordReset,
+            )
+            .await?;
+            if issuer.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Best effort: the event is already stored.

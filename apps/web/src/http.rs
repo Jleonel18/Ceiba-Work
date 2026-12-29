@@ -791,6 +791,14 @@ fn organization_role(role: &str) -> Result<OrganizationRole, GatewayError> {
     }
 }
 
+fn organization_role_name(role: OrganizationRole) -> &'static str {
+    match role {
+        OrganizationRole::Owner => "owner",
+        OrganizationRole::Admin => "admin",
+        OrganizationRole::Member => "member",
+    }
+}
+
 fn session_status(status: &str) -> Result<SessionStatus, GatewayError> {
     match status {
         "active" => Ok(SessionStatus::Active),
@@ -1635,6 +1643,19 @@ impl Gateway for HttpGateway {
     ) -> Result<(), GatewayError> {
         let path = organization_path(organization, &format!("/members/{username}/expulsion"));
         send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn change_organization_role(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+        role: OrganizationRole,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/members/{username}/role"));
+        let body = write(&RoleBody {
+            role: organization_role_name(role),
+        })?;
+        send("PUT", &path, Some(body)).await.map(|_| ())
     }
 
     async fn list_projects(

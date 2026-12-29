@@ -133,8 +133,8 @@ async fn join<O: OrganizationRepository>(organizations: &O, joining: &Joining) {
     assert_eq!(outcome, RegisterMemberOutcome::Saved);
 }
 
-/// The next revision of a stored member, with another role: what a change
-/// of role will produce, before a story adds it to the domain.
+/// The next revision of a stored member, with another role, also for what
+/// the domain refuses (an Owner's role, or the same one).
 fn changed(member: &OrganizationMember, role: OrganizationRole) -> OrganizationMember {
     OrganizationMember::restore(
         member.organization_id(),
@@ -148,8 +148,8 @@ fn changed(member: &OrganizationMember, role: OrganizationRole) -> OrganizationM
     )
 }
 
-/// An event of a change of a member. No such event exists yet; any event
-/// carries an identifier to check that it is stored or not.
+/// An event of a change of a member, for the cases that only need an
+/// identifier to check that it is stored or not.
 fn some_event(member: &OrganizationMember) -> IdentityEvent {
     IdentityEvent::MemberJoinedOrganization {
         event_id: new_id(),
@@ -1599,8 +1599,7 @@ pub async fn a_member_change_by_a_deactivated_actor_is_refused<
 
 /// An actor that changes its own membership is checked against the stored
 /// one as it is before the change: the copy it read passes, an older one
-/// does not. No use case does it yet (nobody expels or readmits
-/// themselves), but the rule must not refuse every such change.
+/// does not. An Admin who steps down does it (E18-4).
 pub async fn an_actor_changing_its_own_membership_is_checked_before_the_change<
     O: OrganizationRepository,
 >(
@@ -1761,5 +1760,169 @@ pub async fn simultaneous_saves_of_one_member_by_one_actor_save_exactly_one<
             sorted(stored_event_ids().await),
             sorted([before, vec![event.id()]].concat())
         );
+    }
+}
+
+/// A new member of the organization of `ana`, stored as an Admin.
+async fn joined_admin<O: OrganizationRepository>(
+    organizations: &O,
+    ana: &Founding,
+    username: &str,
+) -> OrganizationMember {
+    let joined = joining(&ana.organization, username);
+    join(organizations, &joined).await;
+    let admin = changed(&joined.member, OrganizationRole::Admin);
+    let outcome = organizations.save_member(&admin, None, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    admin
+}
+
+/// The member after `changed_by` removes it as an Admin, and its event.
+fn removed_as_admin(
+    member: &OrganizationMember,
+    changed_by: AccountId,
+) -> (OrganizationMember, IdentityEvent) {
+    let mut removed = member.clone();
+    let event = removed
+        .change_role(new_id(), OrganizationRole::Member, changed_by, later())
+        .unwrap();
+    (removed, event)
+}
+
+/// The member after `expelled_by` expels it, and its event.
+fn expelled_by(
+    member: &OrganizationMember,
+    expelled_by: AccountId,
+) -> (OrganizationMember, IdentityEvent) {
+    let mut expelled = member.clone();
+    let event = expelled.expel(new_id(), expelled_by, later()).unwrap();
+    (expelled, event)
+}
+
+/// Saves two changes at the same time and checks that exactly one is saved,
+/// with its event and nothing of the other.
+async fn save_exactly_one_of<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: &impl AsyncFn() -> Vec<Id>,
+    [first, second]: [(&OrganizationMember, &OrganizationMember, IdentityEvent); 2],
+    [first_before, second_before]: [&OrganizationMember; 2],
+    round: usize,
+) {
+    let before = stored_event_ids().await;
+    let (first_outcome, second_outcome) = futures::join!(
+        organizations.save_member(first.0, Some(first.1), std::slice::from_ref(&first.2)),
+        organizations.save_member(second.0, Some(second.1), std::slice::from_ref(&second.2)),
+    );
+    // The members as stored afterwards. When both changes are of one
+    // member, the winner is the only one of it.
+    let (expected, event) = match [first_outcome.unwrap(), second_outcome.unwrap()] {
+        [SaveMemberOutcome::Saved, SaveMemberOutcome::Stale] => {
+            let other = (first.0.account_id() != second.0.account_id()).then_some(second_before);
+            ([Some(first.0), other], first.2.id())
+        }
+        [SaveMemberOutcome::Stale, SaveMemberOutcome::Saved] => {
+            let other = (first.0.account_id() != second.0.account_id()).then_some(first_before);
+            ([Some(second.0), other], second.2.id())
+        }
+        other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+    };
+    for member in expected.into_iter().flatten() {
+        let stored = organizations
+            .find_member(member.organization_id(), member.account_id())
+            .await
+            .unwrap();
+        assert_eq!(stored.as_ref(), Some(member));
+    }
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event]].concat())
+    );
+}
+
+/// Two Admins remove each other at the same time (E18-4): exactly one is
+/// saved, and the organization keeps one of them as Admin.
+pub async fn admins_removing_each_other_at_once_save_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    for round in 0..ROUNDS {
+        let marta = joined_admin(organizations, &ana, &format!("marta{round}")).await;
+        let luis = joined_admin(organizations, &ana, &format!("luis{round}")).await;
+        let (removed_luis, luis_event) = removed_as_admin(&luis, marta.account_id());
+        let (removed_marta, marta_event) = removed_as_admin(&marta, luis.account_id());
+        save_exactly_one_of(
+            organizations,
+            &stored_event_ids,
+            [
+                (&removed_luis, &marta, luis_event),
+                (&removed_marta, &luis, marta_event),
+            ],
+            [&luis, &marta],
+            round,
+        )
+        .await;
+    }
+}
+
+/// A member is appointed by one actor while another expels them: exactly
+/// one is saved, so nobody ends both expelled and appointed.
+pub async fn appointing_and_expelling_one_member_at_once_save_exactly_one<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let marta = joined_admin(organizations, &ana, "marta").await;
+    for round in 0..ROUNDS {
+        let luis = joining(&ana.organization, &format!("luis{round}"));
+        join(organizations, &luis).await;
+        let luis = luis.member;
+        let mut appointed = luis.clone();
+        let appointed_event = appointed
+            .change_role(new_id(), OrganizationRole::Admin, ana.account.id(), later())
+            .unwrap();
+        let (expelled, expelled_event) = expelled_by(&luis, marta.account_id());
+        save_exactly_one_of(
+            organizations,
+            &stored_event_ids,
+            [
+                (&appointed, &ana.owner, appointed_event),
+                (&expelled, &marta, expelled_event),
+            ],
+            [&luis, &luis],
+            round,
+        )
+        .await;
+    }
+}
+
+/// An Admin steps down while another expels them: exactly one is saved. One
+/// save's actor is the member it changes, the other's member.
+pub async fn stepping_down_while_being_expelled_saves_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined_admin(organizations, &ana, "luis").await;
+    for round in 0..ROUNDS {
+        let marta = joined_admin(organizations, &ana, &format!("marta{round}")).await;
+        let (stepped_down, stepped_event) = removed_as_admin(&marta, marta.account_id());
+        let (expelled, expelled_event) = expelled_by(&marta, luis.account_id());
+        save_exactly_one_of(
+            organizations,
+            &stored_event_ids,
+            [
+                (&stepped_down, &marta, stepped_event),
+                (&expelled, &luis, expelled_event),
+            ],
+            [&marta, &marta],
+            round,
+        )
+        .await;
     }
 }

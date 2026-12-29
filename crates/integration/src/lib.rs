@@ -108,7 +108,8 @@ use ceiba_projects::application::{
 use ceiba_projects::domain::{AccountId, OrganizationId, OrganizationStanding};
 
 /// The reaction of projects to the events of identity that change who may
-/// work in an organization (D25, D29).
+/// work in an organization (D25, D29). `OrganizationRoleChanged` is not one:
+/// appointing or removing an admin does not change who may work (D101).
 pub const ORGANIZATION_STANDING: Subscription = Subscription {
     name: "projects.organization-standing",
     kinds: &[

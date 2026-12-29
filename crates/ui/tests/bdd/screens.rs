@@ -9,7 +9,7 @@ use ceiba_ui::screens::account::{
 use ceiba_ui::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use ceiba_ui::screens::organization::{
     CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, OrganizationPage,
-    ResetCodeNotice,
+    ResetCodeNotice, RoleRefusal,
 };
 use ceiba_ui::screens::project::{ProjectDialog, ProjectNotice, ProjectPage, ProjectView};
 use ceiba_ui::{Msg, Route, Screen};
@@ -252,6 +252,7 @@ fn call_fails(world: &mut UiWorld, call: String, code: String) {
 }
 
 #[given(regex = r"^que el servidor falla una vez al dar (las sesiones|los miembros)$")]
+#[when(regex = r"^que el servidor falla una vez al dar (las sesiones|los miembros)$")]
 fn load_fails(world: &mut UiWorld, what: String) {
     let call = match what.as_str() {
         "las sesiones" => Call::ListSessions,
@@ -1202,4 +1203,217 @@ fn opening_fails_once(world: &mut UiWorld) {
     world
         .server
         .fail_next(Call::OpenProject, GatewayError::Unreachable);
+}
+
+// ---------- appointing and removing admins (E18-4) ----------
+
+fn role_asked(action: &str) -> OrganizationRole {
+    match action {
+        "Nombrar admin" => OrganizationRole::Admin,
+        _ => OrganizationRole::Member,
+    }
+}
+
+fn offers(world: &mut UiWorld, username: &str) -> Option<OrganizationRole> {
+    let page = organization(world);
+    page.role_offer(member_row(page, username))
+}
+
+#[then(
+    regex = r#"^la fila de "([^"]*)" ofrece «(Nombrar admin|Quitar como admin|Dejar de ser admin)»$"#
+)]
+fn row_offers(world: &mut UiWorld, username: String, action: String) {
+    let own = action == "Dejar de ser admin";
+    assert_eq!(organization(world).me() == username, own);
+    assert_eq!(offers(world, &username), Some(role_asked(&action)));
+}
+
+#[then(expr = "la fila de {string} no ofrece cambiar el papel")]
+fn row_offers_nothing(world: &mut UiWorld, username: String) {
+    assert_eq!(offers(world, &username), None);
+}
+
+#[then(expr = "ninguna fila ofrece cambiar el papel")]
+fn no_row_offers(world: &mut UiWorld) {
+    let page = organization(world);
+    assert!(
+        page.visible()
+            .iter()
+            .all(|member| page.role_offer(member).is_none())
+    );
+}
+
+#[when(
+    regex = r#"^elige «(Nombrar admin|Quitar como admin|Dejar de ser admin)» en la fila de "([^"]*)"$"#
+)]
+async fn choose_role(world: &mut UiWorld, action: String, username: String) {
+    assert_eq!(offers(world, &username), Some(role_asked(&action)));
+    world
+        .send(Msg::OrganizationRolePressed(username, role_asked(&action)))
+        .await;
+}
+
+#[then(
+    regex = r#"^ve el modal para «(Nombrar admin|Quitar como admin|Dejar de ser admin)» a "([^"]*)"$"#
+)]
+fn role_dialog(world: &mut UiWorld, action: String, username: String) {
+    match organization(world).dialog() {
+        Some(OrganizationDialog::ChangeRole {
+            username: who,
+            role,
+            ..
+        }) => assert_eq!((who, *role), (&username, role_asked(&action))),
+        other => panic!("expected the dialog to change a role, got {other:?}"),
+    }
+}
+
+#[when(expr = "confirma el cambio de papel")]
+async fn confirm_role(world: &mut UiWorld) {
+    world.send(Msg::DialogConfirmed).await;
+}
+
+#[then(regex = r#"^ve el aviso de que "([^"]*)" (ya|ya no) es admin$"#)]
+fn role_notice(world: &mut UiWorld, username: String, how: String) {
+    let role = if how == "ya" {
+        OrganizationRole::Admin
+    } else {
+        OrganizationRole::Member
+    };
+    assert_eq!(
+        organization(world).notice(),
+        Some(&OrganizationNotice::RoleChanged { username, role })
+    );
+}
+
+#[then(expr = "ve el aviso de que ya no es admin")]
+fn own_role_notice(world: &mut UiWorld) {
+    let page = organization(world);
+    let username = page.me().to_owned();
+    assert_eq!(
+        page.notice(),
+        Some(&OrganizationNotice::RoleChanged {
+            username,
+            role: OrganizationRole::Member
+        })
+    );
+}
+
+#[then(regex = r#"^"([^"]*)" es (admin|miembro) en el servidor$"#)]
+fn admin_role_on_server(world: &mut UiWorld, username: String, role: String) {
+    world.server.with_account(&username, |account| {
+        assert_eq!(account.role, organization_role(&role));
+    });
+}
+
+#[given(expr = "le quitan el papel de admin a {string} en el servidor")]
+#[when(expr = "le quitan el papel de admin a {string} en el servidor")]
+fn removed_on_server(world: &mut UiWorld, username: String) {
+    world.server.with_account(&username, |account| {
+        account.role = OrganizationRole::Member;
+    });
+}
+
+#[when(expr = "nombran admin a {string} en el servidor")]
+fn appointed_on_server(world: &mut UiWorld, username: String) {
+    world.server.with_account(&username, |account| {
+        account.role = OrganizationRole::Admin;
+    });
+}
+
+#[when(expr = "el servidor tarda en responder la lectura de los miembros")]
+fn slow_members(world: &mut UiWorld) {
+    world.slow_member_reads = true;
+}
+
+#[given(expr = "que el código del equipo tarda en llegar")]
+fn slow_team_code(world: &mut UiWorld) {
+    world.slow_team_code = true;
+}
+
+#[given(expr = "que la respuesta al cambio de admin se pierde")]
+fn admin_answer_lost(world: &mut UiWorld) {
+    world
+        .server
+        .lost
+        .borrow_mut()
+        .push(Call::ChangeOrganizationRole);
+}
+
+#[given(expr = "que el servidor no responde al cambio de admin")]
+fn admin_no_answer(world: &mut UiWorld) {
+    world
+        .server
+        .fail_next(Call::ChangeOrganizationRole, GatewayError::Unreachable);
+}
+
+#[given(expr = "que el servidor responde al cambio de admin con el error {string}")]
+fn admin_change_fails(world: &mut UiWorld, code: String) {
+    world
+        .server
+        .fail_next(Call::ChangeOrganizationRole, crate::support::refusal(code));
+}
+
+#[then(expr = "no se envía ninguna petición para cambiar el admin")]
+fn no_admin_request(world: &mut UiWorld) {
+    assert_eq!(world.server.count(Call::ChangeOrganizationRole), 0);
+}
+
+#[then(expr = "se envía una sola petición para cambiar el admin")]
+fn one_admin_request(world: &mut UiWorld) {
+    assert_eq!(world.server.count(Call::ChangeOrganizationRole), 1);
+}
+
+#[then(expr = "solo ve su propio correo")]
+fn own_email_only(world: &mut UiWorld) {
+    let page = organization(world);
+    assert!(
+        page.visible()
+            .iter()
+            .all(|member| member.email.is_some() == (member.username == page.me()))
+    );
+}
+
+#[then(expr = "su papel en la sesión es miembro")]
+fn session_role_member(world: &mut UiWorld) {
+    let session = world.app().session().expect("no session");
+    assert_eq!(session.organization.role, OrganizationRole::Member);
+}
+
+#[then(expr = "el filtro de estado es «Activos»")]
+fn filter_is_active(world: &mut UiWorld) {
+    assert_eq!(organization(world).filter(), MemberFilter::Active);
+}
+
+#[then(expr = "ve el aviso de que su papel ya no se lo permite")]
+fn not_allowed_notice(world: &mut UiWorld) {
+    assert_eq!(
+        organization(world).notice(),
+        Some(&OrganizationNotice::NotAllowed)
+    );
+}
+
+#[then(expr = "ve el aviso de que no hubo respuesta al cambiar el papel")]
+fn role_unreachable(world: &mut UiWorld) {
+    assert_eq!(
+        organization(world).notice(),
+        Some(&OrganizationNotice::Failed(
+            ceiba_ui::gateway::Failure::Unreachable
+        ))
+    );
+}
+
+#[then(expr = "ve el aviso del rechazo {string} sobre {string}")]
+fn refusal_notice(world: &mut UiWorld, code: String, username: String) {
+    let refusal = match code.as_str() {
+        "owner_deactivated" => RoleRefusal::OwnerDeactivated,
+        "account_deactivated" => RoleRefusal::AccountDeactivated,
+        "member_expelled" => RoleRefusal::MemberExpelled,
+        "target_is_owner" => RoleRefusal::TargetIsOwner,
+        "account_not_found" => RoleRefusal::AccountNotFound,
+        other => panic!("unknown refusal {other:?}"),
+    };
+    assert_eq!(
+        organization(world).notice(),
+        Some(&OrganizationNotice::RoleRefused { username, refusal })
+    );
 }
