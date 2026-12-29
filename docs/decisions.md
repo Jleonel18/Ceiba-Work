@@ -1753,7 +1753,7 @@ Date of this round: November 10, 2026.
 - **Where they are:** `plugins/<version>/` in the folder of the data, that only its person can read. Backups do not carry them. They are downloaded from the release of GitHub of the same version of the application; `CEIBA_PLUGINS_URL` changes the place, not who has to sign them.
 - **Weight:** on Linux x86-64 the application goes from 18,415,544 to 15,384,568 bytes and its `.deb` from 9,673,610 to 8,140,268, one sixth less. The GitHub program takes 2,594,688 bytes and the AI one 3,942,784. Whoever uses both carries 3.5 MB more than before, because each one brings its own HTTPS.
 - **Scenarios:** `E11-5` to `E11-8` in `crates/modules/plugins`, `crates/adapters/http`, `crates/adapters/plugin-programs`, `crates/ui` and, with the application installed on each system, `apps/desktop`.
-- **Missing to release them:** creating the key that signs them, which only the person who publishes must have (CONTRIBUTING, «The key of the plugins»). Until then no tag passes [`installers.yml`](../.github/workflows/installers.yml).
+- **The key that signs them** was created on 2026-12-28 and only the person who publishes has the private one (CONTRIBUTING, «The key of the plugins»). Without it no tag passes [`installers.yml`](../.github/workflows/installers.yml).
 
 ## D94 · The desktop is released without signatures that cost money
 
