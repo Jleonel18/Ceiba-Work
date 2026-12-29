@@ -53,6 +53,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S19 · Ver cómo va el proyecto**: el panel de épicas que faltaba de E6-4 (hecho, D95), E10-2 (la actividad del proyecto; hecha, D96) y E10-1 (burndown, velocidad y distribución; hecha, D97).
 
+**S20 · El tablero de cada equipo**: E5-5 (hecha, D98): varios estados en una columna, con nombre propio.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -118,7 +120,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E5-2 | —      | Como **admin del proyecto**, quiero poner un límite de tareas por columna y que se marque en rojo al pasarse.                                                          |       |
 | E5-3 | —      | Como **admin del proyecto**, quiero elegir entre tablero por sprint y Kanban continuo.                                                                                 |       |
 | E5-4 | S6     | Como **miembro**, quiero arrastrar tarjetas para cambiar su estado y su orden.                                                                                         | ✅    |
-| E5-5 | —      | Como **admin del proyecto**, quiero configurar las columnas del tablero y qué estados caen en cada una.                                                                |       |
+| E5-5 | S20    | Como **admin del proyecto**, quiero configurar las columnas del tablero y qué estados caen en cada una.                                                                | ✅     |
 
 ### E6 · Backlog y sprints
 
