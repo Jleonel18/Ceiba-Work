@@ -36,7 +36,7 @@ use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
     UsernameViolation,
 };
-use ceiba_insights::application::ListProjectActivityError;
+use ceiba_insights::application::{ListProjectActivityError, ViewReportsError};
 use ceiba_issues::application::ports::StorageError as IssueStorageError;
 use ceiba_issues::application::{
     AddCommentError, AttachmentError, BulkError, BulkFailure, CreateIssueError, DeleteIssueError,
@@ -1475,6 +1475,19 @@ impl From<ListProjectActivityError> for ApiError {
             ListProjectActivityError::NotAllowed => Self::not_allowed(),
             ListProjectActivityError::NotFound => project_not_found(),
             ListProjectActivityError::Storage(error) => {
+                Self::internal(format!("storage: {}", error.message))
+            }
+        }
+    }
+}
+
+impl From<ViewReportsError> for ApiError {
+    fn from(error: ViewReportsError) -> Self {
+        match error {
+            ViewReportsError::NotAllowed => Self::not_allowed(),
+            ViewReportsError::NotFound => project_not_found(),
+            ViewReportsError::SprintNotFound => sprint_not_found(),
+            ViewReportsError::Storage(error) => {
                 Self::internal(format!("storage: {}", error.message))
             }
         }

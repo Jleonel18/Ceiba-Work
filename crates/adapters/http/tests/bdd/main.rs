@@ -25,6 +25,7 @@ mod metrics;
 mod mvp;
 mod notifications;
 mod plugins;
+mod reports;
 mod request_id;
 mod rules;
 mod search;

@@ -31,6 +31,7 @@ mod organizations;
 mod password_resets;
 mod plugins;
 mod projects;
+mod reports;
 mod search;
 mod server;
 mod sessions;
@@ -263,10 +264,15 @@ fn search_routes<P: EmailPorts>() -> Router<AppState<P>> {
 
 /// What the insights module tells of a project (E10-2), in both modes.
 fn insights_routes<P: EmailPorts>() -> Router<AppState<P>> {
-    Router::new().route(
-        "/organizations/{org}/projects/{project}/activity",
-        get(activity::list::<P>),
-    )
+    Router::new()
+        .route(
+            "/organizations/{org}/projects/{project}/activity",
+            get(activity::list::<P>),
+        )
+        .route(
+            "/organizations/{org}/projects/{project}/reports",
+            get(reports::show::<P>),
+        )
 }
 
 /// The routes that act as an account ([`crate::session::Actor`]): the one

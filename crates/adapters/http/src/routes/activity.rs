@@ -124,7 +124,7 @@ enum HappeningResponse {
     },
 }
 
-fn issue_type(issue_type: IssueType) -> &'static str {
+pub(super) fn issue_type(issue_type: IssueType) -> &'static str {
     match issue_type {
         IssueType::Epic => "epic",
         IssueType::Story => "story",
@@ -143,7 +143,7 @@ fn role(role: Role) -> &'static str {
 }
 
 /// As the API names the categories of the statuses.
-fn group(group: StatusGroup) -> &'static str {
+pub(super) fn group(group: StatusGroup) -> &'static str {
     match group {
         StatusGroup::ToDo => "to_do",
         StatusGroup::InProgress => "in_progress",
