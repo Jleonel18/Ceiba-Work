@@ -26,11 +26,11 @@ use ceiba_github::application::{
 };
 use ceiba_identity::application::ports::{SecurityError, StorageError};
 use ceiba_identity::application::{
-    AuthenticateAccessTokenError, AuthenticateError, ChangePasswordError,
-    CompletePasswordResetError, CreateAccessTokenError, ExpelMemberError, FoundOrganizationError,
-    IssuePasswordResetError, ListMembersError, LogInError, LogOutError, OpenLocalWorkspaceError,
-    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError, RevokeAccessTokenError,
-    ViewTeamCodeError,
+    AuthenticateAccessTokenError, AuthenticateError, ChangeOrganizationRoleError,
+    ChangePasswordError, CompletePasswordResetError, CreateAccessTokenError, ExpelMemberError,
+    FoundOrganizationError, IssuePasswordResetError, ListMembersError, LogInError, LogOutError,
+    OpenLocalWorkspaceError, ReadmitMemberError, RegenerateTeamCodeError,
+    RegisterWithTeamCodeError, RevokeAccessTokenError, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
@@ -347,6 +347,23 @@ impl From<ExpelMemberError> for ApiError {
     }
 }
 
+impl From<ChangeOrganizationRoleError> for ApiError {
+    fn from(error: ChangeOrganizationRoleError) -> Self {
+        match error {
+            ChangeOrganizationRoleError::NotAllowed => Self::not_allowed(),
+            ChangeOrganizationRoleError::AccountNotFound => account_not_found(),
+            ChangeOrganizationRoleError::TargetIsOwner => unprocessable("target_is_owner"),
+            ChangeOrganizationRoleError::OwnerByTransfer => unprocessable("owner_by_transfer"),
+            ChangeOrganizationRoleError::MemberExpelled => conflict("member_expelled"),
+            ChangeOrganizationRoleError::SameRole => conflict("same_organization_role"),
+            ChangeOrganizationRoleError::AccountDeactivated => unprocessable("account_deactivated"),
+            ChangeOrganizationRoleError::OwnerDeactivated => conflict("owner_deactivated"),
+            ChangeOrganizationRoleError::Changed => changed_meanwhile(),
+            ChangeOrganizationRoleError::Storage(error) => error.into(),
+        }
+    }
+}
+
 impl From<ReadmitMemberError> for ApiError {
     fn from(error: ReadmitMemberError) -> Self {
         match error {
@@ -382,6 +399,10 @@ pub(crate) fn template_not_available() -> ApiError {
 /// A language the product does not speak: only `es` and `en` (D35, D37).
 pub(crate) fn unknown_language() -> ApiError {
     unprocessable("unknown_language")
+}
+
+pub(crate) fn unknown_organization_role() -> ApiError {
+    unprocessable("unknown_organization_role")
 }
 
 pub(crate) fn unknown_project_role() -> ApiError {

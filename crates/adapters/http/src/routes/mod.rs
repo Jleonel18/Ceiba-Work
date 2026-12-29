@@ -187,9 +187,9 @@ fn local_only<P: IdentityPorts>() -> Router<AppState<P>> {
 
 /// The routes of the server that act as the account of the session and
 /// make no sense with a single person (D63): sessions, the password, the
-/// team code, expelling, and the project's code and members. Also what is
-/// reached from outside: `/mcp`, with a personal token, and those tokens
-/// (D73).
+/// team code, expelling, appointing admins, and the project's code and
+/// members. Also what is reached from outside: `/mcp`, with a personal
+/// token, and those tokens (D73).
 fn server_only<P: McpPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/mcp", post(mcp::receive::<P>))
@@ -217,6 +217,10 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/members/{username}/expulsion",
             post(members::expel::<P>).delete(members::readmit::<P>),
+        )
+        .route(
+            "/organizations/{org}/members/{username}/role",
+            put(members::change_role::<P>),
         )
         .route(
             "/organizations/{org}/projects/join",

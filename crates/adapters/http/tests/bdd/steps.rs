@@ -11,7 +11,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_
 use axum::http::{Method, Request};
 use ceiba_http::API_PREFIX;
 use ceiba_identity::application::ports::{
-    AccountRepository, OrganizationRepository, SaveMemberOutcome,
+    AccountRepository, OrganizationRepository, SaveMemberOutcome, SaveOutcome as AccountSaveOutcome,
 };
 use ceiba_identity::domain::{
     Account, AccountId, OrganizationId, OrganizationMember, OrganizationRole, TeamCode, Username,
@@ -634,9 +634,9 @@ async fn already_registered(world: &mut HttpWorld, username: String, team_code: 
     assert_eq!(answer.status, 201, "{}", answer.text);
 }
 
-/// Naming admins is a later story (E18-4), so the scenario stores the
-/// member's next revision with the new role directly, as identity's
-/// scenarios do.
+/// Stores the member's next revision with the new role directly, as
+/// identity's scenarios do: scenarios that start with an admin do not care
+/// how it was appointed.
 #[given(expr = "que {string} es admin de la organización")]
 async fn is_admin(world: &mut HttpWorld, username: String) {
     let account_id = account_named(world, &username).await.id();
@@ -1166,6 +1166,85 @@ async fn browsers_expel_at_once(
         ),
     );
     world.simultaneous = vec![a, b];
+}
+
+// ---------------------------------------------------------------------------
+// Appointing and removing admins (E18-4)
+// ---------------------------------------------------------------------------
+
+fn role_path(world: &HttpWorld, username: &str) -> String {
+    format!(
+        "/organizations/{}/members/{username}/role",
+        organization(world)
+    )
+}
+
+#[when(expr = "el navegador {string} cambia el rol de {string} a {string}")]
+async fn browser_changes_role(world: &mut HttpWorld, name: String, username: String, role: String) {
+    let call =
+        Call::new(Method::PUT, role_path(world, &username)).with_body(json!({ "role": role }));
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "el navegador {string} envía un cambio de rol de {string} sin el rol")]
+async fn browser_changes_role_without_role(world: &mut HttpWorld, name: String, username: String) {
+    let call = Call::new(Method::PUT, role_path(world, &username)).with_body(json!({}));
+    let answer = send_from(world, &name, call).await;
+    world.last = Some(answer);
+}
+
+#[when(
+    expr = "los navegadores {string} y {string} se quitan como admin a la vez, {string} y {string}"
+)]
+async fn browsers_remove_admins_at_once(
+    world: &mut HttpWorld,
+    first: String,
+    second: String,
+    removed_by_first: String,
+    removed_by_second: String,
+) {
+    let first_path = role_path(world, &removed_by_first);
+    let second_path = role_path(world, &removed_by_second);
+    let first_token = token_of(world, &first);
+    let second_token = token_of(world, &second);
+    let body = json!({ "role": "member" });
+    let (a, b) = tokio::join!(
+        send(
+            &world.app,
+            Call {
+                cookie: Some(&first_token),
+                ..Call::new(Method::PUT, first_path).with_body(body.clone())
+            }
+        ),
+        send(
+            &world.app,
+            Call {
+                cookie: Some(&second_token),
+                ..Call::new(Method::PUT, second_path).with_body(body.clone())
+            }
+        ),
+    );
+    world.simultaneous = vec![a, b];
+}
+
+/// Deactivating an account is a later story (E1-10), so the scenario stores
+/// the account inactive directly.
+#[given(expr = "que la cuenta de {string} está desactivada en el servidor")]
+async fn account_is_deactivated(world: &mut HttpWorld, username: String) {
+    let account = account_named(world, &username).await;
+    let deactivated = Account::restore(
+        account.id(),
+        account.username().clone(),
+        account.email().cloned(),
+        account.password_hash().cloned(),
+        account.credential_version(),
+        false,
+        account.created_at(),
+        account.updated_at(),
+    );
+    let outcome = world.ports.accounts.save(&deactivated, &[]).await.unwrap();
+    assert_eq!(outcome, AccountSaveOutcome::Saved);
 }
 
 // ---------------------------------------------------------------------------
