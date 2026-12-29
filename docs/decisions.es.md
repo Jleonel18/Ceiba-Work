@@ -1784,6 +1784,18 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Cuándo se lee:** cada vez que se vuelve a la pestaña, conservando lo que se veía hasta que llega la respuesta. No cambia sola mientras se mira, tampoco cuando el cambio se hace desde el panel de una tarea: las entradas se moverían debajo de quien las lee.
 - **Descartado:** una tabla propia alimentada por eventos, que repetiría lo que ya está guardado; filtrar por persona o por tipo, que nadie ha pedido.
 
+## D97 · Los informes del proyecto (E10-1)
+
+- **Decisión (2026-12-29):** cada proyecto tiene la pestaña «Informes»: el burndown de un sprint, la velocidad de los últimos y la distribución de sus tareas. Los ve quien puede ver el proyecto, también con solo lectura.
+- **De dónde salen:** de los cambios que ya se guardan en `CHANGE_EVENT` (D12, D18). `ProjectLog` tiene una segunda lectura que trae, en orden, solo los que cuentan, y el dominio los recorre del primero al último. No se guarda nada y no hay migración, así que los informes también cuentan los sprints de antes de que existieran. Cada visita los lee de nuevo.
+- **Qué cuenta en un sprint:** historias, tareas y errores, que son lo que se planifica (D55). Una subtarea es parte de su tarea y una épica no se planifica. Se ven en puntos o en tareas; al principio en puntos, o en tareas si ningún sprint los tiene.
+- **Burndown:** lo que queda cada vez que cambia, desde que empieza hasta que se cierra el sprint, junto al ritmo ideal: de todo al empezar a nada al acabar su último día. Lo que se añade, se reabre o se vuelve a estimar lo sube. Los cambios de un mismo instante son un solo paso. Al cerrar el sprint se queda como estaba, antes de que las tareas sin terminar salgan de él (D56). Al principio se ve el del sprint abierto o, si no hay, el del último que se cerró; se puede elegir otro.
+- **Velocidad:** los diez últimos sprints cerrados. Lo comprometido es todo lo que había en el sprint al empezar; lo terminado, lo que estaba hecho al cerrarlo, también si se añadió después.
+- **Distribución:** en qué está cada tarea ahora, sea del tipo que sea, por estado (también los vacíos, en el orden del flujo), por persona (primero quien tiene más sin terminar) y por tipo. Cuenta tareas, no puntos. Una tarea eliminada no cuenta.
+- **HTTP:** `GET /organizations/{org}/projects/{project}/reports?sprint=`, en el servidor y en el modo local. Un sprint que no ha empezado no tiene burndown: 404 `sprint_not_found`.
+- **El dibujo:** sin biblioteca de gráficos, por el peso. Las barras están en las tablas que dicen sus números; el burndown se lee con el puntero, con las flechas y en su tabla por días. Solo tinta y gris: el naranja es para la acción principal (`DESIGN.es.md`).
+- **Descartado:** una tabla con una foto de cada sprint, que repetiría lo guardado y podría contradecirlo; una línea con el alcance del sprint; la distribución en puntos; informes para proyectos sin sprints, más allá de la distribución.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

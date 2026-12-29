@@ -1785,6 +1785,18 @@ Date of this round: November 10, 2026.
 - **When it is read:** on every return to the tab, keeping what was on screen until the answer arrives. It does not change by itself while it is being looked at, also when the change is made from the panel of an issue: the entries would move under whoever is reading them.
 - **Discarded:** a table of its own fed by events, which would repeat what is already stored; filtering by person or by kind, which nobody has asked for.
 
+## D97 · The reports of the project (E10-1)
+
+- **Decision (2026-12-29):** each project has the "Reports" tab: the burndown of a sprint, the velocity of the last ones and the distribution of its issues. Whoever may see the project sees them, also with read-only access.
+- **Where they come from:** the changes already kept in `CHANGE_EVENT` (D12, D18). `ProjectLog` has a second read that brings, in order, only the ones that count, and the domain goes through them from the first to the last. Nothing is stored and there is no migration, so the reports also tell about the sprints from before they existed. Every visit reads them again.
+- **What counts in a sprint:** stories, tasks and bugs, which are what is planned (D55). A subtask is part of its parent and an epic is not planned. They are seen in points or in issues; at first in points, or in issues if no sprint has any.
+- **Burndown:** what is left each time it changes, from the start until the sprint is closed, next to the ideal pace: from all of it at the start to nothing at the end of its last day. What is added, reopened or estimated again raises it. The changes of the same instant are one step. When a sprint is closed it stays as it was, before the unfinished issues leave it (D56). At first the one of the open sprint is seen, or the one of the last closed; another can be chosen.
+- **Velocity:** the last ten closed sprints. What was committed is everything in the sprint when it started; what was completed, what was done when it was closed, also if it was added later.
+- **Distribution:** where every issue is now, whatever its type, by status (also the empty ones, in the order of the workflow), by person (whoever has the most unfinished first) and by type. It counts issues, not points. A deleted issue does not count.
+- **HTTP:** `GET /organizations/{org}/projects/{project}/reports?sprint=`, on the server and in the local mode. A sprint that has not started has no burndown: 404 `sprint_not_found`.
+- **Drawing:** without a chart library, for the weight. The bars live in the tables that say their numbers; the burndown is read with the pointer, with the arrow keys and in its table by day. Only ink and grey: orange is for the main action (`DESIGN.md`).
+- **Discarded:** a table with a snapshot of each sprint, which would repeat what is stored and could contradict it; a line with the scope of the sprint; the distribution in points; reports for projects without sprints, beyond the distribution.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

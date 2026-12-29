@@ -51,7 +51,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S18 · Instalar el escritorio y descargar sus plugins**: primero E13-6 (empezada, D92), que crea el sitio desde el que se descarga todo, y después E11-5 a E11-9 (hechas, D93). La aplicación de escritorio deja de llevar dentro los plugins que no se usan: se descargan desde la página «Plugins». El servidor sigue igual, y los plugins de otras personas quedan para más adelante.
 
-**S19 · Ver cómo va el proyecto**: el panel de épicas que faltaba de E6-4 (hecho, D95), E10-2 (la actividad del proyecto; hecha, D96) y E10-1 (burndown, velocidad y distribución).
+**S19 · Ver cómo va el proyecto**: el panel de épicas que faltaba de E6-4 (hecho, D95), E10-2 (la actividad del proyecto; hecha, D96) y E10-1 (burndown, velocidad y distribución; hecha, D97).
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -160,7 +160,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 
 | ID    | Sprint | Historia                                                                            | Hecha |
 | ----- | ------ | ----------------------------------------------------------------------------------- | ----- |
-| E10-1 | S19    | Como **miembro**, quiero ver el burndown, la velocidad y la distribución de tareas. |       |
+| E10-1 | S19    | Como **miembro**, quiero ver el burndown, la velocidad y la distribución de tareas. | ✅    |
 | E10-2 | S19    | Como **miembro**, quiero un registro de la actividad del proyecto.                  | ✅    |
 
 ### E13 · Plataforma

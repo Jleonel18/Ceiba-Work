@@ -51,7 +51,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S18 · Installing the desktop and downloading its plugins**: first E13-6 (started, D92), which creates the place everything is downloaded from, and then E11-5 to E11-9 (done, D93). The desktop application stops carrying the plugins that are not used: they are downloaded from the "Plugins" page. The server stays the same, and other people's plugins are left for later.
 
-**S19 · Seeing how the project goes**: the epics panel missing from E6-4 (done, D95), E10-2 (the activity of the project; done, D96) and E10-1 (burndown, velocity and distribution).
+**S19 · Seeing how the project goes**: the epics panel missing from E6-4 (done, D95), E10-2 (the activity of the project; done, D96) and E10-1 (burndown, velocity and distribution; done, D97).
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -160,7 +160,7 @@ They will be the first plugin, together with the least of E11 (D69).
 
 | ID    | Sprint | Story                                                                                     | Done |
 | ----- | ------ | ----------------------------------------------------------------------------------------- | ---- |
-| E10-1 | S19    | As a **member**, I want to see the burndown, the velocity and the distribution of issues. |      |
+| E10-1 | S19    | As a **member**, I want to see the burndown, the velocity and the distribution of issues. | ✅   |
 | E10-2 | S19    | As a **member**, I want a log of the project's activity.                                  | ✅   |
 
 ### E13 · Platform
