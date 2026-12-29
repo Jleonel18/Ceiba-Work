@@ -22,7 +22,7 @@ use serde_json::json;
 use crate::error::issue_storage_error;
 use crate::issue_row::type_to_text;
 use crate::project_row::{role_to_text, template_to_text};
-use crate::workflow_row::{category_to_text, workflow_template_to_text};
+use crate::workflow_row::{board_mode_to_text, category_to_text, workflow_template_to_text};
 
 /// The values of one row of `change_event`.
 pub(crate) struct EventRow {
@@ -384,6 +384,9 @@ pub(crate) fn workflow_event_row(event: &WorkflowEvent) -> EventRow {
         }),
         WorkflowEvent::StatusesReordered { order, .. } => json!({
             "order": order.iter().map(|id| id.as_id().to_string()).collect::<Vec<_>>(),
+        }),
+        WorkflowEvent::BoardModeChanged { mode, .. } => json!({
+            "mode": board_mode_to_text(*mode),
         }),
         WorkflowEvent::BoardColumnsConfigured { columns, .. } => json!({
             "columns": columns

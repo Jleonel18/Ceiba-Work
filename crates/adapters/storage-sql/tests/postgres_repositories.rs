@@ -2792,6 +2792,19 @@ async fn workflow_the_columns_of_the_board_are_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn workflow_the_mode_of_the_board_is_kept() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    workflow_contract::the_mode_of_the_board_is_kept(
+        &database.storage.workflows(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn workflow_a_save_from_a_stale_copy_stores_nothing() {
     let Some(database) = TestDatabase::create().await else {
         return;
@@ -4238,6 +4251,19 @@ async fn issue_a_backlog_reordering_looks_at_the_sprint_stored() {
         return;
     };
     issue_contract::a_backlog_reordering_looks_at_the_sprint_stored(
+        &database.storage.issues(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_a_reordering_finds_the_neighbour_where_it_is_seen() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    issue_contract::a_reordering_finds_the_neighbour_where_it_is_seen(
         &database.storage.issues(),
         database.stored_event_ids(),
     )

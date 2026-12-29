@@ -3,8 +3,8 @@
 //! checked where they are decoded (`activity_row.rs`).
 
 use ceiba_insights::domain::{
-    AccountId, Activity, Change, Happening, IssueId, IssueRef, IssueType, ProjectId, Role,
-    SprintId, SprintPlan, Status, StatusGroup, StatusId,
+    AccountId, Activity, BoardMode, Change, Happening, IssueId, IssueRef, IssueType, ProjectId,
+    Role, SprintId, SprintPlan, Status, StatusGroup, StatusId,
 };
 use serde_json::{Value, json};
 
@@ -106,6 +106,16 @@ pub fn row_of(project: ProjectId, entry: &Activity) -> (&'static str, String) {
             ("StatusCategoryChanged", payload)
         }
         Happening::StatusRemoved { name } => ("StatusRemoved", named(name)),
+        Happening::BoardModeChanged { mode } => {
+            let mode = match mode {
+                BoardMode::Sprint => "sprint",
+                BoardMode::Kanban => "kanban",
+            };
+            (
+                "BoardModeChanged",
+                by("account_id", json!({ "mode": mode })),
+            )
+        }
         Happening::ProjectCreated => ("ProjectCreated", by("account_id", json!({}))),
         Happening::ProjectEdited => ("ProjectEdited", by("edited_by", json!({}))),
         Happening::ProjectRulesChanged => ("ProjectRulesChanged", by("changed_by", json!({}))),
