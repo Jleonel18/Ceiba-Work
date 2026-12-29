@@ -216,7 +216,8 @@ El quinto plugin, en `crates/plugins/ai` (E14-1 a E14-4, E14-8, D76, D81): pregu
 
 ### insights
 
-- La actividad del proyecto y el historial de la tarea son vistas del mismo flujo de `ChangeEvent`. El historial de E4-7 incluye solo `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` y `CommentAdded`; excluye `IssueRanked`, las preferencias `IssueWatched`/`IssueUnwatched` y `IssueDeleted` (una tarea eliminada no se ve).
+- **`Activity`** (E10-2, D96) — una entrada de la actividad del proyecto: quién hizo qué y cuándo. Lo que pasó es un `Happening`, con los nombres que las cosas tenían entonces.
+- La actividad del proyecto y el historial de la tarea son vistas del mismo flujo de `ChangeEvent`. El historial de E4-7 incluye solo `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` y `CommentAdded`; excluye `IssueRanked`, las preferencias `IssueWatched`/`IssueUnwatched` y `IssueDeleted` (una tarea eliminada no se ve). La actividad añade lo que pasó con el proyecto, sus miembros, su flujo, sus sprints y sus versiones; de una tarea eliminada solo cuenta que se eliminó, y deja fuera lo que solo pueden ver los admins.
 - Burndown, velocidad y distribución se calculan a partir de esos eventos; por eso todo cambio de estado, puntos y sprint se registra con su fecha.
 
 ### automation

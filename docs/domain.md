@@ -216,7 +216,8 @@ The fifth plugin, in `crates/plugins/ai` (E14-1 to E14-4, E14-8, D76, D81): aski
 
 ### insights
 
-- The project activity and the issue history are views of the same `ChangeEvent` stream. The E4-7 history includes only `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` and `CommentAdded`; it excludes `IssueRanked`, the `IssueWatched`/`IssueUnwatched` preferences and `IssueDeleted` (a deleted issue is not visible).
+- **`Activity`** (E10-2, D96) — an entry of the project activity: who did what and when. What happened is a `Happening`, with the names things had then.
+- The project activity and the issue history are views of the same `ChangeEvent` stream. The E4-7 history includes only `IssueCreated`, `IssueFieldChanged`, `IssueTransitioned` and `CommentAdded`; it excludes `IssueRanked`, the `IssueWatched`/`IssueUnwatched` preferences and `IssueDeleted` (a deleted issue is not visible). The activity adds what happened to the project, its members, its workflow, its sprints and its versions; of a deleted issue it only tells its deletion, and it leaves out what only the admins may see.
 - Burndown, velocity and distribution are computed from those events; that is why every change of status, points and sprint is recorded with its date.
 
 ### automation

@@ -25,7 +25,7 @@ El MVP incluye el recorrido completo de un equipo en el servidor desde el navega
 | S6     | Tablero y backlog      | E5-4, E6-4, E13-3 (cierre) (hechas)                                                | En E6-4 entra ordenar el backlog. El panel de épicas llegó en el S19 (D95). Al cerrar este sprint, el MVP del servidor está completo. E13-3 se cierra con el recorrido del MVP probado de punta a punta, en la API y en el navegador (D58).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | S7     | Modo local             | E13-1 (hecha)                                                                        | Escritorio con Tauri 2 sobre SQLite, con las mismas pantallas. El escritorio ejecuta dentro la API del servidor, alcanzada por un protocolo propio de Tauri, con una cuenta local que no inicia sesión (D63). Seis partes: la cuenta local, el modo local del adaptador HTTP, el cableado compartido, `apps/desktop`, la interfaz en modo local y el cierre con el recorrido y las mediciones. Se cierra con el recorrido a mano en macOS; los de Linux y Windows quedan pendientes antes de distribuir, junto con medir el arranque en frío después de reiniciar el sistema (D63). La página de diagnóstico del protocolo (`apps/desktop/probe`) se quitó al cerrar E13-1. El escritorio conectado (E13-2) y subir un proyecto local (E2-5) quedan fuera del MVP.                          |
 
-El MVP completo (S1–S7) se publicó como la versión [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) el 15 de diciembre de 2026, desplegada en el servidor desde `main`. El escritorio todavía no tiene instaladores publicados: GitHub Actions ya los genera y los prueba en los tres sistemas (E13-6, D92). Antes de distribuirlo faltan los recorridos a mano en Linux y Windows, firmar las aplicaciones de macOS y Windows, el icono definitivo y medir el arranque en frío después de reiniciar (D63).
+El MVP completo (S1–S7) se publicó como la versión [v0.1.0](https://github.com/Jleonel18/Ceiba-Work/releases/tag/v0.1.0) el 15 de diciembre de 2026, desplegada en el servidor desde `main`. El escritorio todavía no tiene instaladores publicados: GitHub Actions ya los genera y los prueba en los tres sistemas (E13-6, D92). Antes de distribuirlo faltan los recorridos a mano en Linux y Windows, firmar las aplicaciones de macOS y Windows y medir el arranque en frío después de reiniciar (D63).
 
 Después del MVP: las historias marcadas «—», las partes que quedan fuera y la épica E19 (registros y errores).
 
@@ -51,7 +51,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S18 · Instalar el escritorio y descargar sus plugins**: primero E13-6 (empezada, D92), que crea el sitio desde el que se descarga todo, y después E11-5 a E11-9 (hechas, D93). La aplicación de escritorio deja de llevar dentro los plugins que no se usan: se descargan desde la página «Plugins». El servidor sigue igual, y los plugins de otras personas quedan para más adelante.
 
-**S19 · Ver cómo va el proyecto**: el panel de épicas que faltaba de E6-4 (hecho, D95), E10-2 (la actividad del proyecto) y E10-1 (burndown, velocidad y distribución).
+**S19 · Ver cómo va el proyecto**: el panel de épicas que faltaba de E6-4 (hecho, D95), E10-2 (la actividad del proyecto; hecha, D96) y E10-1 (burndown, velocidad y distribución).
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -161,7 +161,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | ID    | Sprint | Historia                                                                            | Hecha |
 | ----- | ------ | ----------------------------------------------------------------------------------- | ----- |
 | E10-1 | S19    | Como **miembro**, quiero ver el burndown, la velocidad y la distribución de tareas. |       |
-| E10-2 | S19    | Como **miembro**, quiero un registro de la actividad del proyecto.                  |       |
+| E10-2 | S19    | Como **miembro**, quiero un registro de la actividad del proyecto.                  | ✅    |
 
 ### E13 · Plataforma
 

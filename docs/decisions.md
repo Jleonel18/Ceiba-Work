@@ -1741,7 +1741,7 @@ Date of this round: November 10, 2026.
 - **On Windows,** the application opened a console as well: now it is a program with a window. Its logs still reach whoever starts it with the error output redirected.
 - **Scenarios:** `E13-6-instalar-el-escritorio.feature`, in `apps/desktop`. They need the application installed (`CEIBA_TEST_INSTALLED_APP` and `CEIBA_TEST_INSTALLERS`); without it they are skipped with a warning, like the PostgreSQL tests.
 - **Closes from D63** the packaging in CI.
-- **Missing to close E13-6:** the signatures, which need an Apple developer account and a certificate for Windows; the final icon; and walking through the application by hand on Windows and Linux (CONTRIBUTING, «The desktop, by hand»).
+- **Missing to close E13-6:** the signatures, which need an Apple developer account and a certificate for Windows; and walking through the application by hand on Windows and Linux (CONTRIBUTING, «The desktop, by hand»).
 
 ## D93 · The desktop downloads the plugins that are used (E11-5 to E11-9)
 
@@ -1772,6 +1772,18 @@ Date of this round: November 10, 2026.
 - **Ordering does not change:** the row lands next to the neighbour that is seen, and the server puts it right beside it in the whole section (D57). The hidden issues keep their order.
 - **On a phone** the panel folds behind the epic chosen: a long list would push the rows off the screen.
 - **Discarded:** writing the epic on every row, which does not fit on a phone; dragging an issue onto an epic to change its parent, which is already done in the panel of the issue or in bulk (E8-4).
+
+## D96 · The activity of the project (E10-2)
+
+- **Decision (2026-12-29):** each project has the "Activity" tab: what happened in it, by days and the newest first, with the hour, who did it and what they did. What happened to an issue is told in the words of its history (D50) and leads to its panel.
+- **Where it comes from:** the new module `insights` only reads. Every module already leaves its event in `CHANGE_EVENT` in the same transaction as the change (D12, D18), so nothing is stored twice: its port, `ProjectLog`, is a query. The only thing added is an index (migration `0049_project_activity`), without which each page would read the events of every project.
+- **Who sees it:** whoever may see the project, also with read-only access.
+- **What it leaves out:** what is not news for the project (ordering issues, watching one, saved filters, ordering the statuses, the steps before a status is removed and the workflow the project is born with) and what only its admins may see: its code, its repositories and its plugins.
+- **Of a deleted issue** only its deletion is seen, as D50 decided for its history. A page asked after an entry of an issue that has been deleted since then still works.
+- **Pages** of 50 entries, up to 100, after the last one seen: `GET /organizations/{org}/projects/{project}/activity?after=&limit=`, on the server and in the local mode.
+- **Names are the ones things had then**, except the title in the link to the issue, which is the current one. The key is the current one of the project with the number of the issue.
+- **When it is read:** on every return to the tab, keeping what was on screen until the answer arrives. It does not change by itself while it is being looked at, also when the change is made from the panel of an issue: the entries would move under whoever is reading them.
+- **Discarded:** a table of its own fed by events, which would repeat what is already stored; filtering by person or by kind, which nobody has asked for.
 
 ## Undecided
 

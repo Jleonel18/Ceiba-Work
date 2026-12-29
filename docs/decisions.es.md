@@ -1740,7 +1740,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **En Windows,** la aplicación abría además una consola: ahora es un programa de ventana. Sus registros siguen llegando a quien la arranca con la salida de errores redirigida.
 - **Escenarios:** `E13-6-instalar-el-escritorio.feature`, en `apps/desktop`. Necesitan la aplicación instalada (`CEIBA_TEST_INSTALLED_APP` y `CEIBA_TEST_INSTALLERS`); sin ella se saltan con un aviso, como las pruebas de PostgreSQL.
 - **Cierra de D63** el empaquetado en CI.
-- **Falta para cerrar E13-6:** las firmas, que necesitan una cuenta de desarrollador de Apple y un certificado para Windows; el icono definitivo; y recorrer la aplicación a mano en Windows y Linux (CONTRIBUTING, «El escritorio, a mano»).
+- **Falta para cerrar E13-6:** las firmas, que necesitan una cuenta de desarrollador de Apple y un certificado para Windows; y recorrer la aplicación a mano en Windows y Linux (CONTRIBUTING, «El escritorio, a mano»).
 
 ## D93 · El escritorio descarga los plugins que se usan (E11-5 a E11-9)
 
@@ -1771,6 +1771,18 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Ordenar no cambia:** la fila cae junto a la vecina que se ve, y el servidor la pone justo a su lado en la sección completa (D57). Las tareas escondidas conservan su orden.
 - **En el teléfono** el panel se pliega detrás de la épica elegida: una lista larga empujaría las filas fuera de la pantalla.
 - **Descartado:** escribir la épica en cada fila, que en un teléfono no cabe; arrastrar una tarea sobre una épica para cambiarle el padre, que ya se hace en el panel de la tarea o en bloque (E8-4).
+
+## D96 · La actividad del proyecto (E10-2)
+
+- **Decisión (2026-12-29):** cada proyecto tiene la pestaña «Actividad»: lo que ha pasado en él, por días y lo más reciente primero, con la hora, quién lo hizo y qué hizo. Lo que le pasó a una tarea se cuenta con las palabras de su historial (D50) y lleva a su panel.
+- **De dónde sale:** el módulo nuevo `insights` solo lee. Cada módulo ya deja su evento en `CHANGE_EVENT` en la misma transacción que el cambio (D12, D18), así que no se guarda nada dos veces: su puerto, `ProjectLog`, es una consulta. Lo único que se añade es un índice (migración `0049_project_activity`), sin el que cada página leería los eventos de todos los proyectos.
+- **Quién la ve:** quien puede ver el proyecto, también con solo lectura.
+- **Qué deja fuera:** lo que no es noticia para el proyecto (ordenar tareas, observar una, los filtros guardados, ordenar los estados, los pasos antes de quitar un estado y el flujo con el que nace el proyecto) y lo que solo pueden ver sus admins: su código, sus repositorios y sus plugins.
+- **De una tarea eliminada** solo se ve que se eliminó, como decidió D50 para su historial. Una página pedida después de una entrada de una tarea que se eliminó entretanto sigue funcionando.
+- **Páginas** de 50 entradas, hasta 100, después de la última vista: `GET /organizations/{org}/projects/{project}/activity?after=&limit=`, en el servidor y en el modo local.
+- **Los nombres son los que las cosas tenían entonces**, salvo el título en el enlace a la tarea, que es el actual. La clave es la actual del proyecto con el número de la tarea.
+- **Cuándo se lee:** cada vez que se vuelve a la pestaña, conservando lo que se veía hasta que llega la respuesta. No cambia sola mientras se mira, tampoco cuando el cambio se hace desde el panel de una tarea: las entradas se moverían debajo de quien las lee.
+- **Descartado:** una tabla propia alimentada por eventos, que repetiría lo que ya está guardado; filtrar por persona o por tipo, que nadie ha pedido.
 
 ## Sin decidir
 
