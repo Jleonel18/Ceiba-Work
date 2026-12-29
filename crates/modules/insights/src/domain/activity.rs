@@ -30,6 +30,13 @@ pub enum StatusGroup {
     Done,
 }
 
+/// How the board of a project works, as this module tells it (E5-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardMode {
+    Sprint,
+    Kanban,
+}
+
 /// The issue something happened to. Its key is that of the project, which
 /// may have changed since, with this number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,6 +122,10 @@ pub enum Happening {
     StatusRemoved {
         name: String,
     },
+    /// The board went from sprints to continuous, or back (E5-3, D100).
+    BoardModeChanged {
+        mode: BoardMode,
+    },
     ProjectCreated,
     ProjectEdited,
     ProjectRulesChanged,
@@ -153,6 +164,7 @@ impl Happening {
             | Self::StatusRenamed { .. }
             | Self::StatusRegrouped { .. }
             | Self::StatusRemoved { .. }
+            | Self::BoardModeChanged { .. }
             | Self::ProjectCreated
             | Self::ProjectEdited
             | Self::ProjectRulesChanged

@@ -9,7 +9,7 @@ mod change;
 mod references;
 mod reports;
 
-pub use activity::{Activity, Happening, IssueRef, IssueType, Role, StatusGroup};
+pub use activity::{Activity, BoardMode, Happening, IssueRef, IssueType, Role, StatusGroup};
 pub use change::{Change, ProjectChange, SprintPlan, Status};
 pub use references::{AccountId, IssueId, OrganizationId, ProjectId, SprintId, StatusId};
 pub use reports::{
