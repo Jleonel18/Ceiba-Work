@@ -19,9 +19,9 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Burndown, Reports};
 use ceiba_ui::gateway::{
-    AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
-    IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement, ProjectAi,
-    StatusGroup, StatusId, Workflow, WorkflowChange,
+    AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardColumn, BoardIssue, BoardStatus,
+    FileContent, IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement,
+    ProjectAi, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::gateway::{ChangedIssues, DeletedIssues, IssuesChange, RefusedIssue};
 use ceiba_ui::gateway::{ImportFailure, ImportPreview, ImportReport, Separator};
@@ -223,7 +223,44 @@ pub fn template_workflow(server: &FakeServer, language: Language) -> Workflow {
     let default_done = statuses[2].id.clone();
     Workflow {
         statuses,
+        columns: Vec::new(),
         default_done,
+    }
+}
+
+/// A move asked for: the issue, from, to, placement and neighbour status.
+pub type MoveRequest = (IssueId, StatusId, StatusId, Placement, Option<StatusId>);
+
+/// The workflow as the API writes it (D98). The fake stores in `columns`
+/// only which statuses are together, so that the scenarios may change the
+/// statuses directly: here every status gets its column, a run of
+/// consecutive ones, and a column left with one is named like it.
+fn shown(workflow: &Workflow) -> Workflow {
+    let mut columns: Vec<(Option<usize>, BoardColumn)> = Vec::new();
+    for status in &workflow.statuses {
+        let stored = workflow
+            .columns
+            .iter()
+            .position(|column| column.statuses.contains(&status.id));
+        match columns.last_mut() {
+            Some((last, column)) if stored.is_some() && *last == stored => {
+                if let Some(index) = stored {
+                    column.name = workflow.columns[index].name.clone();
+                }
+                column.statuses.push(status.id.clone());
+            }
+            _ => columns.push((
+                stored,
+                BoardColumn {
+                    name: status.name.clone(),
+                    statuses: vec![status.id.clone()],
+                },
+            )),
+        }
+    }
+    Workflow {
+        columns: columns.into_iter().map(|(_, column)| column).collect(),
+        ..workflow.clone()
     }
 }
 
@@ -305,7 +342,7 @@ pub struct FakeServer {
     /// Every edit of an issue asked for, refused or not (E4-2).
     pub edit_requests: RefCell<Vec<(IssueId, IssueEdit)>>,
     /// Every move of an issue asked for, refused or not (E4-3).
-    pub move_requests: RefCell<Vec<(IssueId, StatusId, StatusId, Placement)>>,
+    pub move_requests: RefCell<Vec<MoveRequest>>,
     /// Every order of an issue in the backlog asked for, refused or not
     /// (E6-4).
     pub rank_requests: RefCell<Vec<(IssueId, Placement)>>,
@@ -2373,12 +2410,14 @@ impl Gateway for FakeServer {
         from: &StatusId,
         to: &StatusId,
         placement: &Placement,
+        neighbour_status: Option<&StatusId>,
     ) -> Result<BoardIssue, GatewayError> {
         self.move_requests.borrow_mut().push((
             issue.clone(),
             from.clone(),
             to.clone(),
             placement.clone(),
+            neighbour_status.cloned(),
         ));
         self.enter(Call::MoveIssue)?;
         let (_, role) = self.project_role(organization, project)?;
@@ -2404,8 +2443,11 @@ impl Gateway for FakeServer {
             if stored.status != *from {
                 return Err(Self::code("changed_meanwhile"));
             }
-            let new_rank =
-                rank_next_to(&found.issues, issue, placement, |other| other.status == *to)?;
+            // The neighbour is where whoever drops it sees it (D98).
+            let seen = neighbour_status.unwrap_or(to);
+            let new_rank = rank_next_to(&found.issues, issue, placement, |other| {
+                other.status == *seen
+            })?;
             let stored = found
                 .issues
                 .iter_mut()
@@ -3264,7 +3306,8 @@ impl Gateway for FakeServer {
         self.with_project_id(project, |found| {
             found
                 .workflow
-                .clone()
+                .as_ref()
+                .map(shown)
                 .ok_or_else(|| Self::code("workflow_not_prepared"))
         })
     }
@@ -3340,6 +3383,20 @@ impl Gateway for FakeServer {
                     workflow.statuses[index].group = *group;
                 }
                 WorkflowChange::Reorder(order) => {
+                    if order.len() != workflow.statuses.len() {
+                        return Err(Self::code("incomplete_status_order"));
+                    }
+                    // Ordering moves whole columns (D98).
+                    for column in shown(workflow).columns {
+                        let at: Vec<usize> = column
+                            .statuses
+                            .iter()
+                            .filter_map(|id| order.iter().position(|other| other == id))
+                            .collect();
+                        if at.windows(2).any(|pair| pair[1] != pair[0] + 1) {
+                            return Err(Self::code("column_split"));
+                        }
+                    }
                     let mut reordered = Vec::new();
                     for status in order {
                         let index = position(status, workflow)?;
@@ -3355,8 +3412,48 @@ impl Gateway for FakeServer {
                     position(status, workflow)?;
                     workflow.default_done = status.clone();
                 }
+                WorkflowChange::ConfigureColumns(columns) => {
+                    let named: Vec<&StatusId> =
+                        columns.iter().flat_map(|column| &column.statuses).collect();
+                    if named.len() != workflow.statuses.len()
+                        || workflow.statuses.iter().any(|s| !named.contains(&&s.id))
+                    {
+                        return Err(Self::code("incomplete_status_order"));
+                    }
+                    let mut reordered = Vec::new();
+                    for status in named {
+                        let index = position(status, workflow)?;
+                        reordered.push(workflow.statuses[index].clone());
+                    }
+                    let mut saved = Vec::new();
+                    for column in columns {
+                        if column.statuses.is_empty() {
+                            return Err(Self::code("column_without_statuses"));
+                        }
+                        if column.statuses.len() < 2 {
+                            continue;
+                        }
+                        let name = column.name.as_deref().unwrap_or_default().trim();
+                        if name.is_empty() {
+                            return Err(Self::code("column_name_missing"));
+                        }
+                        if name.chars().count() > 40 {
+                            return Err(Self::code("column_name_too_long"));
+                        }
+                        saved.push(BoardColumn {
+                            name: name.to_owned(),
+                            statuses: column.statuses.clone(),
+                        });
+                    }
+                    let before = shown(workflow).columns;
+                    workflow.statuses = reordered;
+                    workflow.columns = saved;
+                    if shown(workflow).columns == before {
+                        return Err(Self::code("columns_unchanged"));
+                    }
+                }
             }
-            Ok(workflow.clone())
+            Ok(shown(workflow))
         })?;
         self.answer(Call::ChangeWorkflow)?;
         Ok(saved)

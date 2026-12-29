@@ -632,11 +632,30 @@ pub struct BoardStatus {
     pub retiring: bool,
 }
 
+/// A column of the board (E5-5, D98): a run of consecutive statuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardColumn {
+    /// The one to show: with a single status, the status's own.
+    pub name: String,
+    pub statuses: Vec<StatusId>,
+}
+
+/// A column as the «Board columns» window saves it (D98): named only when
+/// it has several statuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnDraft {
+    pub name: Option<String>,
+    pub statuses: Vec<StatusId>,
+}
+
 /// The workflow of a project, as the API gives it (D38): its statuses in
-/// the order of the board, and which one is the default done status.
+/// the order of the board, its columns and which one is the default done
+/// status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workflow {
     pub statuses: Vec<BoardStatus>,
+    /// Every status is in exactly one, in the order of `statuses` (D98).
+    pub columns: Vec<BoardColumn>,
     pub default_done: StatusId,
 }
 
@@ -1256,6 +1275,8 @@ pub enum WorkflowChange {
     Reorder(Vec<StatusId>),
     Remove(StatusId),
     MakeDefaultDone(StatusId),
+    /// Every column of the board, saved whole (E5-5, D98).
+    ConfigureColumns(Vec<ColumnDraft>),
 }
 
 impl WorkflowChange {
@@ -1285,6 +1306,32 @@ impl WorkflowChange {
             }
             Self::Remove(id) => status(id).is_none(),
             Self::MakeDefaultDone(id) => workflow.default_done == *id,
+            Self::ConfigureColumns(asked) => {
+                // The layout of the statuses named, among those still there.
+                let named = |id: &&StatusId| asked.iter().any(|c| c.statuses.contains(id));
+                let read: Vec<(Vec<&StatusId>, &str)> = workflow
+                    .columns
+                    .iter()
+                    .map(|c| (c.statuses.iter().filter(named).collect(), c.name.as_str()))
+                    .filter(|(statuses, _): &(Vec<&StatusId>, _)| !statuses.is_empty())
+                    .collect();
+                let asked: Vec<(Vec<&StatusId>, Option<&str>)> = asked
+                    .iter()
+                    .map(|c| {
+                        let there = c.statuses.iter().filter(|id| status(id).is_some());
+                        (there.collect(), c.name.as_deref())
+                    })
+                    .filter(|(statuses, _): &(Vec<&StatusId>, _)| !statuses.is_empty())
+                    .collect();
+                read.len() == asked.len()
+                    && read
+                        .iter()
+                        .zip(&asked)
+                        .all(|((read, shown), (asked, name))| {
+                            read == asked
+                                && (asked.len() < 2 || name.map(str::trim) == Some(*shown))
+                        })
+            }
         }
     }
 }
@@ -1931,6 +1978,9 @@ pub trait Gateway {
     /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/status`
     /// (E4-3, E5-4): moves the issue from `from` to `to`, placed as
     /// `placement` says, and answers it as it was stored.
+    /// `neighbour_status` is where we see the neighbour, when it is not `to`
+    /// (D98).
+    #[allow(clippy::too_many_arguments)]
     async fn move_issue(
         &self,
         organization: &OrganizationId,
@@ -1939,6 +1989,7 @@ pub trait Gateway {
         from: &StatusId,
         to: &StatusId,
         placement: &Placement,
+        neighbour_status: Option<&StatusId>,
     ) -> Result<BoardIssue, GatewayError>;
 
     /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/rank`
