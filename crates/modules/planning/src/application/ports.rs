@@ -194,6 +194,15 @@ pub trait ProjectRules {
     ) -> impl Future<Output = Result<PlanningRules, StorageError>> + Send;
 }
 
+/// The board is owned by `workflow`: whether the one of a project is worked
+/// by sprints, or is continuous and none starts (E5-3, D100).
+pub trait SprintBoard {
+    fn takes_sprints(
+        &self,
+        project: ProjectId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+}
+
 /// The issues are owned by `issues`: whether a version has any that is not
 /// in a status of the done group, which releasing it would move (D84).
 pub trait OpenIssues {

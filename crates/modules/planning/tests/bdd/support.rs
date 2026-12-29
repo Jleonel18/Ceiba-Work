@@ -119,6 +119,7 @@ pub enum Rejection {
     Violation(ceiba_planning::domain::SprintViolation),
     ChangedMeanwhile,
     AnotherSprintActive,
+    BoardWithoutSprints,
     DestinationNotPlanned,
     Storage,
 }
@@ -159,6 +160,7 @@ impl From<ceiba_planning::application::StartSprintError> for Rejection {
             E::Violation(violation) => Self::Violation(violation),
             E::ChangedMeanwhile => Self::ChangedMeanwhile,
             E::AnotherSprintActive => Self::AnotherSprintActive,
+            E::BoardWithoutSprints => Self::BoardWithoutSprints,
             E::Storage(_) => Self::Storage,
         }
     }
