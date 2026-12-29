@@ -968,6 +968,15 @@ impl App {
         let Some(row) = board.issue(&issue).cloned() else {
             return Vec::new();
         };
+        // In a continuous board the neighbour may be in another planned
+        // sprint: the server is told where it is seen (E5-3, D100).
+        let neighbour_sprint = match &placement {
+            Placement::After(neighbour) | Placement::Before(neighbour) => board
+                .issue(neighbour)
+                .map(|neighbour| neighbour.sprint.clone())
+                .filter(|sprint| *sprint != row.sprint),
+            Placement::Keep => None,
+        };
         board.card_move = Some(CardMove {
             ticket,
             issue: issue.clone(),
@@ -987,6 +996,7 @@ impl App {
             project,
             issue,
             placement,
+            neighbour_sprint,
         )]
     }
 

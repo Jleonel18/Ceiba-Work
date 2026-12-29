@@ -144,6 +144,12 @@ impl App {
         {
             return self.remove_column();
         }
+        if self
+            .project_page_mut()
+            .is_some_and(|page| page.tab == ProjectTab::Board && page.board.changing_mode.is_some())
+        {
+            return self.change_board_mode();
+        }
         if matches!(self.screen, Screen::Project(_)) {
             return self.confirm_project_dialog();
         }
@@ -197,6 +203,7 @@ impl App {
     pub(super) fn close_page_dialog(&mut self) {
         if let Some(board) = self.board_mut() {
             board.menu = None;
+            board.leave_mode_dialog();
             if !board
                 .removing
                 .as_ref()

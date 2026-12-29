@@ -284,6 +284,9 @@ pub enum Msg {
     /// The limit typed for the column that has the status (E5-2).
     BoardColumnLimitTyped(StatusId, String),
     BoardColumnsSaved,
+    /// «Cambiar», next to how the board works (E5-3, D100): the dialog,
+    /// confirmed with [`Msg::DialogConfirmed`].
+    BoardModePressed,
     /// The issues on the board (E4-1, D44).
     RetryIssuesPressed,
     /// «Sprint activo» or «Todas» above the board (E6-2, D55).
@@ -878,8 +881,16 @@ pub enum Command {
         Option<StatusId>,
     ),
     /// Orders the issue in the backlog view, next to an issue of its own
-    /// section (E6-4, D57); answered with [`Msg::IssueMoved`].
-    RankIssue(Ticket, OrganizationId, ProjectId, IssueId, Placement),
+    /// section (E6-4, D57); answered with [`Msg::IssueMoved`]. The last is
+    /// the sprint of the neighbour when it is another one (E5-3, D100).
+    RankIssue(
+        Ticket,
+        OrganizationId,
+        ProjectId,
+        IssueId,
+        Placement,
+        Option<Option<String>>,
+    ),
     /// Deletes the issue (E4-8).
     /// With how many subtasks the person was told would go too (E2-6).
     DeleteIssue(Ticket, OrganizationId, ProjectId, IssueId, usize),
@@ -1465,6 +1476,7 @@ impl App {
                 self.edit_board_columns(|draft| draft.limit(&status, limit))
             }
             Msg::BoardColumnsSaved => self.save_board_columns(),
+            Msg::BoardModePressed => self.open_board_mode(),
             Msg::FinishRemovalPressed(status) => self.finish_removal(status),
             Msg::Waited(ticket) => self.waited(ticket),
             Msg::WorkflowLoaded(ticket, answer) => self.workflow_loaded(ticket, answer),
@@ -2386,6 +2398,7 @@ impl App {
                     None => Vec::new(),
                 };
                 commands.extend(self.load_tab());
+                commands.extend(self.learn_board_mode());
                 commands.extend(self.learn_github());
                 commands.extend(self.learn_ai());
                 commands.extend(self.learn_project_plugins());

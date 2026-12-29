@@ -21,9 +21,9 @@ use ceiba_ui::gateway::{
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Happened};
 use ceiba_ui::gateway::{
-    BoardColumn, BoardIssue, BoardStatus, FileContent, IssueAttachment, IssueComment, IssueEdit,
-    IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType, IssueWatcher,
-    NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
+    BoardColumn, BoardIssue, BoardMode, BoardStatus, FileContent, IssueAttachment, IssueComment,
+    IssueEdit, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage, IssueId, IssueType,
+    IssueWatcher, NewIssue, Placement, Priority, StatusGroup, StatusId, Workflow, WorkflowChange,
 };
 use ceiba_ui::gateway::{
     Burndown, BurndownStep, Progress, ReportedSprint, Reports, SprintVelocity, StatusShare, Work,
@@ -1041,6 +1041,7 @@ struct WorkflowBody {
 
 #[derive(Deserialize)]
 struct BoardBody {
+    mode: String,
     columns: Vec<ColumnBody>,
 }
 
@@ -1090,8 +1091,42 @@ impl WorkflowBody {
             statuses,
             columns,
             default_done: StatusId(self.default_done),
+            mode: board_mode(&self.board.mode)?,
         })
     }
+}
+
+/// How the board works, as the API names it (E5-3, D100).
+fn board_mode(text: &str) -> Result<BoardMode, GatewayError> {
+    match text {
+        "sprint" => Ok(BoardMode::Sprint),
+        "kanban" => Ok(BoardMode::Kanban),
+        _ => Err(unreadable()),
+    }
+}
+
+fn mode_body(mode: BoardMode) -> serde_json::Value {
+    let mode = match mode {
+        BoardMode::Sprint => "sprint",
+        BoardMode::Kanban => "kanban",
+    };
+    serde_json::json!({ "mode": mode })
+}
+
+/// What `PUT …/issues/{issue}/rank` sends (D57, D100): the neighbour's
+/// sprint only when it is not that of the issue, `null` for none.
+fn rank_body(placement: &Placement, sprint: Option<Option<&str>>) -> serde_json::Value {
+    // The interface never sends `Keep` (D57): a drop in its own place does
+    // not ask the server.
+    let mut body = match placement {
+        Placement::Keep => serde_json::json!({}),
+        Placement::After(neighbour) => serde_json::json!({ "after": neighbour.0 }),
+        Placement::Before(neighbour) => serde_json::json!({ "before": neighbour.0 }),
+    };
+    if let Some(sprint) = sprint {
+        body["neighbour_sprint"] = sprint.into();
+    }
+    body
 }
 
 /// What `PUT …/workflow/columns` sends: no name for a column of one status.
@@ -2031,6 +2066,9 @@ impl Gateway for HttpGateway {
                 format!("{base}/columns"),
                 Some(columns_body(from, columns)),
             ),
+            WorkflowChange::SetMode(mode) => {
+                ("PUT", format!("{base}/mode"), Some(mode_body(*mode)))
+            }
         };
         let body = body.map(|body| body.to_string());
         fetch(method, &path, body, |text| {
@@ -2231,19 +2269,14 @@ impl Gateway for HttpGateway {
         project: &ProjectId,
         issue: &IssueId,
         placement: &Placement,
+        neighbour_sprint: Option<Option<&str>>,
     ) -> Result<BoardIssue, GatewayError> {
         let path = format!(
             "{}/{}/rank",
             project_path(organization, project, "/issues"),
             issue.0
         );
-        // The interface never sends `Keep` (D57): a drop in its own place
-        // does not ask the server.
-        let body = match placement {
-            Placement::Keep => serde_json::json!({}),
-            Placement::After(neighbour) => serde_json::json!({ "after": neighbour.0 }),
-            Placement::Before(neighbour) => serde_json::json!({ "before": neighbour.0 }),
-        };
+        let body = rank_body(placement, neighbour_sprint);
         fetch("PUT", &path, Some(body.to_string()), |text| {
             read::<IssueBody>(&text)?.issue()
         })
@@ -2962,6 +2995,9 @@ enum HappenedBody {
     ProjectCreated,
     ProjectEdited,
     ProjectRulesChanged,
+    BoardModeChanged {
+        mode: String,
+    },
     MemberAdded {
         account_id: String,
         role: String,
@@ -3095,6 +3131,9 @@ impl ActivityEntryBody {
             HappenedBody::ProjectCreated => Happened::ProjectCreated,
             HappenedBody::ProjectEdited => Happened::ProjectEdited,
             HappenedBody::ProjectRulesChanged => Happened::ProjectRulesChanged,
+            HappenedBody::BoardModeChanged { mode } => {
+                Happened::BoardModeChanged(board_mode(&mode)?)
+            }
             HappenedBody::MemberAdded {
                 account_id,
                 role: as_,
@@ -3901,6 +3940,44 @@ mod tests {
                 "from": [{ "statuses": ["a"], "wip_limit": 3 }],
                 "columns": [{ "statuses": ["a"] }, { "statuses": ["b"], "wip_limit": 999 }],
             })
+        );
+    }
+
+    /// How the board works (E5-3, D100), and the sprint of a neighbour in
+    /// the rank of an issue: sent only when asked to.
+    #[test]
+    fn reads_and_writes_the_board_mode() {
+        let body = |mode: &str| {
+            format!(
+                r#"{{"statuses":[{{"status_id":"a","name":"Uno","category":"done"}}],
+                "board":{{"mode":"{mode}","columns":[]}},"default_done":"a"}}"#
+            )
+        };
+        let mode = |text: &str| {
+            read::<WorkflowBody>(&body(text))
+                .and_then(WorkflowBody::workflow)
+                .map(|workflow| workflow.mode)
+        };
+        assert_eq!(mode("sprint"), Ok(BoardMode::Sprint));
+        assert_eq!(mode("kanban"), Ok(BoardMode::Kanban));
+        assert_eq!(mode("scrumban"), Err(unreadable()));
+        assert_eq!(
+            mode_body(BoardMode::Kanban),
+            serde_json::json!({ "mode": "kanban" })
+        );
+        assert_eq!(
+            mode_body(BoardMode::Sprint),
+            serde_json::json!({ "mode": "sprint" })
+        );
+        let after = Placement::After(IssueId("b".into()));
+        assert_eq!(rank_body(&after, None), serde_json::json!({ "after": "b" }));
+        assert_eq!(
+            rank_body(&after, Some(None)),
+            serde_json::json!({ "after": "b", "neighbour_sprint": null })
+        );
+        assert_eq!(
+            rank_body(&Placement::Before(IssueId("b".into())), Some(Some("s"))),
+            serde_json::json!({ "before": "b", "neighbour_sprint": "s" })
         );
     }
 

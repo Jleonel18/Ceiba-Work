@@ -5,7 +5,7 @@ use super::{App, Command, Route, Screen, Ticket};
 use crate::gateway::{GatewayError, ProjectId, StatusGroup, StatusId, Workflow, WorkflowChange};
 use crate::screens::account::Loadable;
 use crate::screens::board::{
-    Arranging, Board, BoardNotice, ColumnNameError, NewStatus, PREPARING_ATTEMPTS,
+    Arranging, Board, BoardNotice, ChangingMode, ColumnNameError, NewStatus, PREPARING_ATTEMPTS,
     PREPARING_WAIT_MS, Removing, Renaming, Shown, StatusNameError,
 };
 use crate::screens::project::{ProjectTab, ProjectView};
@@ -68,6 +68,7 @@ impl App {
         {
             page.board.arranging = None;
         }
+        page.board.leave_mode_dialog();
         // The selection of the list is of what is on screen (E8-4).
         if tab != ProjectTab::List {
             page.list.bulk.leave();
@@ -216,6 +217,50 @@ impl App {
         vec![Command::LoadWorkflow(ticket, organization, project)]
     }
 
+    /// Opened on a tab that does not read the board: its workflow is read
+    /// once, only to know whether there are sprints to show (E5-3, D100).
+    pub(super) fn learn_board_mode(&mut self) -> Vec<Command> {
+        if self
+            .project_page_mut()
+            .is_none_or(|page| page.board.loading.is_some())
+        {
+            return Vec::new();
+        }
+        self.read_board_mode()
+    }
+
+    /// Asks only how the board works, leaving the board as it is: no
+    /// notice, no wait and no second try of its own.
+    fn read_board_mode(&mut self) -> Vec<Command> {
+        let Some(organization) = self.organization() else {
+            return Vec::new();
+        };
+        let ticket = self.ticket();
+        let Some(page) = self.project_page_mut() else {
+            return Vec::new();
+        };
+        page.mode_read = Some(ticket);
+        vec![Command::LoadWorkflow(
+            ticket,
+            organization,
+            page.project.id.clone(),
+        )]
+    }
+
+    /// Reads how the board works again, after the server said it is not as
+    /// shown. A board never loaded stays so: loading it whole is left to
+    /// its tab.
+    pub(super) fn read_board_mode_again(&mut self) -> Vec<Command> {
+        if self
+            .board_mut()
+            .is_some_and(|board| matches!(board.workflow, Loadable::Loaded(_)))
+        {
+            self.load_workflow()
+        } else {
+            self.read_board_mode()
+        }
+    }
+
     pub(super) fn workflow_loaded(
         &mut self,
         ticket: Ticket,
@@ -227,6 +272,16 @@ impl App {
             return Vec::new();
         }
         let wait = self.ticket();
+        if let Some(page) = self.project_page_mut()
+            && page.mode_read == Some(ticket)
+        {
+            // Failed, the sprints stay as shown, and nothing is said.
+            page.mode_read = None;
+            if let Ok(workflow) = answer {
+                page.mode = Some(workflow.mode);
+            }
+            return Vec::new();
+        }
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };
@@ -467,6 +522,35 @@ impl App {
             from: draft.opened.clone(),
             columns: layout,
         };
+        self.send_change(ticket, change)
+    }
+
+    // The dialog that changes how the board works (E5-3, D100)
+
+    pub(super) fn open_board_mode(&mut self) -> Vec<Command> {
+        if let Some(board) = self.configurable_board()
+            && let Some(mode) = board.mode()
+        {
+            board.menu = None;
+            board.changing_mode = Some(ChangingMode::to_other_than(mode));
+        }
+        Vec::new()
+    }
+
+    pub(super) fn change_board_mode(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Some(board) = self.configurable_board() else {
+            return Vec::new();
+        };
+        // With active sprints there is nothing to confirm.
+        if board.blocking_sprints().is_some() {
+            return Vec::new();
+        }
+        let Some(changing) = &mut board.changing_mode else {
+            return Vec::new();
+        };
+        changing.pending = Some(ticket);
+        let change = WorkflowChange::SetMode(changing.to);
         self.send_change(ticket, change)
     }
 
@@ -826,12 +910,16 @@ impl App {
             .arranging
             .as_ref()
             .is_some_and(|draft| draft.pending == Some(ticket));
+        let moding = board
+            .changing_mode
+            .as_ref()
+            .is_some_and(|changing| changing.pending == Some(ticket));
         let shown = board
             .shown
             .as_ref()
             .filter(|shown| shown.ticket == ticket)
             .cloned();
-        if !adding && !renaming && !removing && !arranging && shown.is_none() {
+        if !adding && !renaming && !removing && !arranging && !moding && shown.is_none() {
             // Sent from a page that is gone: the one of the same project
             // that is open now may have read the board before it was saved.
             return match sent {
@@ -847,6 +935,9 @@ impl App {
         }
         if arranging && let Some(draft) = &mut board.arranging {
             draft.pending = None;
+        }
+        if moding && let Some(changing) = &mut board.changing_mode {
+            changing.pending = None;
         }
         // The group a removed column leaves, for `status_group_left_empty`.
         let removed_from = if removing {
@@ -880,6 +971,9 @@ impl App {
                 }
                 if arranging {
                     board.arranging = None;
+                }
+                if moding {
+                    board.changing_mode = None;
                 }
                 if shown.as_ref().is_some_and(|shown| shown.default_done) {
                     board.notice = Some(BoardNotice::NewDefaultDone);
@@ -920,6 +1014,25 @@ impl App {
                 return self.keep_polling();
             }
             board.arranging = None;
+        }
+        if moding {
+            match error.code() {
+                // The dialog stays, to say which sprints to close first.
+                Some("sprint_active") => {
+                    if let Some(changing) = &mut board.changing_mode {
+                        changing.refused = true;
+                    }
+                    let mut commands = self.load_sprints();
+                    commands.extend(self.keep_polling());
+                    return commands;
+                }
+                // Someone else changed it already: nothing to tell.
+                Some("board_mode_unchanged") => {
+                    board.changing_mode = None;
+                    return self.load_board();
+                }
+                _ => board.changing_mode = None,
+            }
         }
         // Kept to tell, when the board is read again, whether it was saved.
         board.unanswered = sent.map(|(_, change)| change);
@@ -976,6 +1089,7 @@ impl App {
             // page is built again for the new role.
             BoardNotice::NotAllowed => {
                 page.board.arranging = None;
+                page.board.changing_mode = None;
                 page.board.adding = None;
                 page.board.renaming = None;
                 self.refresh_project()

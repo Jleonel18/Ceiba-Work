@@ -10,19 +10,19 @@
 
 use std::time::Duration;
 
-use ceiba_ui::Msg;
 use ceiba_ui::gateway::{
-    AccountId, BoardIssue, BoardStatus, IssueHistoryEntry, IssueHistoryKind, IssueId, IssueType,
-    Priority, ProjectRole, StatusGroup, StatusId,
+    AccountId, BoardIssue, BoardMode, BoardStatus, IssueHistoryEntry, IssueHistoryKind, IssueId,
+    IssueType, Priority, ProjectId, ProjectRole, StatusGroup, StatusId,
 };
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::board::{
-    Board, BoardNotice, BoardScope, CardMoveNotice, ColumnNameError, DraftColumn, DraftStatus,
-    EditField, IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError,
-    IssueEditForm, IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab,
-    IssueTitleError, IssueWatchNotice, ParentError, StatusNameError,
+    BoardNotice, BoardScope, CardMoveNotice, ColumnNameError, DraftColumn, DraftStatus, EditField,
+    IssueCommentError, IssueCommentNotice, IssueDeleteNotice, IssueEditError, IssueEditForm,
+    IssueEditNotice, IssueFormNotice, IssueMoveNotice, IssuePanelTab, IssueTitleError,
+    IssueWatchNotice, ParentError, StatusNameError,
 };
 use ceiba_ui::screens::project::{ProjectMember, ProjectPage, SprintLabel};
+use ceiba_ui::{Msg, Route};
 use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -36,6 +36,7 @@ use super::{
     FailureNotice, NoticeBox, PlusIcon, Spinner, TextNotice, focus, focus_first_item, menu_keys,
     store,
 };
+use crate::address;
 use crate::store::Store;
 use crate::texts::{self, BoardTexts, Notice};
 use crate::time;
@@ -877,7 +878,7 @@ pub fn BoardTab() -> impl IntoView {
                     <span role="listitem"><i class=texts::group_mark(group) aria-hidden="true"></i>{move || bt().group(group)}</span>
                 }).collect_view()}
             </div>
-            <p class="mode">{move || bt().mode.0}<b>{move || bt().mode.1}</b>{move || bt().mode.2}</p>
+            <BoardModeLine/>
         </div>
         <BoardScopeChoice/>
         {move || writes().then(|| view! {
@@ -898,8 +899,140 @@ pub fn BoardTab() -> impl IntoView {
         {body}
         <RemoveColumnDialog/>
         <BoardColumnsDialog/>
+        <BoardModeDialog/>
         {move || creating().then(|| view! { <NewIssueDialog/> })}
         {move || panel().then(|| view! { <IssuePanelDialog/> })}
+    }
+}
+
+/// How the board works, and «Cambiar» for whoever configures it (E5-3,
+/// D100).
+#[component]
+fn BoardModeLine() -> impl IntoView {
+    let store = store();
+    let mode = Memo::new(move |_| store.project(|page| page.board_mode()));
+    // Nothing to change until the board says how it works.
+    let changes = Memo::new(move |_| {
+        store.project(|page| page.configures() && page.board().mode().is_some())
+    });
+    let saving = Memo::new(move |_| store.project(|page| page.board().is_saving()));
+    let words = move || match mode.get() {
+        Some(BoardMode::Kanban) => bt().mode_continuous,
+        _ => bt().mode,
+    };
+    view! {
+        <p class="mode">
+            {move || words().0}<b>{move || words().1}</b>{move || words().2}
+            // A space, not a margin: the button may start a line.
+            {move || changes.get().then(|| view! {
+                " "
+                <button class="link-act" type="button" aria-haspopup="dialog" id="board-mode"
+                    aria-label=move || bt().change_mode_label
+                    disabled=move || saving.get()
+                    on:click=move |_| store.send(Msg::BoardModePressed)>
+                    {move || bt().change_mode}
+                </button>
+            })}
+        </p>
+    }
+}
+
+/// The dialog that changes how the board works (E5-3, D100). With active
+/// sprints it only says which ones to close first.
+#[component]
+fn BoardModeDialog() -> impl IntoView {
+    let store = store();
+    // Only opening and closing draw the dialog again.
+    let to = Memo::new(move |_| {
+        store.project(|page| page.board().changing_mode().map(|changing| changing.to()))
+    });
+    let blocking = Memo::new(move |_| {
+        store.project(|page| {
+            page.board()
+                .blocking_sprints()
+                .map(|names| names.into_iter().map(str::to_owned).collect::<Vec<_>>())
+        })
+    });
+    let blocked = Memo::new(move |_| blocking.with(Option::is_some));
+    let sending = move || {
+        store.project(|page| {
+            page.board()
+                .changing_mode()
+                .is_some_and(|changing| changing.is_sending())
+        })
+    };
+    // The button confirming leaves with the refusal: the focus goes to the
+    // link that takes its place.
+    Effect::new(move |_| {
+        if blocked.get() {
+            request_animation_frame(|| focus("#mode-sprints"));
+        }
+    });
+    let sprints = move || {
+        let project = store.project(|page| page.project().id.0.clone());
+        Route::ProjectSprints(ProjectId(project))
+    };
+    move || {
+        to.get().map(|to| {
+            let continuous = to == BoardMode::Kanban;
+            let title = move || match continuous {
+                true => bt().to_continuous_title,
+                false => bt().to_sprints_title,
+            };
+            let help = move || match continuous {
+                true => bt().to_continuous_help,
+                false => bt().to_sprints_help,
+            };
+            let label = move || match continuous {
+                true => bt().to_continuous,
+                false => bt().to_sprints,
+            };
+            view! {
+                <Modal title_id="mode-title" help_id="mode-help">
+                    <form class="confirm mode-form" novalidate on:submit=move |ev: ev::SubmitEvent| {
+                        ev.prevent_default();
+                        store.send(Msg::DialogConfirmed);
+                    }>
+                        <div class="dlg-head">
+                            <div>
+                                <h2 id="mode-title">{title}</h2>
+                                <p id="mode-help">{help}</p>
+                            </div>
+                            <CloseButton/>
+                        </div>
+                        <div class="dlg-body" role="status">
+                            {move || blocking.get().map(|names| view! {
+                                <p class="lead"><b>{move || bt().mode_blocked}</b></p>
+                                <ul class="mode-blocking">
+                                    {names.into_iter().map(|name| view! { <li>{name}</li> }).collect_view()}
+                                </ul>
+                            })}
+                        </div>
+                        {move || if blocked.get() {
+                            view! {
+                                <div class="dlg-foot">
+                                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::DialogClosed)>
+                                        {move || store.texts().cancel}
+                                    </button>
+                                    <a class="btn go" id="mode-sprints" href=move || address::path(&sprints())
+                                        on:click=move |ev: ev::MouseEvent| {
+                                            if address::plain_click(&ev) {
+                                                ev.prevent_default();
+                                                store.send(Msg::Navigate(sprints()));
+                                            }
+                                        }>
+                                        {move || bt().go_to_sprints}
+                                    </a>
+                                </div>
+                            }
+                            .into_any()
+                        } else {
+                            view! { <ConfirmFoot label=label sending=sending/> }.into_any()
+                        }}
+                    </form>
+                </Modal>
+            }
+        })
     }
 }
 
@@ -1296,8 +1429,8 @@ fn Column(column: ShownColumn, dragging: Dragging, cards: CardDragging) -> impl 
                     .into_iter()
                     .map(|issue| {
                         let status = board.card_status(issue).map(|status| status.name.clone());
-                        let sprint = board
-                            .sprint_of(issue)
+                        let sprint = page
+                            .shown_sprint_of(issue)
                             .and_then(|sprint| sprint_text(page.sprint_label(sprint), bt()));
                         Card {
                             issue: issue.clone(),
@@ -2783,6 +2916,7 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
             return None;
         }
         store.project(|page| match page.board().sprint_of(&issue) {
+            _ if !page.shows_sprints() => None,
             Some(sprint) => sprint_text(page.sprint_label(sprint), bt()),
             None => Some(bt().backlog.to_owned()),
         })
@@ -2950,7 +3084,9 @@ pub(super) fn IssuePanelDialog() -> impl IntoView {
     let is_epic = untrack(issue).is_some_and(|issue| issue.issue_type == IssueType::Epic);
     let subtask = untrack(issue).is_some_and(|issue| issue.issue_type == IssueType::Subtask);
     // Only a story, a task or a bug has a sprint of its own (E6-2, D55).
-    let takes_sprint = untrack(issue).is_some_and(|issue| Board::takes_sprint(&issue));
+    // None in a continuous board, where it keeps the one it has (E5-3).
+    let takes_sprint =
+        untrack(|| issue().is_some_and(|issue| store.project(|page| page.offers_sprint(&issue))));
     view! {
         <Modal title_id="issue-panel-title" help_id="issue-panel-help"
             class="issue-panel" close=Msg::IssuePanelClosed>

@@ -651,6 +651,15 @@ pub struct ColumnDraft {
     pub wip_limit: Option<u32>,
 }
 
+/// How the board works (E5-3, D100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardMode {
+    /// By sprints.
+    Sprint,
+    /// Continuous: no sprints are started.
+    Kanban,
+}
+
 /// The workflow of a project, as the API gives it (D38): its statuses in
 /// the order of the board, its columns and which one is the default done
 /// status.
@@ -660,6 +669,8 @@ pub struct Workflow {
     /// Every status is in exactly one, in the order of `statuses` (D98).
     pub columns: Vec<BoardColumn>,
     pub default_done: StatusId,
+    /// By sprints or continuous (E5-3, D100).
+    pub mode: BoardMode,
 }
 
 /// Identifier of an issue, as the API gives it. Opaque here.
@@ -1139,6 +1150,8 @@ pub enum Happened {
     ProjectCreated,
     ProjectEdited,
     ProjectRulesChanged,
+    /// The board changed how it works (E5-3, D100).
+    BoardModeChanged(BoardMode),
     MemberAdded(AccountId, ProjectRole),
     MemberRoleChanged(AccountId, ProjectRole),
     MemberRemoved(AccountId),
@@ -1284,6 +1297,8 @@ pub enum WorkflowChange {
         from: Vec<ColumnDraft>,
         columns: Vec<ColumnDraft>,
     },
+    /// By sprints or continuous (E5-3, D100).
+    SetMode(BoardMode),
 }
 
 impl WorkflowChange {
@@ -1313,6 +1328,7 @@ impl WorkflowChange {
             }
             Self::Remove(id) => status(id).is_none(),
             Self::MakeDefaultDone(id) => workflow.default_done == *id,
+            Self::SetMode(mode) => workflow.mode == *mode,
             Self::ConfigureColumns { columns: asked, .. } => {
                 // The layout of the statuses named, among those still there.
                 let named = |id: &&StatusId| asked.iter().any(|c| c.statuses.contains(id));
@@ -2006,13 +2022,16 @@ pub trait Gateway {
     /// `PUT /organizations/{org}/projects/{project}/issues/{issue}/rank`
     /// (E6-4, D57): places the issue next to another one of its sprint, or
     /// of the backlog, keeping its status; `placement` is `After` or
-    /// `Before`. Answers the issue as it was stored.
+    /// `Before`. `neighbour_sprint` is the sprint of the neighbour (none for
+    /// no sprint) when it is not that of the issue, as in the single list of
+    /// a continuous board (E5-3, D100). Answers the issue as it was stored.
     async fn rank_issue(
         &self,
         organization: &OrganizationId,
         project: &ProjectId,
         issue: &IssueId,
         placement: &Placement,
+        neighbour_sprint: Option<Option<&str>>,
     ) -> Result<BoardIssue, GatewayError>;
 
     /// `DELETE /organizations/{org}/projects/{project}/issues/{issue}`

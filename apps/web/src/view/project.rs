@@ -223,6 +223,7 @@ fn ProjectHead() -> impl IntoView {
     let github = Memo::new(move |_| store.project(|page| page.shows_github()));
     let ai = Memo::new(move |_| store.project(|page| page.shows_ai()));
     let plugins = Memo::new(move |_| store.project(|page| page.shows_plugins()));
+    let sprints = Memo::new(move |_| store.project(|page| page.shows_sprints()));
     let link = move |which: ProjectTab| {
         let id = project()
             .map(|project| project.id)
@@ -280,7 +281,7 @@ fn ProjectHead() -> impl IntoView {
                 {tab_link(ProjectTab::Board, |t| t.board.tab_board)}
                 {tab_link(ProjectTab::Backlog, |t| t.backlog.tab)}
                 {tab_link(ProjectTab::List, |t| t.list.tab)}
-                {tab_link(ProjectTab::Sprints, |t| t.sprints.tab)}
+                {move || sprints.get().then(|| tab_link(ProjectTab::Sprints, |t| t.sprints.tab))}
                 {tab_link(ProjectTab::Versions, |t| t.versions.tab)}
                 {tab_link(ProjectTab::Timeline, |t| t.timeline.tab)}
                 {tab_link(ProjectTab::Reports, |t| t.reports.tab)}

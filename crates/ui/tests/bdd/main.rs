@@ -13,6 +13,7 @@ mod assistant;
 mod attachments;
 mod backlog;
 mod board;
+mod board_mode;
 mod bulk;
 mod columns;
 mod comments;

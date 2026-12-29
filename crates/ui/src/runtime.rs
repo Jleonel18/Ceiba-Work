@@ -353,12 +353,15 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
-        Command::RankIssue(ticket, organization, project, issue, placement) => Msg::IssueMoved(
-            ticket,
-            gateway
-                .rank_issue(&organization, &project, &issue, &placement)
-                .await,
-        ),
+        Command::RankIssue(ticket, organization, project, issue, placement, sprint) => {
+            let sprint = sprint.as_ref().map(Option::as_deref);
+            Msg::IssueMoved(
+                ticket,
+                gateway
+                    .rank_issue(&organization, &project, &issue, &placement, sprint)
+                    .await,
+            )
+        }
         Command::DeleteIssue(ticket, organization, project, issue, subtasks) => Msg::IssueDeleted(
             ticket,
             gateway
