@@ -1,6 +1,7 @@
 //! The state of each screen and dialog, without drawing anything.
 
 pub mod account;
+pub mod activity;
 pub mod ai;
 pub mod assistant;
 pub mod bell;

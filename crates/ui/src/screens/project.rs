@@ -10,6 +10,7 @@ use crate::gateway::{
     ProjectId, ProjectRole, ProjectRules, Sprint, SprintState, Version,
 };
 use crate::screens::account::Loadable;
+use crate::screens::activity::ActivityTab;
 use crate::screens::ai::AiTab;
 use crate::screens::board::{Board, EpicSummary};
 use crate::screens::bulk::DrawnSelection;
@@ -291,6 +292,8 @@ pub enum ProjectTab {
     /// Its versions (E7-1, D84).
     Versions,
     Members,
+    /// What happened in it (E10-2, D96).
+    Activity,
     /// Its repositories of GitHub (E12-1), only for its admins.
     GitHub,
     /// The conversation with the AI (E14-4).
@@ -317,6 +320,9 @@ pub struct ProjectPage {
     pub(crate) loading: Option<Ticket>,
     /// The active people of the organization not in the project.
     pub(crate) candidates: Vec<Candidate>,
+    /// Everyone the organization names, in the project or not: whoever left
+    /// it is still in its activity (E10-2).
+    pub(crate) people: Vec<(AccountId, String)>,
     pub(crate) code: Option<String>,
     pub(crate) code_loading: Option<Ticket>,
     /// The project code could not be loaded; it can be retried.
@@ -334,6 +340,7 @@ pub struct ProjectPage {
     pub(crate) plugins: ProjectPluginsTab,
     pub(crate) timeline: Timeline,
     pub(crate) list: ListTab,
+    pub(crate) activity: ActivityTab,
 }
 
 impl ProjectPage {
@@ -352,6 +359,7 @@ impl ProjectPage {
             members: Loadable::Loading,
             loading: None,
             candidates: Vec::new(),
+            people: Vec::new(),
             code: None,
             code_loading: None,
             code_failed: false,
@@ -365,6 +373,7 @@ impl ProjectPage {
             plugins: ProjectPluginsTab::default(),
             timeline: Timeline::default(),
             list: ListTab::default(),
+            activity: ActivityTab::default(),
         }
     }
 
@@ -721,6 +730,25 @@ impl ProjectPage {
             .flatten()
             .filter(|member| member.role != ProjectRole::ReadOnly)
             .collect()
+    }
+
+    pub fn activity(&self) -> &ActivityTab {
+        &self.activity
+    }
+
+    /// The name of a person, in the project or not, once they are read. None
+    /// for one the organization no longer names.
+    pub fn person_name(&self, account: &AccountId) -> Option<&str> {
+        let member = || {
+            let members = self.members.loaded()?;
+            let member = members.iter().find(|one| one.account_id == *account)?;
+            Some(member.username.as_str())
+        };
+        self.people
+            .iter()
+            .find(|(id, _)| id == account)
+            .map(|(_, username)| username.as_str())
+            .or_else(member)
     }
 
     pub fn timeline(&self) -> &Timeline {

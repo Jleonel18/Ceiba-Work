@@ -520,6 +520,12 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             ticket,
             gateway.unwatch_issue(&organization, &project, &issue).await,
         ),
+        Command::LoadActivity(ticket, organization, project, after) => Msg::ActivityLoaded(
+            ticket,
+            gateway
+                .project_activity(&organization, &project, after.as_deref())
+                .await,
+        ),
         Command::LoadIssueHistory(ticket, organization, project, issue, after) => {
             Msg::IssueHistoryLoaded(
                 ticket,

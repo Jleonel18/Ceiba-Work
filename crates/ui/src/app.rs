@@ -1,6 +1,7 @@
 //! The whole interface as one state machine.
 
 mod account;
+mod activity;
 mod ai;
 mod assistant;
 mod attachments;
@@ -25,8 +26,8 @@ mod versions;
 use std::collections::BTreeMap;
 
 use crate::gateway::{
-    AccessLevel, AccessTokens, AccountId, AiReply, AiTurn, BoardIssue, ChangedIssues, Column,
-    DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
+    AccessLevel, AccessTokens, AccountId, ActivityPage, AiReply, AiTurn, BoardIssue, ChangedIssues,
+    Column, DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
     GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
     IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
     Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
@@ -80,6 +81,8 @@ pub enum Route {
     ProjectListView(ProjectId),
     /// A project, on its timeline (E7-3, D77).
     ProjectTimeline(ProjectId),
+    /// A project, on its activity (E10-2, D96).
+    ProjectActivity(ProjectId),
     /// A project, on its repositories of GitHub (E12-1).
     ProjectGitHub(ProjectId),
     /// A project, on its conversation with the AI (E14-4).
@@ -116,6 +119,7 @@ impl Route {
         | Self::ProjectBacklog(id)
         | Self::ProjectListView(id)
         | Self::ProjectTimeline(id)
+        | Self::ProjectActivity(id)
         | Self::ProjectGitHub(id)
         | Self::ProjectAi(id)
         | Self::ProjectPlugins(id) = self
@@ -386,6 +390,10 @@ pub enum Msg {
     /// «Crear» in an idea: its answer, and its place there.
     CreateIdeaPressed(usize, usize),
     IssuePanelTabSelected(IssuePanelTab),
+    /// «Reintentar» on the activity of the project (E10-2).
+    RetryActivityPressed,
+    /// «Cargar más» under the activity: its next page.
+    LoadMoreActivityPressed,
     RetryIssueHistoryPressed,
     /// «Cargar más» under the history: its next page (D50).
     LoadMoreHistoryPressed,
@@ -514,6 +522,7 @@ pub enum Msg {
     IdeaCreated(Ticket, ProjectId, Result<BoardIssue, GatewayError>),
     IssueWatchersLoaded(Ticket, Result<Vec<IssueWatcher>, GatewayError>),
     IssueWatchSaved(Ticket, Result<(), GatewayError>),
+    ActivityLoaded(Ticket, Result<ActivityPage, GatewayError>),
     IssueHistoryLoaded(Ticket, Result<IssueHistoryPage, GatewayError>),
     SprintsLoaded(Ticket, Result<Vec<Sprint>, GatewayError>),
     SprintCreated(Ticket, Result<Sprint, GatewayError>),
@@ -892,6 +901,9 @@ pub enum Command {
     UnwatchIssue(Ticket, OrganizationId, ProjectId, IssueId),
     /// Reads the history only when its tab is opened (E4-7, D50).
     /// With the cursor of the page after the loaded ones (D50).
+    /// A page of the activity (E10-2): the first, or the one after a
+    /// cursor.
+    LoadActivity(Ticket, OrganizationId, ProjectId, Option<String>),
     LoadIssueHistory(Ticket, OrganizationId, ProjectId, IssueId, Option<String>),
     /// Wait `millis` milliseconds, then send `Msg::Waited`. The shell does
     /// it: `perform` has no clock.
@@ -1578,6 +1590,9 @@ impl App {
             Msg::IssueWatchersLoaded(ticket, answer) => self.issue_watchers_loaded(ticket, answer),
             Msg::IssueWatchSaved(ticket, answer) => self.issue_watch_saved(ticket, answer),
             Msg::IssuePanelTabSelected(tab) => self.select_issue_panel_tab(tab),
+            Msg::RetryActivityPressed => self.open_activity(),
+            Msg::LoadMoreActivityPressed => self.load_more_activity(),
+            Msg::ActivityLoaded(ticket, answer) => self.activity_loaded(ticket, answer),
             Msg::RetryIssueHistoryPressed => self.load_issue_history(),
             Msg::LoadMoreHistoryPressed => self.load_more_issue_history(),
             Msg::IssueHistoryLoaded(ticket, answer) => self.issue_history_loaded(ticket, answer),
@@ -1887,6 +1902,7 @@ impl App {
             | Route::ProjectBacklog(project)
             | Route::ProjectListView(project)
             | Route::ProjectTimeline(project)
+            | Route::ProjectActivity(project)
             | Route::ProjectGitHub(project)
             | Route::ProjectAi(project)
             | Route::ProjectPlugins(project) => {

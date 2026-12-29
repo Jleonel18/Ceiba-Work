@@ -24,6 +24,7 @@ impl App {
             Route::ProjectBacklog(_) => ProjectTab::Backlog,
             Route::ProjectListView(_) => ProjectTab::List,
             Route::ProjectTimeline(_) => ProjectTab::Timeline,
+            Route::ProjectActivity(_) => ProjectTab::Activity,
             Route::ProjectGitHub(_) => ProjectTab::GitHub,
             Route::ProjectAi(_) => ProjectTab::Ai,
             Route::ProjectPlugins(_) => ProjectTab::Plugins,
@@ -42,6 +43,7 @@ impl App {
             Route::ProjectBacklog(project) => (project, ProjectTab::Backlog),
             Route::ProjectListView(project) => (project, ProjectTab::List),
             Route::ProjectTimeline(project) => (project, ProjectTab::Timeline),
+            Route::ProjectActivity(project) => (project, ProjectTab::Activity),
             Route::ProjectGitHub(project) => (project, ProjectTab::GitHub),
             Route::ProjectAi(project) => (project, ProjectTab::Ai),
             Route::ProjectPlugins(project) => (project, ProjectTab::Plugins),
@@ -92,6 +94,8 @@ impl App {
             ProjectTab::Versions => {
                 page.versions.loading.is_none() && page.versions.list.loaded().is_none()
             }
+            // More may have happened since it was read (E10-2).
+            ProjectTab::Activity => page.activity.loading.is_none(),
             ProjectTab::Members => {
                 matches!(page.members, Loadable::Loading | Loadable::Failed)
                     && page.loading.is_none()
@@ -114,6 +118,7 @@ impl App {
             }
             ProjectTab::Versions
             | ProjectTab::Members
+            | ProjectTab::Activity
             | ProjectTab::GitHub
             | ProjectTab::Ai
             | ProjectTab::Plugins => false,
@@ -149,6 +154,7 @@ impl App {
             }
             Some(ProjectTab::Versions) => self.load_versions(),
             Some(ProjectTab::Members) => self.load_project_members(),
+            Some(ProjectTab::Activity) => self.open_activity(),
             Some(ProjectTab::GitHub) => self.load_github(),
             Some(ProjectTab::Ai) => self.load_ai(),
             Some(ProjectTab::Plugins) => self.load_project_plugins(),

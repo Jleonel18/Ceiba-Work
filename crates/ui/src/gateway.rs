@@ -1078,6 +1078,58 @@ pub struct IssueHistoryPage {
     pub next: Option<String>,
 }
 
+/// One thing that happened in a project (E10-2, D96): who, when and what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityEntry {
+    pub id: String,
+    pub actor: AccountId,
+    pub occurred_at: String,
+    pub what: Happened,
+}
+
+/// What happened in a project. Names are the ones things had then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Happened {
+    /// Something its history tells too, in the same words (E4-7).
+    ToIssue {
+        issue: IssueId,
+        number: u32,
+        change: Box<IssueHistoryEntry>,
+    },
+    IssueDeleted {
+        number: u32,
+        title: String,
+    },
+    SprintCreated(String),
+    SprintEdited(String),
+    SprintStarted(String),
+    SprintClosed(String),
+    VersionCreated(String),
+    VersionEdited(String),
+    VersionReleased(String),
+    StatusAdded(String),
+    StatusRenamed {
+        from: String,
+        to: String,
+    },
+    StatusRegrouped(String, StatusGroup),
+    StatusRemoved(String),
+    ProjectCreated,
+    ProjectEdited,
+    ProjectRulesChanged,
+    MemberAdded(AccountId, ProjectRole),
+    MemberRoleChanged(AccountId, ProjectRole),
+    MemberRemoved(AccountId),
+}
+
+/// One page of the activity of a project, the newest first, and the
+/// `after` of the next page if more follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityPage {
+    pub entries: Vec<ActivityEntry>,
+    pub next: Option<String>,
+}
+
 /// What `PUT /issues/{issue}` sends (E4-2): every field, with the revision
 /// the edit was made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2060,6 +2112,15 @@ pub trait Gateway {
         issue: &IssueId,
         after: Option<&str>,
     ) -> Result<IssueHistoryPage, GatewayError>;
+
+    /// `GET /organizations/{org}/projects/{project}/activity` (E10-2, D96):
+    /// the first page, or the one after the cursor `after`.
+    async fn project_activity(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        after: Option<&str>,
+    ) -> Result<ActivityPage, GatewayError>;
 }
 
 #[cfg(test)]

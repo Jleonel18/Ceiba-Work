@@ -17,6 +17,7 @@ use ceiba_ui::gateway::{
     SavedPlugins, SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
     SprintEdit, SprintState, Version, VersionDraft, VersionState,
 };
+use ceiba_ui::gateway::{ActivityEntry, ActivityPage};
 use ceiba_ui::gateway::{
     AiIdea, AiModel, AiProvider, AiReply, AiTurn, BoardIssue, BoardStatus, FileContent,
     IssueAttachment, IssueComment, IssueEdit, IssueId, IssueType, NewIssue, Placement, ProjectAi,
@@ -105,6 +106,7 @@ pub enum Call {
     WatchIssue,
     UnwatchIssue,
     IssueHistory,
+    Activity,
     ListSprints,
     CreateSprint,
     EditSprint,
@@ -184,6 +186,8 @@ pub struct FakeProject {
     pub sprints: Vec<Sprint>,
     /// The versions, released or not, by age (E7-1).
     pub versions: Vec<Version>,
+    /// What happened in it, the newest first (E10-2).
+    pub activity: Vec<ActivityEntry>,
     /// The next sprint number, used for deterministic fake timestamps.
     pub next_sprint: u32,
     /// Its saved filters (E8-2).
@@ -505,6 +509,7 @@ impl FakeServer {
             next_issue: 1,
             sprints: Vec::new(),
             versions: Vec::new(),
+            activity: Vec::new(),
             next_sprint: 1,
             filters: Vec::new(),
         });
@@ -3186,6 +3191,30 @@ impl Gateway for FakeServer {
             .then(|| page.last().map(|entry| entry.id.clone()))
             .flatten();
         Ok(IssueHistoryPage {
+            entries: page,
+            next,
+        })
+    }
+
+    async fn project_activity(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+        after: Option<&str>,
+    ) -> Result<ActivityPage, GatewayError> {
+        self.enter(Call::Activity)?;
+        self.project_role(organization, project)?;
+        let entries = self.with_project_id(project, |found| found.activity.clone());
+        let start = after.map_or(0, |after| {
+            entries
+                .iter()
+                .position(|entry| entry.id == after)
+                .map_or(entries.len(), |index| index + 1)
+        });
+        let more = entries.len() > start + HISTORY_PAGE;
+        let page: Vec<_> = entries.into_iter().skip(start).take(HISTORY_PAGE).collect();
+        let next = page.last().filter(|_| more).map(|entry| entry.id.clone());
+        Ok(ActivityPage {
             entries: page,
             next,
         })
