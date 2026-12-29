@@ -102,4 +102,11 @@ mod tests {
         // Signs are not digits, although number parsers take them.
         assert_eq!(ProgramKey::from_hex(&"+1".repeat(32)), None);
     }
+
+    /// A mistake in `ceiba-plugins.pub` would leave the application without
+    /// a key, and so without plugins, in silence.
+    #[test]
+    fn this_build_has_a_key() {
+        assert!(ceiba_key().is_some());
+    }
 }
