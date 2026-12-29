@@ -1823,6 +1823,22 @@ Date of this round: November 10, 2026.
 - **Storage:** migration `0051_column_limit`: `BOARD_COLUMN.wip_limit`, null without a limit. Undoing it loses the limits and nothing else.
 - **Discarded:** refusing to move issues to a full column, which would force people around the board at the first emergency; a limit per status, which nobody could read in a column of several; a limit per person, which nobody has asked for.
 
+## D100 · The continuous board (E5-3)
+
+- **Decision (approved by the product owner, 2026-12-29):** the project admin chooses how the board works (`ConfigureProject`): by sprints, as until now, or continuous (`BoardMode::Kanban`), for whoever works without them.
+- **Where it is chosen:** on the board, next to the line that says which one it is, with a window that explains what will happen. Everyone else only reads the line.
+- **With an active sprint it is not possible** to go to the continuous board: the window says which ones have to be closed first, because closing one is what decides where its unfinished issues go (D56). Going back to sprints is always possible.
+- **The planned sprints are kept,** with their issues, and none is started while the board is continuous. On going back to sprints everything is as it was. Closing a sprint is always possible.
+- **What is seen in the continuous board:** the board shows every issue that is not in a closed sprint, as it did without an active one. The "Sprints" tab, the sprint of an issue (card, panel, form and change in bulk) and the days of the planned sprints in the timeline are hidden; editing an issue keeps the sprint it had. The backlog is a single list. The reports do not change. The list and the searches still know the sprints: they are how what was done in the closed ones is found.
+- **Ordering that single list:** two neighbours may be in different planned sprints. Ordering an issue in the backlog accepts `neighbour_sprint`, the sprint in which whoever drops it sees the neighbour (null for none); if it is missing, it is the one of the issue, as before (D57.4). If the neighbour is no longer there, the answer is still `changed_meanwhile`.
+- **Templates:** a project created from the Kanban template starts with the continuous board; Scrum and bug tracking, by sprints. The projects that already exist do not change.
+- **Who enforces it:** `workflow` keeps the mode and asks `planning` for the active sprints (`ActiveSprints`); `planning` asks `workflow` whether the board takes sprints before starting one (`SprintBoard`). `ceiba-integration` answers both. As with the rules (D86), an operation that asked an instant before the other ends with what it read. If a sprint starts at that very moment, nothing is lost: the continuous board shows its issues like the others, and it is closed after going back to sprints.
+- **API:** `PUT /organizations/{org}/projects/{project}/workflow/mode` with `{"mode": "sprint" | "kanban"}`; it answers the workflow, whose `board.mode` says which one it is. Errors: `unknown_board_mode` (422), `sprint_active` (409) and `board_mode_unchanged` (409). Starting a sprint answers `board_without_sprints` (409).
+- **Event:** `BoardModeChanged`, with the mode. The activity of the project tells it (`board_mode_changed`, with `mode`).
+- **Storage:** migration `0052_board_mode`: `WORKFLOW.board_mode` also admits `kanban`. Undoing it leaves every project by sprints.
+- **Discarded:** deleting or emptying the planned sprints, which would lose work with a change that can be undone; a read-only "Sprints" tab, which is no use there; choosing it in "Rules", far from what changes.
+- **Out:** hiding what was finished long ago, which in a continuous board piles up in the last column.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

@@ -1822,6 +1822,22 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Almacenamiento:** migración `0051_column_limit`: `BOARD_COLUMN.wip_limit`, nulo si no hay límite. Deshacerla pierde los límites y nada más.
 - **Descartado:** impedir mover tareas a una columna llena, que obligaría a saltarse el tablero en cuanto hay una urgencia; un límite por estado, que en una columna de varios no se sabría leer; un límite por persona, que nadie ha pedido.
 
+## D100 · El tablero continuo (E5-3)
+
+- **Decisión (aprobada por el product owner, 2026-12-29):** el admin del proyecto elige cómo funciona el tablero (`ConfigureProject`): por sprints, como hasta ahora, o continuo (`BoardMode::Kanban`), para quien trabaja sin ellos.
+- **Dónde se elige:** en el tablero, junto a la línea que dice cuál es, con una ventana que explica qué pasará. Los demás solo leen la línea.
+- **Con un sprint activo no se puede** pasar al tablero continuo: la ventana dice cuáles hay que cerrar antes, porque cerrarlo es lo que decide a dónde van sus tareas sin terminar (D56). Volver a los sprints siempre se puede.
+- **Los sprints planificados se conservan,** con sus tareas, y no se inicia ninguno mientras el tablero sea continuo. Al volver a los sprints todo está como estaba. Cerrar un sprint siempre se puede.
+- **Qué se ve en el tablero continuo:** el tablero muestra todas las tareas que no están en un sprint cerrado, como hacía sin uno activo. Se ocultan la pestaña «Sprints», el sprint de una tarea (tarjeta, panel, formulario y cambio en bloque) y los días de los sprints planificados en el cronograma; editar una tarea conserva el sprint que tenía. El backlog es una sola lista. Los informes no cambian. La lista y las búsquedas siguen conociendo los sprints: es como se encuentra lo que se hizo en los cerrados.
+- **Ordenar esa lista única:** dos vecinas pueden estar en sprints planificados distintos. Ordenar una tarea en el backlog acepta `neighbour_sprint`, el sprint en el que ve a la vecina quien la suelta (nulo si en ninguno); si falta, es el de la tarea, como antes (D57.4). Si la vecina ya no está ahí, la respuesta sigue siendo `changed_meanwhile`.
+- **Plantillas:** un proyecto creado con la plantilla Kanban empieza con el tablero continuo; Scrum y seguimiento de errores, por sprints. Los proyectos que ya existen no cambian.
+- **Quién lo hace cumplir:** `workflow` guarda el modo y pregunta a `planning` por los sprints activos (`ActiveSprints`); `planning` pregunta a `workflow` si el tablero admite sprints antes de iniciar uno (`SprintBoard`). `ceiba-integration` responde a los dos. Como con las reglas (D86), una operación que preguntó un instante antes que la otra termina con lo que leyó. Si un sprint se inicia en ese mismo momento, no se pierde nada: el tablero continuo muestra sus tareas como las demás, y se cierra después de volver a los sprints.
+- **API:** `PUT /organizations/{org}/projects/{project}/workflow/mode` con `{"mode": "sprint" | "kanban"}`; responde el flujo, cuyo `board.mode` dice cuál es. Errores: `unknown_board_mode` (422), `sprint_active` (409) y `board_mode_unchanged` (409). Iniciar un sprint responde `board_without_sprints` (409).
+- **Evento:** `BoardModeChanged`, con el modo. La actividad del proyecto lo cuenta (`board_mode_changed`, con `mode`).
+- **Almacenamiento:** migración `0052_board_mode`: `WORKFLOW.board_mode` admite también `kanban`. Deshacerla deja todos los proyectos por sprints.
+- **Descartado:** borrar o vaciar los sprints planificados, que perdería trabajo con un cambio que se puede deshacer; una pestaña «Sprints» de solo lectura, que ahí no sirve; elegirlo en «Reglas», lejos de lo que cambia.
+- **Fuera:** ocultar lo terminado hace tiempo, que en un tablero continuo se acumula en la última columna.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.
