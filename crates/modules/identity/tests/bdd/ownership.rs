@@ -105,6 +105,12 @@ pub(crate) async fn accept_ownership(world: &IdentityWorld, actor: &str) {
     end(world, actor, Ending::Accept).await.unwrap();
 }
 
+/// Whether `actor` could accept it, for the steps that do something else at
+/// the same time.
+pub(crate) async fn try_to_accept_ownership(world: &IdentityWorld, actor: &str) -> bool {
+    end(world, actor, Ending::Accept).await.is_ok()
+}
+
 async fn view(
     world: &IdentityWorld,
     actor: &str,

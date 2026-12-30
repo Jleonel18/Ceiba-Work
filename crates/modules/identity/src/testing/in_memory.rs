@@ -229,6 +229,43 @@ impl AccountRepository for InMemoryAccountRepository {
         state.save_account(account, events)
     }
 
+    async fn save_activation(
+        &self,
+        account: &Account,
+        memberships: &[OrganizationMember],
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        if memberships.iter().any(|m| m.account_id() != account.id()) {
+            return Err(StorageError {
+                message: "a membership of another account".to_owned(),
+            });
+        }
+        yield_now().await;
+        // Check and save under the same lock, with no await in between.
+        let mut state = self.state.lock().unwrap();
+        let stored: Vec<_> = state
+            .members
+            .iter()
+            .filter(|m| m.account_id() == account.id())
+            .collect();
+        let all_one_behind = stored.len() == memberships.len()
+            && memberships.iter().all(|member| {
+                stored.iter().any(|stored| {
+                    stored.organization_id() == member.organization_id()
+                        && stored.revision().checked_add(1) == Some(member.revision())
+                })
+            });
+        if !all_one_behind {
+            return Ok(SaveOutcome::Stale);
+        }
+        let outcome = state.save_account(account, events)?;
+        if outcome == SaveOutcome::Saved {
+            state.members.retain(|m| m.account_id() != account.id());
+            state.members.extend_from_slice(memberships);
+        }
+        Ok(outcome)
+    }
+
     async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {
         let state = self.state.lock().unwrap();
         Ok(state

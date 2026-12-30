@@ -17,6 +17,26 @@ pub enum IdentityEvent {
         username: Username,
         occurred_at: Timestamp,
     },
+    /// A person deactivated their own account (E1-10): it neither logs in
+    /// nor acts anywhere until they reactivate it.
+    AccountDeactivated {
+        event_id: Id,
+        account_id: AccountId,
+        /// The organizations it is a member of, expelled or not: whether it
+        /// may work in each one changed, and other modules keep copies of
+        /// that answer (D25).
+        organization_ids: Vec<OrganizationId>,
+        occurred_at: Timestamp,
+    },
+    /// A person reactivated their account with their username and password
+    /// (E1-10).
+    AccountReactivated {
+        event_id: Id,
+        account_id: AccountId,
+        /// As in [`Self::AccountDeactivated`].
+        organization_ids: Vec<OrganizationId>,
+        occurred_at: Timestamp,
+    },
     /// An organization was founded and its founder became its Owner. Carries
     /// no team code: an event is kept forever and read by many.
     OrganizationFounded {
@@ -209,6 +229,8 @@ impl IdentityEvent {
     pub fn name(&self) -> &'static str {
         match self {
             Self::AccountRegistered { .. } => "AccountRegistered",
+            Self::AccountDeactivated { .. } => "AccountDeactivated",
+            Self::AccountReactivated { .. } => "AccountReactivated",
             Self::OrganizationFounded { .. } => "OrganizationFounded",
             Self::TeamCodeRegenerated { .. } => "TeamCodeRegenerated",
             Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
@@ -236,6 +258,8 @@ impl IdentityEvent {
     pub fn id(&self) -> Id {
         match self {
             Self::AccountRegistered { event_id, .. }
+            | Self::AccountDeactivated { event_id, .. }
+            | Self::AccountReactivated { event_id, .. }
             | Self::OrganizationFounded { event_id, .. }
             | Self::TeamCodeRegenerated { event_id, .. }
             | Self::MemberJoinedOrganization { event_id, .. }
@@ -263,6 +287,8 @@ impl IdentityEvent {
     pub fn account_id(&self) -> AccountId {
         match self {
             Self::AccountRegistered { account_id, .. }
+            | Self::AccountDeactivated { account_id, .. }
+            | Self::AccountReactivated { account_id, .. }
             | Self::OrganizationFounded { account_id, .. }
             | Self::TeamCodeRegenerated { account_id, .. }
             | Self::MemberJoinedOrganization { account_id, .. }
@@ -289,6 +315,8 @@ impl IdentityEvent {
     pub fn occurred_at(&self) -> Timestamp {
         match self {
             Self::AccountRegistered { occurred_at, .. }
+            | Self::AccountDeactivated { occurred_at, .. }
+            | Self::AccountReactivated { occurred_at, .. }
             | Self::OrganizationFounded { occurred_at, .. }
             | Self::TeamCodeRegenerated { occurred_at, .. }
             | Self::MemberJoinedOrganization { occurred_at, .. }
@@ -353,6 +381,9 @@ impl IdentityEvent {
             } => Some(*organization_id),
             // Listed one by one, so a new event has to say whether it has one.
             Self::AccountRegistered { .. }
+            // They happen in the whole server.
+            | Self::AccountDeactivated { .. }
+            | Self::AccountReactivated { .. }
             | Self::PasswordChanged { .. }
             | Self::PasswordResetCompleted { .. }
             | Self::SessionStarted { .. }
