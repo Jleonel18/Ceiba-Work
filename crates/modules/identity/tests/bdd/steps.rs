@@ -94,7 +94,7 @@ fn default_email(username: &str) -> String {
 }
 
 /// The password of the accounts the scenarios create in passing.
-const PASSWORD: &str = "Clave-de-Prueba";
+pub(crate) const PASSWORD: &str = "Clave-de-Prueba";
 
 async fn found(
     world: &mut IdentityWorld,
@@ -656,6 +656,39 @@ async fn log_in_with_mark(
     mark: Option<&str>,
     password: &str,
 ) -> Result<ceiba_identity::application::LoggedIn, LogInError> {
+    log_in_use_case(world)
+        .execute(log_in_command(username, device, mark, password))
+        .await
+}
+
+pub(crate) fn log_in_command(
+    username: &str,
+    device: &str,
+    mark: Option<&str>,
+    password: &str,
+) -> LogInCommand {
+    LogInCommand {
+        username: username.to_owned(),
+        password: password.to_owned(),
+        device: Some(device.to_owned()),
+        device_token: mark.map(str::to_owned),
+    }
+}
+
+pub(crate) type WorldLogIn<'w> = LogIn<
+    'w,
+    ceiba_identity::testing::InMemoryAccountRepository,
+    ceiba_identity::testing::InMemorySessionRepository,
+    ceiba_identity::testing::InMemoryLoginAttemptRepository,
+    ceiba_identity::testing::InMemoryKnownDeviceRepository,
+    crate::support::CountingPasswordHasher,
+    ceiba_identity::testing::FakeSessionTokens,
+    crate::support::RecordingEventPublisher,
+    crate::support::FixedClock,
+    crate::support::QueuedIdGenerator,
+>;
+
+pub(crate) fn log_in_use_case(world: &IdentityWorld) -> WorldLogIn<'_> {
     LogIn::new(
         &world.accounts,
         &world.sessions,
@@ -669,18 +702,11 @@ async fn log_in_with_mark(
         world.session_policy,
         world.throttle_policy,
     )
-    .execute(LogInCommand {
-        username: username.to_owned(),
-        password: password.to_owned(),
-        device: Some(device.to_owned()),
-        device_token: mark.map(str::to_owned),
-    })
-    .await
 }
 
 /// Keeps what a successful login handed out to `device`: its session and,
 /// when it got one, its new mark of known device.
-fn remember_login(
+pub(crate) fn remember_login(
     world: &mut IdentityWorld,
     device: String,
     logged_in: &ceiba_identity::application::LoggedIn,
@@ -721,7 +747,7 @@ async fn log_out(world: &IdentityWorld, username: &str, device: &str) -> Result<
         .await
 }
 
-fn device_session(
+pub(crate) fn device_session(
     world: &IdentityWorld,
     device: &str,
 ) -> (String, ceiba_identity::domain::SessionId) {
@@ -926,7 +952,11 @@ async fn sees_sessions(world: &mut IdentityWorld, step: &cucumber::gherkin::Step
 // ---------------------------------------------------------------------------
 
 /// As the HTTP adapter will do: the token says who asks and from where.
-async fn authenticated_from(world: &IdentityWorld, username: &str, device: &str) -> Authenticated {
+pub(crate) async fn authenticated_from(
+    world: &IdentityWorld,
+    username: &str,
+    device: &str,
+) -> Authenticated {
     let (token, _session_id) = device_session(world, device);
     let authenticated = authenticate(world, &token).await.unwrap();
     assert_eq!(
@@ -1547,15 +1577,15 @@ async fn code_issue_is_rejected(world: &mut IdentityWorld, reason: String) {
     assert_eq!(world.code_issue, Some(Err(expected)));
 }
 
-/// A person deactivates their own account in E1-10, which is not built yet,
-/// so the scenario stores the account as a deactivated one directly.
+/// The scenarios about something else start from an account that is already
+/// deactivated, also that of an Owner, as in a server converted by the
+/// migration 0008. How a person deactivates it is in `activation.rs`.
 #[given(expr = "que la cuenta {string} está desactivada")]
 async fn account_is_deactivated(world: &mut IdentityWorld, username: String) {
     deactivate(world, &username).await;
 }
 
-/// Deactivating an account is a later story (E1-10), so the scenario stores
-/// the account inactive directly.
+/// Stores the account inactive directly, whoever it is.
 async fn deactivate(world: &IdentityWorld, username: &str) {
     let account = account_named(world, username).await;
     let deactivated = Account::restore(
@@ -1570,7 +1600,7 @@ async fn deactivate(world: &IdentityWorld, username: &str) {
     );
     let outcome = world.accounts.save(&deactivated, &[]).await.unwrap();
     assert_eq!(outcome, SaveOutcome::Saved);
-    // As E1-10 must: every membership of the account takes a new revision,
+    // As deactivating does (E1-10): every membership of the account takes a new revision,
     // so the copies other modules keep see the change (D25).
     let organizations = organizations(world);
     for mut member in organizations.memberships_of(account.id()).await.unwrap() {

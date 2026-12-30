@@ -1,6 +1,7 @@
 use ceiba_kernel::{Id, Timestamp};
 
 use super::events::IdentityEvent;
+use super::organization::{OrganizationId, OrganizationMember, OrganizationRole};
 use super::password::PasswordHash;
 use super::password_reset::PasswordResetId;
 use super::session::SessionId;
@@ -171,6 +172,17 @@ fn is_domain(domain: &str) -> bool {
         })
 }
 
+/// Reason why an account is not deactivated (E1-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeactivateViolation {
+    AlreadyDeactivated,
+    /// The local account (D63) could never come back: it has no password.
+    LocalAccount,
+    /// It is the Owner of these organizations, which would be left with
+    /// nobody to run them: the ownership is transferred first (E18-5).
+    IsOwner(Vec<OrganizationId>),
+}
+
 /// Identity of a person or service in a server. It is global: the same
 /// account belongs to any number of organizations, and has no role of its
 /// own; its role lives in each membership (D22).
@@ -194,7 +206,7 @@ pub struct Account {
 }
 
 impl Account {
-    /// The credential version of an account that never changed its password.
+    /// The credential version of a new account.
     pub const FIRST_CREDENTIAL_VERSION: u32 = 1;
 
     /// Creates a new, active account and the event that announces it.
@@ -339,6 +351,83 @@ impl Account {
         }
     }
 
+    /// The person deactivates their own account in the whole server (E1-10).
+    /// `memberships` are all the memberships of the account: they are saved
+    /// with it, each with a new revision (D25).
+    ///
+    /// The credential version moves one forward, so whatever was open ends
+    /// for good, also after coming back: sessions, personal tokens, one-time
+    /// codes and offers of ownership. The password stays the same.
+    ///
+    /// Whoever calls checks first that the person knows the password.
+    pub fn deactivate(
+        &mut self,
+        event_id: Id,
+        memberships: &mut [OrganizationMember],
+        now: Timestamp,
+    ) -> Result<IdentityEvent, DeactivateViolation> {
+        if !self.active {
+            return Err(DeactivateViolation::AlreadyDeactivated);
+        }
+        if self.is_local() {
+            return Err(DeactivateViolation::LocalAccount);
+        }
+        let owned: Vec<_> = memberships
+            .iter()
+            .filter(|member| member.role() == OrganizationRole::Owner)
+            .map(OrganizationMember::organization_id)
+            .collect();
+        if !owned.is_empty() {
+            return Err(DeactivateViolation::IsOwner(owned));
+        }
+        self.active = false;
+        Ok(IdentityEvent::AccountDeactivated {
+            event_id,
+            account_id: self.id,
+            organization_ids: self.activation_changed(memberships, now),
+            occurred_at: now,
+        })
+    }
+
+    /// The person comes back (E1-10), with everything they had in each
+    /// organization. `None`, with nothing changed, if the account is already
+    /// active. As in [`Self::deactivate`], `memberships` are all of them, the
+    /// credential version moves forward, and whoever calls checks the
+    /// password first.
+    pub fn reactivate(
+        &mut self,
+        event_id: Id,
+        memberships: &mut [OrganizationMember],
+        now: Timestamp,
+    ) -> Option<IdentityEvent> {
+        if self.active {
+            return None;
+        }
+        self.active = true;
+        Some(IdentityEvent::AccountReactivated {
+            event_id,
+            account_id: self.id,
+            organization_ids: self.activation_changed(memberships, now),
+            occurred_at: now,
+        })
+    }
+
+    fn activation_changed(
+        &mut self,
+        memberships: &mut [OrganizationMember],
+        now: Timestamp,
+    ) -> Vec<OrganizationId> {
+        self.credential_version = self.credential_version.saturating_add(1);
+        self.updated_at = now;
+        memberships
+            .iter_mut()
+            .map(|member| {
+                member.account_activation_changed(now);
+                member.organization_id()
+            })
+            .collect()
+    }
+
     pub fn id(&self) -> AccountId {
         self.id
     }
@@ -364,7 +453,8 @@ impl Account {
         self.password_hash.is_none()
     }
 
-    /// How many passwords the account has had. A session records the version
+    /// Grows by one with each new password, and each time the account is
+    /// deactivated or reactivated (E1-10). A session records the version
     /// it was started with and only works while it is still this one, so a
     /// login that was checked against an older password never works, however
     /// late its session is stored.
@@ -401,6 +491,109 @@ mod tests {
 
     fn at(text: &str) -> Timestamp {
         Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    fn account() -> Account {
+        let now = at("2026-12-30T10:00:00Z");
+        Account::register(
+            AccountId::new(Id::new_v7(now)),
+            Id::new_v7(now),
+            Username::new("luis").unwrap(),
+            Email::new("luis@ejemplo.com").unwrap(),
+            PasswordHash::new("hash"),
+            now,
+        )
+        .0
+    }
+
+    fn membership(account: &Account, role: OrganizationRole) -> OrganizationMember {
+        let now = at("2026-12-30T10:00:00Z");
+        OrganizationMember::restore(
+            OrganizationId::new(Id::new_v7(now)),
+            account.id(),
+            role,
+            None,
+            4,
+            2,
+            now,
+            now,
+        )
+    }
+
+    #[test]
+    fn deactivating_and_coming_back_moves_every_revision_and_keeps_the_rest() {
+        let mut account = account();
+        let mut memberships = [
+            membership(&account, OrganizationRole::Admin),
+            membership(&account, OrganizationRole::Member),
+        ];
+        let organizations: Vec<_> = memberships.iter().map(|m| m.organization_id()).collect();
+        let later = at("2026-12-30T11:00:00Z");
+
+        let event = account
+            .deactivate(Id::new_v7(later), &mut memberships, later)
+            .unwrap();
+        assert!(!account.is_active());
+        assert_eq!(account.credential_version(), 2);
+        assert_eq!(account.updated_at(), later);
+        assert!(matches!(
+            event,
+            IdentityEvent::AccountDeactivated { organization_ids, .. }
+                if organization_ids == organizations
+        ));
+        assert_eq!(
+            account.deactivate(Id::new_v7(later), &mut memberships, later),
+            Err(DeactivateViolation::AlreadyDeactivated)
+        );
+
+        assert!(
+            account
+                .reactivate(Id::new_v7(later), &mut memberships, later)
+                .is_some()
+        );
+        assert!(account.is_active());
+        assert_eq!(account.credential_version(), 3);
+        assert_eq!(account.password_hash(), Some(&PasswordHash::new("hash")));
+        assert_eq!(memberships[0].role(), OrganizationRole::Admin);
+        for member in &memberships {
+            assert_eq!(member.revision(), 6);
+            assert_eq!(member.admission_revision(), 2);
+        }
+        // Already active: nothing changes.
+        assert_eq!(
+            account.reactivate(Id::new_v7(later), &mut memberships, later),
+            None
+        );
+        assert_eq!(account.credential_version(), 3);
+    }
+
+    #[test]
+    fn an_owner_and_the_local_account_are_not_deactivated() {
+        let now = at("2026-12-30T10:00:00Z");
+        let mut account = account();
+        let mut memberships = [
+            membership(&account, OrganizationRole::Member),
+            membership(&account, OrganizationRole::Owner),
+        ];
+        assert_eq!(
+            account.deactivate(Id::new_v7(now), &mut memberships, now),
+            Err(DeactivateViolation::IsOwner(vec![
+                memberships[1].organization_id()
+            ]))
+        );
+        assert!(account.is_active());
+        assert_eq!(memberships[0].revision(), 4);
+
+        let (mut local, _) = Account::local(
+            AccountId::new(Id::new_v7(now)),
+            Id::new_v7(now),
+            Username::new("local").unwrap(),
+            now,
+        );
+        assert_eq!(
+            local.deactivate(Id::new_v7(now), &mut [], now),
+            Err(DeactivateViolation::LocalAccount)
+        );
     }
 
     #[test]

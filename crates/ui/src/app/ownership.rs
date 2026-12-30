@@ -22,8 +22,8 @@ impl App {
     }
 
     /// Whether the row of a person offers «Transferir la propiedad»: only to
-    /// the owner, for anyone else who is not expelled, and while there is no
-    /// other pending.
+    /// the owner, for anyone else who is not expelled nor has deactivated
+    /// their account, and while there is no other pending.
     pub fn offers_ownership(&self, username: &str) -> bool {
         let Screen::Organization(page) = &self.screen else {
             return false;
@@ -33,7 +33,10 @@ impl App {
             && self.ownership.unseen.is_none()
             && page.members.loaded().is_some_and(|members| {
                 members.iter().any(|member| {
-                    member.username == username && member.username != page.me && !member.expelled
+                    member.username == username
+                        && member.username != page.me
+                        && member.active
+                        && !member.expelled
                 })
             })
     }

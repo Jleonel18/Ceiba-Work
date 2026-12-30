@@ -19,7 +19,7 @@ const SOMEONE_ELSE: &str = "otra.persona";
 
 // ---------- reading the screen ----------
 
-fn login(world: &UiWorld) -> &LoginForm {
+pub(crate) fn login(world: &UiWorld) -> &LoginForm {
     match world.app().screen() {
         Screen::Login(form) => form,
         other => panic!("expected the login screen, got {other:?}"),

@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod activation;
 mod activity;
 mod ai;
 mod assistant;
@@ -231,6 +232,7 @@ impl UiWorld {
                     | Command::RejectOwnership(..)
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
+                    | Command::DeactivateAccount { .. }
                     | Command::SaveEmails { .. }
                     | Command::ChangeWorkflow(..)
                     | Command::CreateIssue(..)

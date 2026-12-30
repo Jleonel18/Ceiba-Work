@@ -7,7 +7,8 @@ use ceiba_identity::application::ports::AccountRepository;
 use ceiba_identity::application::ports::OrganizationRepository as _;
 use ceiba_identity::application::{
     AnswerOwnershipTransfer, ChangeOrganizationRole, ChangePassword, ChangePasswordCommand,
-    ExpelMember, FoundOrganization, FoundOrganizationCommand, LogIn, LogInCommand, OfferOwnership,
+    DeactivateAccount, DeactivateAccountCommand, ExpelMember, FoundOrganization,
+    FoundOrganizationCommand, LogIn, LogInCommand, OfferOwnership, ReactivateAccount,
     ReadmitMember, RegisterWithTeamCode, RegisterWithTeamCodeCommand,
 };
 use ceiba_identity::domain::{
@@ -613,9 +614,21 @@ async fn registers_with_team_code(
     register(world, &username).await;
 }
 
-#[when(expr = "{string} cambia su contraseña")]
-async fn changes_password(world: &mut ServerWorld, username: String) {
-    let logged_in = LogIn::new(
+type WorldLogIn<'w> = LogIn<
+    'w,
+    ceiba_identity::testing::InMemoryAccountRepository,
+    ceiba_identity::testing::InMemorySessionRepository,
+    ceiba_identity::testing::InMemoryLoginAttemptRepository,
+    ceiba_identity::testing::InMemoryKnownDeviceRepository,
+    ceiba_identity::testing::FakePasswordHasher,
+    ceiba_identity::testing::FakeSessionTokens,
+    DiscardedEvents,
+    crate::support::TickingClock,
+    ClockIds,
+>;
+
+fn log_in<'w>(world: &'w ServerWorld, ids: &'w ClockIds) -> WorldLogIn<'w> {
+    LogIn::new(
         &world.accounts,
         &world.sessions,
         &world.login_attempts,
@@ -624,18 +637,83 @@ async fn changes_password(world: &mut ServerWorld, username: String) {
         &world.tokens,
         &DiscardedEvents,
         &world.clock,
-        &ids(world),
+        ids,
         SessionPolicy::default(),
         LoginThrottlePolicy::default(),
     )
-    .execute(LogInCommand {
-        username: username.clone(),
+}
+
+fn log_in_command(username: &str) -> LogInCommand {
+    LogInCommand {
+        username: username.to_owned(),
         password: PASSWORD.to_owned(),
         device: Some("portátil".to_owned()),
         device_token: None,
-    })
+    }
+}
+
+#[when(expr = "{string} desactiva su cuenta")]
+async fn deactivates(world: &mut ServerWorld, username: String) {
+    let ids = ids(world);
+    let session = log_in(world, &ids)
+        .execute(log_in_command(&username))
+        .await
+        .unwrap()
+        .session_id;
+    DeactivateAccount::new(
+        &world.accounts,
+        &world.accounts.organizations(),
+        &world.sessions,
+        &ceiba_identity::testing::InMemoryAccessTokenRepository::default(),
+        &world.login_attempts,
+        &world.known_devices,
+        &world.hasher,
+        &world.tokens,
+        &DiscardedEvents,
+        &world.clock,
+        &ids,
+        LoginThrottlePolicy::default(),
+    )
+    .execute(
+        identity_account(world, &username).await,
+        session,
+        DeactivateAccountCommand {
+            password: PASSWORD.to_owned(),
+            device_token: None,
+        },
+    )
     .await
     .unwrap();
+}
+
+#[given(expr = "que {string} desactivó su cuenta y se entregaron los eventos")]
+async fn deactivated_and_delivered(world: &mut ServerWorld, username: String) {
+    deactivates(world, username).await;
+    deliver(world).await;
+}
+
+#[when(expr = "{string} reactiva su cuenta")]
+async fn reactivates(world: &mut ServerWorld, username: String) {
+    let ids = ids(world);
+    ReactivateAccount::new(
+        log_in(world, &ids),
+        &world.accounts,
+        &world.accounts.organizations(),
+        &DiscardedEvents,
+        &world.clock,
+        &ids,
+    )
+    .execute(log_in_command(&username))
+    .await
+    .unwrap();
+}
+
+#[when(expr = "{string} cambia su contraseña")]
+async fn changes_password(world: &mut ServerWorld, username: String) {
+    let logged_in = log_in(world, &ids(world))
+        .execute(log_in_command(&username))
+        .await
+        .unwrap();
     ChangePassword::new(
         &world.accounts,
         &world.sessions,

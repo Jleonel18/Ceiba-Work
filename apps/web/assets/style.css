@@ -476,6 +476,9 @@ a {
 .login .left-session {
   margin-bottom: 20px;
 }
+.login .reactivate {
+  margin-bottom: 12px;
+}
 .login .left-session .notice {
   margin-bottom: 12px;
 }
@@ -1804,6 +1807,18 @@ dialog form.confirm {
 .dlg-body .lead b {
   color: var(--ink);
   font-weight: 600;
+}
+/* what deactivating the account does (E1-10) */
+.dlg-body .consequences {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.deactivate .status .btn {
+  margin-top: 12px;
 }
 
 @media (max-width: 900px) {

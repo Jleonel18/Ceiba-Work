@@ -19,7 +19,8 @@ use ceiba_identity::application::ports::{
     TeamCodeGenerator,
 };
 use ceiba_identity::domain::{
-    Account, AccountId, IdentityEvent, Password, PasswordHash, TeamCode, Username,
+    Account, AccountId, IdentityEvent, OrganizationMember, Password, PasswordHash, TeamCode,
+    Username,
 };
 use ceiba_identity::testing::{
     FakePasswordHasher, FakeSessionTokens, InMemoryAccessTokenRepository,
@@ -468,6 +469,23 @@ impl AccountRepository for FailingAccounts {
             });
         }
         self.inner.save_password_reset(account, events).await
+    }
+
+    async fn save_activation(
+        &self,
+        account: &Account,
+        memberships: &[OrganizationMember],
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        self.check()?;
+        if self.failing_saves.load(Ordering::SeqCst) {
+            return Err(StorageError {
+                message: STORAGE_FAILURE.to_owned(),
+            });
+        }
+        self.inner
+            .save_activation(account, memberships, events)
+            .await
     }
 
     async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {

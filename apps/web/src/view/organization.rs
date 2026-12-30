@@ -310,8 +310,13 @@ fn Row(
             <td class="wide-only muted">{email}</td>
             <td class="orgrole">{move || t().organization_role(role)}</td>
             <td class="state">
-                <i class=if member.expelled { "dot ro" } else { "dot member" }></i>
-                {move || if member.expelled { t().state_expelled } else { t().state_active }}
+                <i class=if member.expelled || !member.active { "dot ro" } else { "dot member" }></i>
+                {move || match (member.expelled, member.active) {
+                    (true, _) => t().state_expelled,
+                    (false, true) => t().state_active,
+                    // Their own decision, on the whole server (E1-10).
+                    (false, false) => t().state_deactivated,
+                }}
             </td>
             {manages.then(|| view! { <td class="act">{action}</td> })}
         </tr>
@@ -387,7 +392,13 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
             page.visible()
                 .into_iter()
                 .find(|member| member.username == who)
-                .map(|member| (page.has_actions(member), page.role_offer(member)))
+                .map(|member| {
+                    (
+                        page.has_actions(member),
+                        page.role_offer(member),
+                        page.offers_reset_code(member),
+                    )
+                })
         })
     });
     let transfers = Memo::new(move |_| {
@@ -395,7 +406,7 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
             .is_some_and(|who| store.with(|app| app.offers_ownership(&who)))
     });
     move || {
-        menu.get().zip(options.get()).map(|((username, top, right), (others, offer))| {
+        menu.get().zip(options.get()).map(|((username, top, right), (others, offer, code))| {
             let code_for = username.clone();
             let expel = username.clone();
             let role_for = username.clone();
@@ -410,6 +421,9 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                     {move || t().ownership.transfer}
                 </button>
             });
+            // Nothing goes before «Expulsar» on the row of a member who
+            // deactivated their account (E1-10).
+            let separated = code || offer.is_some() || transfers.get();
             let role_item = offer.map(|role| {
                 let mine = !others;
                 view! {
@@ -452,7 +466,7 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                     style:top=format!("{top}px") style:right=format!("{right}px")
                     on:click=move |ev: ev::MouseEvent| ev.stop_propagation()
                     on:keydown=move |ev: ev::KeyboardEvent| menu_keys(&ev, ".menu.row")>
-                    <button role="menuitem" type="button" on:click=move |_| {
+                    {code.then(|| view! { <button role="menuitem" type="button" on:click=move |_| {
                         // The dialog gives the focus back to what had it:
                         // the row's button, not this option that goes away.
                         focus(OPENER);
@@ -461,10 +475,10 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                     }>
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="5.5" cy="8" r="3"/><path d="M8.5 8h6M12.5 8v2.5M14.5 8v2"/></svg>
                         {move || t().one_time_code}
-                    </button>
+                    </button> })}
                     {role_item}
                     {transfer_item}
-                    <hr/>
+                    {separated.then(|| view! { <hr/> })}
                     <button role="menuitem" type="button" on:click=move |_| {
                         // The dialog gives the focus back to what had it:
                         // the row's button, not this option that goes away.

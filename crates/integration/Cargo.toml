@@ -31,4 +31,8 @@ ceiba-projects = { workspace = true, features = ["testing"] }
 ceiba-planning = { workspace = true, features = ["testing"] }
 ceiba-workflow = { workspace = true, features = ["testing"] }
 ceiba-identity = { workspace = true, features = ["testing"] }
+ceiba-email = { workspace = true, features = ["testing"] }
+ceiba-kernel = { workspace = true, features = ["testing"] }
+ceiba-notifications = { workspace = true, features = ["testing"] }
+ceiba-plugins = { workspace = true, features = ["testing"] }
 futures.workspace = true

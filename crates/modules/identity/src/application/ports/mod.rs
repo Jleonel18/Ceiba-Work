@@ -33,8 +33,9 @@ pub enum SaveOutcome {
     Saved,
     /// Another account already has that email, so nothing was saved.
     EmailTaken,
-    /// The stored account changed its password after this copy was read, or
-    /// it is not stored at all, so nothing was saved.
+    /// The stored account changed after this copy was read (its password,
+    /// or whether it is active), or it is not stored at all, so nothing was
+    /// saved.
     Stale,
 }
 
@@ -90,6 +91,26 @@ pub trait AccountRepository {
     fn save_password_reset(
         &self,
         account: &Account,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
+
+    /// Saves an account that was deactivated or reactivated (E1-10), as
+    /// [`Self::save`], together with all its memberships and the events, in
+    /// one transaction.
+    ///
+    /// The memberships stored for the account must be exactly these, each
+    /// one revision behind; otherwise the answer is [`SaveOutcome::Stale`]
+    /// and nothing is saved. That check is part of the same atomic
+    /// operation: of a deactivation and an accepted transfer of the
+    /// ownership to the same person at the same time
+    /// ([`OrganizationRepository::save_ownership_handover`]), exactly one is
+    /// saved, so no Owner is ever left with their account deactivated. Only
+    /// the revision and the instant of each membership change. A membership
+    /// of another account is an error.
+    fn save_activation(
+        &self,
+        account: &Account,
+        memberships: &[OrganizationMember],
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
 

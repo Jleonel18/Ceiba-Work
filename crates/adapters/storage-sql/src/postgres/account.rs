@@ -1,11 +1,13 @@
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome, StorageError};
-use ceiba_identity::domain::{Account, AccountId, IdentityEvent, OrganizationRole, Username};
+use ceiba_identity::domain::{
+    Account, AccountId, IdentityEvent, OrganizationMember, OrganizationRole, Username,
+};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::OffsetDateTime;
 
 use super::{timestamp_from_sql, timestamp_to_sql};
-use crate::account_row::account_from_columns;
+use crate::account_row::{account_from_columns, ensure_memberships_of};
 use crate::error::storage_error;
 use crate::event_row::{EventRow, event_row};
 use crate::organization_row::role_to_text;
@@ -218,6 +220,52 @@ impl AccountRepository for PostgresAccountRepository {
         let owner = role_to_text(OrganizationRole::Owner);
         if roles.iter().any(|role| role == owner) {
             return Ok(SaveOutcome::Stale);
+        }
+        update_account(transaction, account, events).await
+    }
+
+    async fn save_activation(
+        &self,
+        account: &Account,
+        memberships: &[OrganizationMember],
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        ensure_memberships_of(account, memberships)?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The member rows first and the account after, in the same order as
+        // `save_password_reset`: a handover of the ownership to this person
+        // waits for this transaction, or this one waits for it and finds
+        // the revision moved.
+        let stored: Vec<String> = sqlx::query_scalar(
+            "SELECT organization_id::text FROM organization_member
+             WHERE account_id = $1::uuid
+             ORDER BY organization_id
+             FOR UPDATE",
+        )
+        .bind(account.id().as_id().to_string())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if stored.len() != memberships.len() {
+            return Ok(SaveOutcome::Stale);
+        }
+        for member in memberships {
+            let result = sqlx::query(
+                "UPDATE organization_member SET revision = $3, updated_at = $4
+                 WHERE organization_id = $1::uuid AND account_id = $2::uuid
+                   AND revision = $3 - 1",
+            )
+            .bind(member.organization_id().as_id().to_string())
+            .bind(member.account_id().as_id().to_string())
+            .bind(i64::from(member.revision()))
+            .bind(timestamp_to_sql(member.updated_at()))
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+            if result.rows_affected() == 0 {
+                return Ok(SaveOutcome::Stale);
+            }
         }
         update_account(transaction, account, events).await
     }

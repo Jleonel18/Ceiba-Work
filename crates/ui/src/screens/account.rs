@@ -56,6 +56,44 @@ pub struct AccountPage {
     pub(crate) password_notice: Option<PasswordNotice>,
     pub(crate) assistant: Assistant,
     pub(crate) emails: Emails,
+    pub(crate) deactivation: Option<Deactivation>,
+}
+
+/// The window of «Desactivar mi cuenta» (E1-10, D103).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Deactivation {
+    pub(crate) password: String,
+    pub(crate) pending: Option<Ticket>,
+    pub(crate) problem: Option<DeactivationProblem>,
+}
+
+/// Why the account was not deactivated, said inside its window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeactivationProblem {
+    /// Nothing was sent: the password is empty.
+    PasswordMissing,
+    /// `wrong_current_password`.
+    WrongPassword,
+    /// The wrong passwords in a row, counted with those of the change of
+    /// password (D28).
+    TooManyAttempts,
+    /// Anything the screen has no words of its own for, explained by its
+    /// kind (E19-3).
+    Failed(Failure),
+}
+
+impl Deactivation {
+    pub fn password(&self) -> &str {
+        &self.password
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn problem(&self) -> Option<DeactivationProblem> {
+        self.problem
+    }
 }
 
 /// A notice of the change of password.
@@ -77,6 +115,10 @@ impl AccountPage {
 
     pub fn emails(&self) -> &Emails {
         &self.emails
+    }
+
+    pub fn deactivation(&self) -> Option<&Deactivation> {
+        self.deactivation.as_ref()
     }
 
     pub fn sessions(&self) -> &Loadable<Vec<SessionInfo>> {

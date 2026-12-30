@@ -35,7 +35,7 @@ pub(crate) fn account(world: &UiWorld) -> &AccountPage {
     }
 }
 
-fn organization(world: &UiWorld) -> &OrganizationPage {
+pub(crate) fn organization(world: &UiWorld) -> &OrganizationPage {
     match world.app().screen() {
         Screen::Organization(page) => page,
         other => panic!("expected «Organización», got {other:?}"),
@@ -752,7 +752,7 @@ fn members_failed(world: &mut UiWorld) {
     assert_eq!(organization(world).members(), &Loadable::Failed);
 }
 
-fn member_row<'a>(
+pub(crate) fn member_row<'a>(
     page: &'a OrganizationPage,
     username: &str,
 ) -> &'a ceiba_ui::gateway::OrganizationMember {

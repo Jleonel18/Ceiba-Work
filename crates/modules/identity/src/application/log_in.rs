@@ -33,6 +33,14 @@ pub struct LoggedIn {
     pub device_token: Option<SessionToken>,
 }
 
+/// An account whose password was just given right.
+pub(super) struct CheckedPassword {
+    pub(super) account: Account,
+    /// The known device the attempt was counted under, if any.
+    device: Option<KnownDevice>,
+    now: Timestamp,
+}
+
 /// Why a login was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogInError {
@@ -49,6 +57,10 @@ pub enum LogInError {
     TooManyAttempts {
         retry_at: Timestamp,
     },
+    /// The password is right, but the person deactivated the account
+    /// (E1-10): they may reactivate it with [`super::ReactivateAccount`].
+    /// Only whoever knows the password learns it.
+    AccountDeactivated,
     Storage(StorageError),
     Security(SecurityError),
 }
@@ -132,6 +144,19 @@ where
     }
 
     pub async fn execute(&self, command: LogInCommand) -> Result<LoggedIn, LogInError> {
+        let checked = self.check_password(&command).await?;
+        if !checked.account.is_active() {
+            return Err(LogInError::AccountDeactivated);
+        }
+        self.start_session(checked, command.device.as_deref()).await
+    }
+
+    /// Counts the attempt and checks the password. The account may be
+    /// deactivated: whoever calls decides what then.
+    pub(super) async fn check_password(
+        &self,
+        command: &LogInCommand,
+    ) -> Result<CheckedPassword, LogInError> {
         let now = self.clock.now();
         // A text that breaks the username rules cannot be anybody's: it
         // checks nothing, so there is nothing to count either.
@@ -187,8 +212,8 @@ where
             Some(account) => account,
             None => self.accounts.find_by_username(&username).await?,
         };
-        // A deactivated account cannot log in (E1-7), and the local account
-        // has no password (D63): both answer like a wrong one, just as late.
+        // The local account has no password (D63): it answers like a wrong
+        // one, just as late.
         let Some(account) = account else {
             self.spend_as_long_as_a_check();
             return Err(LogInError::InvalidCredentials { account: None });
@@ -196,15 +221,11 @@ where
         let rejected = LogInError::InvalidCredentials {
             account: Some(account.id()),
         };
-        let Some(password_hash) = account
-            .password_hash()
-            .filter(|_| account.is_active())
-            .cloned()
-        else {
+        let Some(password_hash) = account.password_hash() else {
             self.spend_as_long_as_a_check();
             return Err(rejected);
         };
-        if !self.hasher.verify(&command.password, &password_hash)? {
+        if !self.hasher.verify(&command.password, password_hash)? {
             return Err(rejected);
         }
         // The right password starts again the count it was made under. From
@@ -216,15 +237,35 @@ where
         // wait for the person who just proved who they are.
         if device.is_none() {
             self.attempts.clear(account.username()).await?;
+        } else if let Some(known) = device.as_ref().filter(|_| !account.is_active()) {
+            // No session follows to mark the device used.
+            self.used(known.id(), now).await;
         }
+        Ok(CheckedPassword {
+            account,
+            device,
+            now,
+        })
+    }
 
+    /// Starts the session of whoever just gave the right password.
+    pub(super) async fn start_session(
+        &self,
+        checked: CheckedPassword,
+        device_name: Option<&str>,
+    ) -> Result<LoggedIn, LogInError> {
+        let CheckedPassword {
+            account,
+            device,
+            now,
+        } = checked;
         let token = self.tokens.generate()?;
         let (session, event) = Session::start(
             SessionId::new(self.ids.generate()),
             self.ids.generate(),
             account.id(),
             self.tokens.hash(token.expose()),
-            command.device.as_deref().and_then(DeviceName::new),
+            device_name.and_then(DeviceName::new),
             // The version of the password that was just checked. If the
             // password changes before this session is stored, the session
             // is born behind the account and never works.

@@ -36,8 +36,9 @@ pub use list_my_projects::{ListMyProjects, ListMyProjectsError, ProjectSummary};
 pub use list_project_members::{ListProjectMembers, ListProjectMembersError, ProjectMember};
 pub use manage_members::{
     AddProjectMember, AddProjectMemberError, ChangeProjectMemberRole, ChangeProjectMemberRoleError,
-    RefreshOrganizationStanding, RemoveFromOrganizationProjects,
-    RemoveFromOrganizationProjectsError, RemoveProjectMember, RemoveProjectMemberError,
+    CoverDeactivatedMember, CoverDeactivatedMemberError, RefreshOrganizationStanding,
+    RemoveFromOrganizationProjects, RemoveFromOrganizationProjectsError, RemoveProjectMember,
+    RemoveProjectMemberError,
 };
 pub use open_project::{OpenProject, OpenProjectError, OpenedProject};
 pub use project_code::{

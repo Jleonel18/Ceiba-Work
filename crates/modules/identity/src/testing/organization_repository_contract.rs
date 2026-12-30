@@ -2499,6 +2499,177 @@ pub async fn accepting_while_the_password_is_reset_saves_exactly_one<
     }
 }
 
+/// What a deactivation changes of an account, and its password, which it
+/// does not.
+fn activation_of(account: &Account) -> (bool, u32, Option<String>, Timestamp) {
+    let (password, credential_version) = password_of(account);
+    (
+        account.is_active(),
+        credential_version,
+        password,
+        account.updated_at(),
+    )
+}
+
+/// The account deactivated, with all its memberships.
+async fn deactivated<O: OrganizationRepository>(
+    organizations: &O,
+    account: &Account,
+) -> (Account, Vec<OrganizationMember>, IdentityEvent) {
+    let mut memberships = organizations.memberships_of(account.id()).await.unwrap();
+    let mut account = account.clone();
+    let event = account
+        .deactivate(new_id(), &mut memberships, later())
+        .unwrap();
+    (account, memberships, event)
+}
+
+/// Deactivating and reactivating an account is saved whole, with each of
+/// its memberships and the event, or not at all. `join_another` makes the
+/// account a member of another organization, which no port founds yet (E18).
+pub async fn an_activation_is_saved_with_every_membership_or_not_at_all<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+    join_another: impl AsyncFn(AccountId) -> OrganizationId,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let another = join_another(luis.account.id()).await;
+    let elsewhere = organizations
+        .find_member(another, luis.account.id())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = stored_event_ids().await;
+
+    // Without one of its memberships, or with an old one, nothing is saved.
+    let (account, memberships, event) = deactivated(organizations, &luis.account).await;
+    assert_eq!(memberships.len(), 2);
+    let events = std::slice::from_ref(&event);
+    let mut late = memberships.clone();
+    late[1].account_activation_changed(later());
+    for wrong in [&memberships[..1], &late[..], &[][..]] {
+        let outcome = accounts.save_activation(&account, wrong, events).await;
+        assert_eq!(outcome, Ok(SaveOutcome::Stale));
+    }
+    // Nor with a membership of somebody else.
+    let foreign = [memberships[0].clone(), ana.owner.clone()];
+    assert!(
+        accounts
+            .save_activation(&account, &foreign, events)
+            .await
+            .is_err()
+    );
+    // Nor if the account itself changed meanwhile.
+    let mut stale = account.clone();
+    stale.reactivate(new_id(), &mut [], later()).unwrap();
+    let outcome = accounts.save_activation(&stale, &memberships, events).await;
+    assert_eq!(outcome, Ok(SaveOutcome::Stale));
+    let stored = accounts.find_by_id(luis.account.id()).await.unwrap();
+    assert_eq!(
+        activation_of(&stored.unwrap()),
+        activation_of(&luis.account)
+    );
+    assert_eq!(
+        stored_member(organizations, &luis.member).await,
+        luis.member
+    );
+    assert_eq!(stored_member(organizations, &elsewhere).await, elsewhere);
+    assert_eq!(sorted(stored_event_ids().await), sorted(before.clone()));
+
+    // The whole of it is.
+    let outcome = accounts
+        .save_activation(&account, &memberships, events)
+        .await;
+    assert_eq!(outcome, Ok(SaveOutcome::Saved));
+    let stored = accounts.find_by_id(account.id()).await.unwrap();
+    assert_eq!(activation_of(&stored.unwrap()), activation_of(&account));
+    for member in &memberships {
+        assert_eq!(&stored_member(organizations, member).await, member);
+    }
+    // Once only.
+    let outcome = accounts
+        .save_activation(&account, &memberships, events)
+        .await;
+    assert_eq!(outcome, Ok(SaveOutcome::Stale));
+
+    // And back, with whoever else untouched.
+    let mut account = account;
+    let mut memberships = memberships;
+    let back = account
+        .reactivate(new_id(), &mut memberships, later())
+        .unwrap();
+    let outcome = accounts
+        .save_activation(&account, &memberships, std::slice::from_ref(&back))
+        .await;
+    assert_eq!(outcome, Ok(SaveOutcome::Saved));
+    let stored = accounts.find_by_id(account.id()).await.unwrap();
+    assert_eq!(activation_of(&stored.unwrap()), activation_of(&account));
+    for member in &memberships {
+        assert_eq!(&stored_member(organizations, member).await, member);
+    }
+    assert_eq!(stored_member(organizations, &ana.owner).await, ana.owner);
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id(), back.id()]].concat())
+    );
+}
+
+/// Of accepting the ownership and deactivating the account of the same
+/// person at the same time, exactly one is saved: no organization is left
+/// with an Owner whose account is deactivated.
+pub async fn accepting_while_the_account_is_deactivated_saves_exactly_one<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let mut owner = ana.owner.clone();
+    let mut replaced = None;
+    for round in 0..ROUNDS {
+        let luis = joined(organizations, &ana, &format!("luis{round}")).await;
+        let (transfer, _) = offering(&owner, &luis.member);
+        let outcome = organizations
+            .save_ownership_offer(&transfer, replaced, &owner, &luis.member, &[])
+            .await
+            .unwrap();
+        assert_eq!(outcome, TransferOutcome::Saved);
+        let (previous, new, _) = accepted(&transfer, &owner, &luis.member);
+        let (account, memberships, _) = deactivated(organizations, &luis.account).await;
+        let accept = organizations.save_ownership_handover(transfer.id(), &previous, &new, &[]);
+        let deactivate = accounts.save_activation(&account, &memberships, &[]);
+        // Each one starts first in half of the rounds.
+        let (accept, deactivate) = if round % 2 == 0 {
+            futures::join!(accept, deactivate)
+        } else {
+            let (deactivate, accept) = futures::join!(deactivate, accept);
+            (accept, deactivate)
+        };
+        let stored = accounts.find_by_id(account.id()).await.unwrap().unwrap();
+        match (accept.unwrap(), deactivate.unwrap()) {
+            (TransferOutcome::Saved, SaveOutcome::Stale) => {
+                assert_eq!(stored_member(organizations, &new).await, new);
+                assert!(stored.is_active());
+                (owner, replaced) = (new, None);
+            }
+            (TransferOutcome::Stale, SaveOutcome::Saved) => {
+                assert_eq!(stored_member(organizations, &owner).await, owner);
+                assert!(!stored.is_active());
+                replaced = Some(transfer.id());
+            }
+            other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+        }
+    }
+}
+
 /// A transfer that is not between the members it is saved with, or a
 /// handover that does not leave an Admin and an Owner, is an error.
 pub async fn a_transfer_of_ownership_with_the_wrong_members_is_an_error<

@@ -46,6 +46,24 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "account_id": account_id.as_id().to_string(),
             "username": username.as_str(),
         }),
+        IdentityEvent::AccountDeactivated {
+            account_id,
+            organization_ids,
+            event_id: _,
+            occurred_at: _,
+        }
+        | IdentityEvent::AccountReactivated {
+            account_id,
+            organization_ids,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "account_id": account_id.as_id().to_string(),
+            "organization_ids": organization_ids
+                .iter()
+                .map(|id| id.as_id().to_string())
+                .collect::<Vec<_>>(),
+        }),
         // Never the team code.
         IdentityEvent::OrganizationFounded {
             organization_id,

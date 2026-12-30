@@ -1,7 +1,9 @@
 //! How an account is written to and read from a row, shared by both engines.
 
 use ceiba_identity::application::ports::StorageError;
-use ceiba_identity::domain::{Account, AccountId, Email, PasswordHash, Username};
+use ceiba_identity::domain::{
+    Account, AccountId, Email, OrganizationMember, PasswordHash, Username,
+};
 
 use ceiba_kernel::Timestamp;
 
@@ -49,4 +51,20 @@ pub(crate) fn account_from_columns(
         created_at,
         updated_at,
     ))
+}
+
+/// A deactivated or reactivated account is saved with its own memberships
+/// (E1-10); one of somebody else is a mistake of the caller.
+pub(crate) fn ensure_memberships_of(
+    account: &Account,
+    memberships: &[OrganizationMember],
+) -> Result<(), StorageError> {
+    if memberships
+        .iter()
+        .all(|member| member.account_id() == account.id())
+    {
+        Ok(())
+    } else {
+        Err(storage_error("a membership of another account"))
+    }
 }

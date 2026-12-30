@@ -26,7 +26,7 @@ Característica: La cuenta de un inicio de sesión fallido
 
   Escenario: Una cuenta desactivada también dice de qué cuenta era
     Dado que la cuenta "ana" está desactivada
-    Cuando "ana" inicia sesión desde "portátil" con la contraseña "Clave-de-Prueba"
+    Cuando "ana" inicia sesión desde "portátil" con la contraseña "Clave-de-Otra"
     Entonces el inicio de sesión se rechaza porque el usuario o la contraseña no son correctos
     Y el rechazo dice que la cuenta era la de "ana"
 

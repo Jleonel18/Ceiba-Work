@@ -270,6 +270,11 @@ struct ResetBody<'a> {
 }
 
 #[derive(Serialize)]
+struct DeactivateAccountBody<'a> {
+    password: &'a str,
+}
+
+#[derive(Serialize)]
 struct ChangePasswordBody<'a> {
     current_password: &'a str,
     new_password: &'a str,
@@ -607,6 +612,7 @@ struct MemberBody {
     account_id: String,
     username: String,
     role: String,
+    active: bool,
     expelled: bool,
     email: Option<String>,
 }
@@ -1433,6 +1439,22 @@ impl Gateway for HttpGateway {
         send("POST", "/sessions", Some(body)).await.map(|_| ())
     }
 
+    async fn reactivate_account(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError> {
+        let body = write(&LogInBody {
+            username,
+            password,
+            device,
+        })?;
+        send("POST", "/sessions/reactivation", Some(body))
+            .await
+            .map(|_| ())
+    }
+
     async fn log_out(&self) -> Result<(), GatewayError> {
         send("DELETE", "/sessions/current", None).await.map(|_| ())
     }
@@ -1585,6 +1607,13 @@ impl Gateway for HttpGateway {
             .map(|_| ())
     }
 
+    async fn deactivate_account(&self, password: &str) -> Result<(), GatewayError> {
+        let body = write(&DeactivateAccountBody { password })?;
+        send("POST", "/account/deactivation", Some(body))
+            .await
+            .map(|_| ())
+    }
+
     async fn list_members(
         &self,
         organization: &OrganizationId,
@@ -1599,6 +1628,7 @@ impl Gateway for HttpGateway {
                         role: organization_role(&member.role)?,
                         account_id: AccountId(member.account_id),
                         username: member.username,
+                        active: member.active,
                         expelled: member.expelled,
                         email: member.email,
                     })

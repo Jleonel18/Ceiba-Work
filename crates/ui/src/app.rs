@@ -205,6 +205,10 @@ pub enum Msg {
     CloseSessionPressed(SessionId),
     PasswordTyped(PasswordField, String),
     ChangePasswordPressed,
+    /// «Desactivar mi cuenta» (E1-10): opens its window, confirmed with
+    /// [`Msg::DialogConfirmed`].
+    DeactivateAccountPressed,
+    DeactivationPasswordTyped(String),
 
     // Connecting an assistant, in «Mi cuenta» (E1-12, E14-7).
     /// From where the plugins are chosen: to that section.
@@ -460,6 +464,8 @@ pub enum Msg {
     UsernameChanged(String),
     PasswordChanged(String),
     LogInPressed,
+    /// «Reactivar y entrar» (E1-10).
+    ReactivatePressed,
 
     // My projects (E2-2).
     FilterChosen(RoleFilter),
@@ -510,6 +516,7 @@ pub enum Msg {
     SessionsLoaded(Ticket, Result<Vec<SessionInfo>, GatewayError>),
     SessionClosed(Ticket, Result<(), GatewayError>),
     PasswordSaved(Ticket, Result<(), GatewayError>),
+    AccountDeactivated(Ticket, Result<(), GatewayError>),
     EmailsLoaded(Ticket, Result<EmailSettings, GatewayError>),
     EmailsSaved(Ticket, Result<(), GatewayError>),
     AccessTokensLoaded(Ticket, Result<AccessTokens, GatewayError>),
@@ -752,6 +759,8 @@ pub enum Command {
         username: String,
         password: String,
         device: Option<String>,
+        /// The person asked to reactivate the account first (E1-10).
+        reactivates: bool,
     },
     LogOut(Ticket),
     LoadSessions(Ticket),
@@ -775,6 +784,10 @@ pub enum Command {
         ticket: Ticket,
         current: String,
         new: String,
+    },
+    DeactivateAccount {
+        ticket: Ticket,
+        password: String,
     },
     LoadMembers(Ticket, OrganizationId),
     LoadTeamCode(Ticket, OrganizationId),
@@ -1324,6 +1337,9 @@ impl App {
             Msg::AccessTokenRevoked(ticket, answer) => self.access_token_revoked(ticket, answer),
             Msg::PasswordTyped(field, value) => self.password_typed(field, value),
             Msg::ChangePasswordPressed => self.change_password(),
+            Msg::DeactivateAccountPressed => self.open_deactivation(),
+            Msg::DeactivationPasswordTyped(value) => self.deactivation_password_typed(value),
+            Msg::AccountDeactivated(ticket, answer) => self.account_deactivated(ticket, answer),
             Msg::PasswordSaved(ticket, answer) => self.password_saved(ticket, answer),
             Msg::MembersLoaded(ticket, answer) => self.members_loaded(ticket, answer),
             Msg::TeamCodeLoaded(ticket, answer) => self.team_code_loaded(ticket, answer),
@@ -1823,6 +1839,7 @@ impl App {
             Msg::UsernameChanged(username) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.username = username;
+                    form.withdraw_reactivation();
                     if form.missing == Some(LoginField::Username) {
                         form.missing = None;
                     }
@@ -1832,6 +1849,7 @@ impl App {
             Msg::PasswordChanged(password) => {
                 if let Screen::Login(form) = &mut self.screen {
                     form.password = password;
+                    form.withdraw_reactivation();
                     if form.missing == Some(LoginField::Password) {
                         form.missing = None;
                     }
@@ -1839,6 +1857,7 @@ impl App {
                 Vec::new()
             }
             Msg::LogInPressed => self.log_in(),
+            Msg::ReactivatePressed => self.reactivate(),
             Msg::LoggedIn(ticket, answer) => self.logged_in(ticket, answer),
             Msg::MeLoaded(ticket, answer) => self.me_loaded(ticket, answer),
             Msg::LastOpenedLoaded(project) => {
@@ -2119,11 +2138,33 @@ impl App {
             username: form.username.trim().to_owned(),
             password: form.password.clone(),
             device: self.device.clone(),
+            reactivates: false,
         }];
         if ask {
             commands.push(Command::LoadServer);
         }
         commands
+    }
+
+    /// «Reactivar y entrar» (E1-10), with what the person has just signed
+    /// in with: only while the notice that offers it is on screen.
+    fn reactivate(&mut self) -> Vec<Command> {
+        let ticket = self.ticket();
+        let Screen::Login(form) = &mut self.screen else {
+            return Vec::new();
+        };
+        if form.is_sending() || !form.offers_reactivation() {
+            return Vec::new();
+        }
+        form.pending = Some(ticket);
+        form.notice = None;
+        vec![Command::LogIn {
+            ticket,
+            username: form.username.trim().to_owned(),
+            password: form.password.clone(),
+            device: self.device.clone(),
+            reactivates: true,
+        }]
     }
 
     fn logged_in(&mut self, ticket: Ticket, answer: Result<(), GatewayError>) -> Vec<Command> {
@@ -2193,6 +2234,11 @@ impl App {
                         LoginNotice::Generic
                     }
                     Some("server_busy") => LoginNotice::ServerBusy,
+                    // Only said to whoever wrote the right password (E1-10).
+                    Some("account_deactivated") => LoginNotice::AccountDeactivated,
+                    // Only a reactivation answers this, after the right
+                    // password: it may be tried again.
+                    Some("changed_meanwhile") => LoginNotice::Failed(error.failure()),
                     _ => match LoginNotice::of(error.failure()) {
                         LoginNotice::Generic => {
                             form.password.clear();

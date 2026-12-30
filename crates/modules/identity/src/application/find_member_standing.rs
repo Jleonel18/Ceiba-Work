@@ -28,7 +28,7 @@ pub struct MemberStanding {
 /// It has no actor: it is not a person's request, but the projects module
 /// reacting to an event. `None` when the account is not a member.
 ///
-/// Deactivating or reactivating an account (E1-10) must call
+/// Deactivating or reactivating an account (E1-10, D103) calls
 /// `OrganizationMember::account_activation_changed` on every membership of
 /// the account, so the answer takes a new revision and the copy sees it.
 pub struct FindMemberStanding<'a, A, O> {

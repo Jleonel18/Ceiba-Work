@@ -97,6 +97,7 @@ Característica: Limitar los intentos desde el navegador
       | fundar una organización                        |
       | registrarse con el código del equipo           |
       | usar un código para restablecer una contraseña |
+      | reactivar una cuenta                           |
 
   Escenario: El límite de una dirección no afecta a las demás
     Dado que la dirección "203.0.113.7" intentó iniciar sesión 20 veces con nombres distintos

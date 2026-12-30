@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod access_tokens;
+mod activation;
 mod ownership;
 mod steps;
 mod support;
@@ -92,6 +93,12 @@ pub struct IdentityWorld {
     pub simultaneous_transfers: Vec<Result<(), ownership::Refusal>>,
     /// The transfer a window that was not refreshed still shows.
     pub seen_transfer: Option<ceiba_identity::domain::OwnershipTransferId>,
+    /// Result of the last attempt to deactivate or to reactivate an account
+    /// (E1-10).
+    pub deactivation: Option<Result<(), ceiba_identity::application::DeactivateAccountError>>,
+    pub reactivation: Option<Result<(), ceiba_identity::application::ReactivateAccountError>>,
+    /// Whether each of two things done at the same time was saved.
+    pub saved_at_once: Vec<bool>,
     /// Results of two expulsions attempted at the same time.
     pub simultaneous_expulsions: Vec<Result<(), ceiba_identity::application::ExpelMemberError>>,
     /// Results of the password changes attempted at the same time.

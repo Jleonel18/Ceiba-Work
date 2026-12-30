@@ -240,6 +240,9 @@ impl App {
         if self.ownership.dialog.is_some() {
             return self.confirm_ownership();
         }
+        if matches!(self.screen, Screen::Account(_)) {
+            return self.confirm_deactivation();
+        }
         // The confirmation of a column belongs to the board tab only.
         if self
             .project_page_mut()
@@ -318,6 +321,7 @@ impl App {
     /// its way stays, its answer belongs there.
     pub(super) fn close_page_dialog(&mut self) {
         self.close_ownership_dialog();
+        self.close_deactivation();
         if let Some(board) = self.board_mut() {
             board.menu = None;
             board.leave_mode_dialog();

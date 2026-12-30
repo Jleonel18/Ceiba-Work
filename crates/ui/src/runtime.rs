@@ -71,12 +71,20 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             username,
             password,
             device,
-        } => Msg::LoggedIn(
-            ticket,
-            gateway
-                .log_in(&username, &password, device.as_deref())
-                .await,
-        ),
+            reactivates,
+        } => {
+            let device = device.as_deref();
+            Msg::LoggedIn(
+                ticket,
+                if reactivates {
+                    gateway
+                        .reactivate_account(&username, &password, device)
+                        .await
+                } else {
+                    gateway.log_in(&username, &password, device).await
+                },
+            )
+        }
         Command::LogOut(ticket) => Msg::LoggedOut(ticket, gateway.log_out().await),
         Command::LoadMe(ticket) => Msg::MeLoaded(ticket, gateway.me().await),
         Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
@@ -118,6 +126,9 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             current,
             new,
         } => Msg::PasswordSaved(ticket, gateway.change_password(&current, &new).await),
+        Command::DeactivateAccount { ticket, password } => {
+            Msg::AccountDeactivated(ticket, gateway.deactivate_account(&password).await)
+        }
         Command::LoadMembers(ticket, organization) => {
             Msg::MembersLoaded(ticket, gateway.list_members(&organization).await)
         }

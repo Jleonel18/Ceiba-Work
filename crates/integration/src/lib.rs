@@ -102,8 +102,8 @@ use ceiba_projects::application::ports::{
     EventPublisher, OrganizationAccess, ProjectRepository, StorageError,
 };
 use ceiba_projects::application::{
-    RefreshOrganizationStanding, RemoveFromOrganizationProjects,
-    RemoveFromOrganizationProjectsError,
+    CoverDeactivatedMember, CoverDeactivatedMemberError, RefreshOrganizationStanding,
+    RemoveFromOrganizationProjects, RemoveFromOrganizationProjectsError,
 };
 use ceiba_projects::domain::{AccountId, OrganizationId, OrganizationStanding};
 
@@ -118,6 +118,8 @@ pub const ORGANIZATION_STANDING: Subscription = Subscription {
         "MemberJoinedOrganization",
         "MemberExpelled",
         "MemberReadmitted",
+        "AccountDeactivated",
+        "AccountReactivated",
     ],
 };
 
@@ -302,6 +304,51 @@ where
                 };
                 failure(event, &reason)
             }),
+            IdentityEvent::AccountDeactivated {
+                account_id,
+                organization_ids,
+                ..
+            }
+            | IdentityEvent::AccountReactivated {
+                account_id,
+                organization_ids,
+                ..
+            } => {
+                let cover = CoverDeactivatedMember::new(
+                    &self.projects,
+                    &self.organizations,
+                    &self.events,
+                    &self.clock,
+                    &self.ids,
+                );
+                // Every organization is tried, so one that fails does not
+                // leave the others with an old answer; if any fails, the
+                // event comes again.
+                let mut failed = Ok(());
+                for organization in organization_ids {
+                    let covered = cover
+                        .execute(
+                            projects_account(*account_id),
+                            projects_organization(*organization),
+                        )
+                        .await;
+                    if let Err(error) = covered {
+                        let reason = match error {
+                            CoverDeactivatedMemberError::Changed => {
+                                "the members of a project kept changing".to_owned()
+                            }
+                            CoverDeactivatedMemberError::NoOwner => {
+                                "the organization has no owner".to_owned()
+                            }
+                            CoverDeactivatedMemberError::Storage(error) => {
+                                format!("storage failed: {}", error.message)
+                            }
+                        };
+                        failed = Err(failure(event, &reason));
+                    }
+                }
+                failed
+            }
             // Not an event this subscriber asked for.
             _ => Ok(()),
         }

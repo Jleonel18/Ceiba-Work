@@ -4,14 +4,17 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
-use ceiba_identity::application::{ListSessions, LogIn, LogInCommand, LogInError, LogOut};
+use ceiba_identity::application::{
+    ListSessions, LogIn, LogInCommand, LogInError, LogOut, LoggedIn, ReactivateAccount,
+    ReactivateAccountError,
+};
 use ceiba_identity::domain::SessionId;
 use ceiba_kernel::{Clock, Id};
 use serde::{Deserialize, Serialize};
 
 use crate::cookie;
 use crate::error::ApiError;
-use crate::error_mapping::{log_in_error, session_not_found};
+use crate::error_mapping::{changed_meanwhile, log_in_error, session_not_found};
 use crate::json::{JsonBody, PathParams};
 use crate::observe;
 use crate::ports::IdentityPorts;
@@ -42,14 +45,74 @@ pub(crate) struct LogInResponse {
 /// which counts the attempt apart when it is one of the account's devices.
 /// When the login makes the browser a known device, the new mark goes in a
 /// second cookie; like the session token, never in the body.
+///
+/// The right password of an account its person deactivated answers 403
+/// `account_deactivated` (E1-10): [`reactivate`] brings it back.
 pub(crate) async fn log_in<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    headers: HeaderMap,
+    JsonBody(request): JsonBody<LogInRequest>,
+) -> Result<Response, ApiError> {
+    let _permit = state.password_checks.acquire()?;
+    let logged_in = log_in_use_case(&state)
+        .execute(command(request, &headers))
+        .await
+        .map_err(|error| refused_login(error, &state))?;
+    hand_over(&state, &logged_in)
+}
+
+/// `POST /sessions/reactivation`: whoever deactivated their account comes
+/// back (E1-10). It takes what `POST /sessions` takes, with the same limits,
+/// and answers the same.
+pub(crate) async fn reactivate<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     headers: HeaderMap,
     JsonBody(request): JsonBody<LogInRequest>,
 ) -> Result<Response, ApiError> {
     let ports = &*state.ports;
     let _permit = state.password_checks.acquire()?;
-    let logged_in = LogIn::new(
+    let logged_in = ReactivateAccount::new(
+        log_in_use_case(&state),
+        ports.accounts(),
+        ports.organizations(),
+        ports.events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(command(request, &headers))
+    .await
+    .map_err(|error| match error {
+        ReactivateAccountError::LogIn(error) => refused_login(error, &state),
+        ReactivateAccountError::Changed => changed_meanwhile(),
+    })?;
+    hand_over(&state, &logged_in)
+}
+
+fn command(request: LogInRequest, headers: &HeaderMap) -> LogInCommand {
+    LogInCommand {
+        username: request.username,
+        password: request.password,
+        device: request.device,
+        device_token: cookie::device_token(headers).map(str::to_owned),
+    }
+}
+
+type LogInOf<'a, P> = LogIn<
+    'a,
+    <P as IdentityPorts>::Accounts,
+    <P as IdentityPorts>::Sessions,
+    <P as IdentityPorts>::LoginAttempts,
+    <P as IdentityPorts>::KnownDevices,
+    <P as IdentityPorts>::Hasher,
+    <P as IdentityPorts>::Tokens,
+    <P as IdentityPorts>::Events,
+    <P as IdentityPorts>::Clock,
+    <P as IdentityPorts>::Ids,
+>;
+
+fn log_in_use_case<P: IdentityPorts>(state: &AppState<P>) -> LogInOf<'_, P> {
+    let ports = &*state.ports;
+    LogIn::new(
         ports.accounts(),
         ports.sessions(),
         ports.login_attempts(),
@@ -62,25 +125,27 @@ pub(crate) async fn log_in<P: IdentityPorts>(
         state.config.session_policy,
         state.config.login_throttle,
     )
-    .execute(LogInCommand {
-        username: request.username,
-        password: request.password,
-        device: request.device,
-        device_token: cookie::device_token(&headers).map(str::to_owned),
-    })
-    .await
-    .map_err(|error| {
-        // The log of the failed login names the account, if there is one;
-        // the answer never does (D64).
-        if let LogInError::InvalidCredentials {
-            account: Some(account),
-        } = &error
-        {
-            observe::record_account(*account);
-        }
-        // Its wait is counted from the server's clock, which `From` lacks.
-        log_in_error(error, ports.clock().now())
-    })?;
+}
+
+fn refused_login<P: IdentityPorts>(error: LogInError, state: &AppState<P>) -> ApiError {
+    // The log of the failed login names the account, if there is one; the
+    // answer never does (D64).
+    if let LogInError::InvalidCredentials {
+        account: Some(account),
+    } = &error
+    {
+        observe::record_account(*account);
+    }
+    // Its wait is counted from the server's clock, which `From` lacks.
+    log_in_error(error, state.ports.clock().now())
+}
+
+/// The answer with a new session, which travels only in its cookie.
+fn hand_over<P: IdentityPorts>(
+    state: &AppState<P>,
+    logged_in: &LoggedIn,
+) -> Result<Response, ApiError> {
+    let ports = &*state.ports;
     let session_headers = session::hand_over_session(
         &state.config,
         &logged_in.token,

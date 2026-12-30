@@ -231,6 +231,7 @@ impl App {
                     username: form.username.trim().to_owned(),
                     password: form.password.clone(),
                     device,
+                    reactivates: false,
                 };
                 if founded {
                     self.founded = Some(true);
@@ -350,6 +351,7 @@ impl App {
             username,
             password,
             device,
+            reactivates,
         } = self.held_sign_in.take()?
         else {
             return None;
@@ -365,6 +367,7 @@ impl App {
             username,
             password,
             device,
+            reactivates,
         })
     }
 
@@ -407,7 +410,7 @@ impl App {
     /// A question of who is signed in still waiting when a sign-out is
     /// confirmed may have seen the session before it closed: it is asked
     /// again, so the answer that counts comes after the sign-out.
-    fn ask_me_again(&mut self) -> Vec<Command> {
+    pub(super) fn ask_me_again(&mut self) -> Vec<Command> {
         match self.loading_me {
             Some((_, after_sign_in)) => vec![self.load_me(after_sign_in)],
             None => Vec::new(),
@@ -422,7 +425,7 @@ impl App {
         }
     }
 
-    fn logged_out(&mut self) -> Vec<Command> {
+    pub(super) fn logged_out(&mut self) -> Vec<Command> {
         self.session = None;
         self.signing_out = None;
         self.last_opened = None;

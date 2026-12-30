@@ -27,11 +27,11 @@ use ceiba_github::application::{
 use ceiba_identity::application::ports::{SecurityError, StorageError};
 use ceiba_identity::application::{
     AuthenticateAccessTokenError, AuthenticateError, ChangeOrganizationRoleError,
-    ChangePasswordError, CompletePasswordResetError, CreateAccessTokenError, ExpelMemberError,
-    FoundOrganizationError, IssuePasswordResetError, ListMembersError, LogInError, LogOutError,
-    OfferOwnershipError, OpenLocalWorkspaceError, OwnershipTransferError, ReadmitMemberError,
-    RegenerateTeamCodeError, RegisterWithTeamCodeError, RevokeAccessTokenError,
-    ViewOwnershipTransferError, ViewTeamCodeError,
+    ChangePasswordError, CompletePasswordResetError, CreateAccessTokenError,
+    DeactivateAccountError, ExpelMemberError, FoundOrganizationError, IssuePasswordResetError,
+    ListMembersError, LogInError, LogOutError, OfferOwnershipError, OpenLocalWorkspaceError,
+    OwnershipTransferError, ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError,
+    RevokeAccessTokenError, ViewOwnershipTransferError, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
@@ -94,7 +94,7 @@ fn conflict(code: &'static str) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, code)
 }
 
-fn changed_meanwhile() -> ApiError {
+pub(crate) fn changed_meanwhile() -> ApiError {
     conflict("changed_meanwhile")
 }
 
@@ -229,6 +229,10 @@ pub(crate) fn log_in_error(error: LogInError, now: Timestamp) -> ApiError {
         LogInError::TooManyAttempts { retry_at } => ApiError::too_many_attempts(
             retry_after_seconds(now.as_unix_millis(), retry_at.as_unix_millis()),
         ),
+        // Only whoever gave the right password gets here (E1-10).
+        LogInError::AccountDeactivated => {
+            ApiError::new(StatusCode::FORBIDDEN, "account_deactivated")
+        }
         LogInError::Storage(error) => error.into(),
         LogInError::Security(error) => error.into(),
     }
@@ -273,6 +277,22 @@ pub(crate) fn change_password_error(error: ChangePasswordError, now: Timestamp) 
         ChangePasswordError::Password(violation) => violation.into(),
         ChangePasswordError::Storage(error) => error.into(),
         ChangePasswordError::Security(error) => error.into(),
+    }
+}
+
+/// Without a `From`, as [`log_in_error`]: its wait is counted from `now`.
+pub(crate) fn deactivate_account_error(error: DeactivateAccountError, now: Timestamp) -> ApiError {
+    match error {
+        DeactivateAccountError::InvalidSession => ApiError::invalid_session(),
+        // Of which organizations, `GET /me` says.
+        DeactivateAccountError::IsOwner(_) => conflict("owner_must_transfer"),
+        DeactivateAccountError::WrongPassword => unprocessable("wrong_current_password"),
+        DeactivateAccountError::TooManyAttempts { retry_at } => ApiError::too_many_attempts(
+            retry_after_seconds(now.as_unix_millis(), retry_at.as_unix_millis()),
+        ),
+        DeactivateAccountError::Changed => changed_meanwhile(),
+        DeactivateAccountError::Storage(error) => error.into(),
+        DeactivateAccountError::Security(error) => error.into(),
     }
 }
 

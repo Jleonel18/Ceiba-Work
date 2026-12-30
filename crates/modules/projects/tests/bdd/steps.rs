@@ -4,12 +4,12 @@
 use ceiba_kernel::{Id, Language, Timestamp};
 use ceiba_projects::application::ports::{OrganizationAccess, ProjectRepository};
 use ceiba_projects::application::{
-    AddProjectMember, ChangeProjectMemberRole, CheckProjectPermission, CreateProject,
-    CreateProjectCommand, CreateProjectError, DeleteProject, EditProject, EditProjectCommand,
-    JoinProjectWithCode, ListMyProjects, ListMyProjectsError, ListProjectMembers,
-    ListProjectMembersError, OpenProject, OpenProjectError, OpenedProject, ProjectPermission,
-    RefreshOrganizationStanding, RegenerateProjectCode, RemoveFromOrganizationProjects,
-    RemoveProjectMember, ViewProjectCode, ViewProjectCodeError,
+    AddProjectMember, ChangeProjectMemberRole, CheckProjectPermission, CoverDeactivatedMember,
+    CreateProject, CreateProjectCommand, CreateProjectError, DeleteProject, EditProject,
+    EditProjectCommand, JoinProjectWithCode, ListMyProjects, ListMyProjectsError,
+    ListProjectMembers, ListProjectMembersError, OpenProject, OpenProjectError, OpenedProject,
+    ProjectPermission, RefreshOrganizationStanding, RegenerateProjectCode,
+    RemoveFromOrganizationProjects, RemoveProjectMember, ViewProjectCode, ViewProjectCodeError,
 };
 use ceiba_projects::domain::{
     AccountId, OrganizationId, Project, ProjectAction, ProjectCode, ProjectEvent, ProjectId,
@@ -2065,4 +2065,61 @@ async fn delete_at_once(world: &mut ProjectsWorld, one: String, other: String, k
         delete_as(world, other, &project),
     );
     world.simultaneous_member_operations = vec![first, second];
+}
+
+// ---------------------------------------------------------------------------
+// Members whose account is deactivated (E1-10)
+// ---------------------------------------------------------------------------
+
+/// What the composition root does when identity's `AccountDeactivated` or
+/// `AccountReactivated` arrives.
+#[when(expr = "llega otra vez el aviso de la cuenta de {string} en {string}")]
+async fn react_to_activation(world: &mut ProjectsWorld, username: String, organization: String) {
+    let member = account(world, &username);
+    let organization = self::organization(world, &organization);
+    CoverDeactivatedMember::new(
+        &world.projects,
+        &world.organization_access,
+        &world.events,
+        &world.clock,
+        &world.ids,
+    )
+    .execute(member, organization)
+    .await
+    .unwrap();
+}
+
+#[when(expr = "{string} desactiva su cuenta, que está en {string}")]
+async fn deactivates(world: &mut ProjectsWorld, username: String, organization: String) {
+    let member = account(world, &username);
+    let id = self::organization(world, &organization);
+    world.organization_access.revoke(member, id);
+    react_to_activation(world, username, organization).await;
+}
+
+#[when(expr = "{string} reactiva su cuenta, que está en {string}")]
+async fn reactivates(world: &mut ProjectsWorld, username: String, organization: String) {
+    let member = account(world, &username);
+    let id = self::organization(world, &organization);
+    world.organization_access.reactivate(member, id);
+    react_to_activation(world, username, organization).await;
+}
+
+#[when(
+    expr = "{string} desactiva y reactiva su cuenta, que está en {string}, antes de que llegue el aviso"
+)]
+async fn comes_back_before_the_notice(
+    world: &mut ProjectsWorld,
+    username: String,
+    organization: String,
+) {
+    let member = account(world, &username);
+    let id = self::organization(world, &organization);
+    world.organization_access.revoke(member, id);
+    world.organization_access.reactivate(member, id);
+}
+
+#[then(expr = "el proyecto {string} todavía guarda a {string} como admin")]
+async fn still_stored_as_admin(world: &mut ProjectsWorld, key: String, username: String) {
+    has_role(world, username, "admin".to_owned(), key).await;
 }

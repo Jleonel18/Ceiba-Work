@@ -166,6 +166,7 @@ fn without_session<P: IdentityPorts>(state: AppState<P>) -> Router<AppState<P>> 
         .route("/organizations", post(organizations::found::<P>))
         .route("/accounts", post(accounts::register::<P>))
         .route("/sessions", post(sessions::log_in::<P>))
+        .route("/sessions/reactivation", post(sessions::reactivate::<P>))
         .route("/password-resets", post(password_resets::complete::<P>))
         .layer(middleware::from_fn_with_state(
             state,
@@ -187,9 +188,9 @@ fn local_only<P: IdentityPorts>() -> Router<AppState<P>> {
 }
 
 /// The routes of the server that act as the account of the session and
-/// make no sense with a single person (D63): sessions, the password, the
-/// team code, expelling, appointing admins, and the project's code and
-/// members. Also what is reached from outside: `/mcp`, with a personal
+/// make no sense with a single person (D63): sessions, the password,
+/// deactivating the account, the team code, expelling, appointing admins,
+/// and the project's code and members. Also what is reached from outside: `/mcp`, with a personal
 /// token, and those tokens (D73).
 fn server_only<P: McpPorts>() -> Router<AppState<P>> {
     Router::new()
@@ -206,6 +207,7 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
         .route("/sessions/current", delete(sessions::log_out_current::<P>))
         .route("/sessions/{id}", delete(sessions::log_out::<P>))
         .route("/account/password", put(account::change_password::<P>))
+        .route("/account/deactivation", post(account::deactivate::<P>))
         .route("/organizations/{org}/members", get(members::list::<P>))
         .route(
             "/organizations/{org}/team-code",

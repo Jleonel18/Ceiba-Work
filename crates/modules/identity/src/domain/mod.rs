@@ -19,7 +19,9 @@ pub use access_token::{
     AccessLevel, AccessToken, AccessTokenId, AccessTokenName, AccessTokenStatus,
     InvalidAccessTokenName,
 };
-pub use account::{Account, AccountId, Email, EmailViolation, Username, UsernameViolation};
+pub use account::{
+    Account, AccountId, DeactivateViolation, Email, EmailViolation, Username, UsernameViolation,
+};
 pub use events::IdentityEvent;
 pub use known_device::{KnownDevice, KnownDeviceId};
 pub use login_attempts::{AttemptCounter, AttemptDecision, LoginAttempts, LoginThrottlePolicy};

@@ -1,9 +1,12 @@
 //! The in-memory organization repository honours the contract of its port.
 //! The SQL adapters run the same cases in their own crate.
 
+#![allow(clippy::unwrap_used)]
+
+use ceiba_identity::domain::{AccountId, Organization, OrganizationId, OrganizationName, TeamCode};
 use ceiba_identity::testing::InMemoryAccountRepository;
 use ceiba_identity::testing::organization_repository_contract as contract;
-use ceiba_kernel::Id;
+use ceiba_kernel::{Id, Timestamp};
 use futures::executor::block_on;
 
 fn stored_event_ids(accounts: &InMemoryAccountRepository) -> impl AsyncFn() -> Vec<Id> {
@@ -480,4 +483,44 @@ fn accepting_while_being_expelled_saves_exactly_one() {
         &accounts.organizations(),
         stored_event_ids(&accounts),
     ));
+}
+
+#[test]
+fn an_activation_is_saved_with_every_membership_or_not_at_all() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_activation_is_saved_with_every_membership_or_not_at_all(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+            async |account| {
+                let now = Timestamp::UNIX_EPOCH;
+                let id = OrganizationId::new(Id::new_v7(now));
+                let (other, _, _) = Organization::found(
+                    id,
+                    Id::new_v7(now),
+                    OrganizationName::new("Otra").unwrap(),
+                    TeamCode::parse("BBBB-CCCC-DDDD").unwrap(),
+                    AccountId::new(Id::new_v7(now)),
+                    now,
+                );
+                let (member, _) = other
+                    .admit_with_code(other.team_code(), account, Id::new_v7(now), now)
+                    .unwrap();
+                accounts.organizations().insert_directly(&other, &[member]);
+                id
+            },
+        ),
+    );
+}
+
+#[test]
+fn accepting_while_the_account_is_deactivated_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::accepting_while_the_account_is_deactivated_saves_exactly_one(
+            &accounts.organizations(),
+            &accounts,
+        ),
+    );
 }

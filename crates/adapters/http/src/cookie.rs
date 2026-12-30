@@ -69,8 +69,9 @@ pub(crate) fn deleted_session_cookie(secure: bool) -> String {
 
 /// `Set-Cookie` value that hands the mark of known device to the browser.
 ///
-/// It goes only to the API (`Path=/api/v1`), not to the pages: logging in
-/// and changing the password are the requests that read it, and they live
+/// It goes only to the API (`Path=/api/v1`), not to the pages: logging in,
+/// coming back (E1-10), changing the password and deactivating the account
+/// are the requests that read it, and they live
 /// under different resources. It lasts as long as the device stays known
 /// without being used ([`KnownDevice::UNUSED_LIFETIME`]); each new mark
 /// starts it again. Logging out never touches it: the mark is of the
