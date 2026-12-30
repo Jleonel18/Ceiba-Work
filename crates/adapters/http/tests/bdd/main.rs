@@ -9,6 +9,7 @@
 
 mod activation;
 mod activity;
+mod administration;
 mod ai;
 mod attachments;
 mod backlog;

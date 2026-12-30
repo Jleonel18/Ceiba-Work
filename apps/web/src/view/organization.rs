@@ -11,6 +11,7 @@ use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use super::administration::{AdministerDialog, OrganizationProjects};
 use super::dialogs::{CloseButton, Modal};
 use super::ownership::OwnershipStatus;
 use super::{
@@ -228,6 +229,7 @@ pub fn OrganizationScreen() -> impl IntoView {
                 <OwnershipStatus offered=true/>
                 <div class="status" role="status">{notice}</div>
                 {table}
+                <OrganizationProjects/>
             </main>
         </div>
         <RowMenu menu=menu/>
@@ -504,6 +506,8 @@ enum Open {
     Expel(String),
     ResetCode(String),
     ChangeRole(String, OrganizationRole),
+    /// By name.
+    Administer(String),
     Regenerate,
 }
 
@@ -519,6 +523,9 @@ fn Dialog() -> impl IntoView {
             Some(OrganizationDialog::ChangeRole { username, role, .. }) => {
                 Open::ChangeRole(username.clone(), *role)
             }
+            Some(OrganizationDialog::AdministerProject { project, .. }) => {
+                Open::Administer(project.name.clone())
+            }
             Some(OrganizationDialog::RegenerateTeamCode { .. }) => Open::Regenerate,
             None => Open::None,
         })
@@ -530,6 +537,7 @@ fn Dialog() -> impl IntoView {
         Open::ChangeRole(username, role) => {
             view! { <RoleDialog username=username role=role/> }.into_any()
         }
+        Open::Administer(name) => view! { <AdministerDialog name=name/> }.into_any(),
         Open::Regenerate => view! { <RegenerateDialog/> }.into_any(),
     }
 }

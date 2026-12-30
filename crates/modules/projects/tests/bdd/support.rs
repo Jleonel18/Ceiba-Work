@@ -40,6 +40,7 @@ impl EventPublisher for RecordingEventPublisher {
 #[derive(Debug, Default)]
 pub struct FakeOrganizationAccess {
     members: Mutex<HashSet<(AccountId, OrganizationId)>>,
+    administrators: Mutex<HashSet<(AccountId, OrganizationId)>>,
     owners: Mutex<HashMap<OrganizationId, AccountId>>,
     /// The revision of each membership, which grows with every change of
     /// it, as in the identity module.
@@ -66,6 +67,19 @@ impl FakeOrganizationAccess {
     pub fn found(&self, owner: AccountId, organization: OrganizationId) {
         self.admit(owner, organization);
         self.owners.lock().unwrap().insert(organization, owner);
+        self.appoint(owner, organization);
+    }
+
+    /// `account` administers `organization` from now on (E18-4).
+    pub fn appoint(&self, account: AccountId, organization: OrganizationId) {
+        let mut administrators = self.administrators.lock().unwrap();
+        administrators.insert((account, organization));
+    }
+
+    /// `account` no longer administers `organization` (E18-4).
+    pub fn demote(&self, account: AccountId, organization: OrganizationId) {
+        let mut administrators = self.administrators.lock().unwrap();
+        administrators.remove(&(account, organization));
     }
 
     /// `actor` joins `organization`, or is readmitted: a new admission
@@ -130,6 +144,19 @@ impl OrganizationAccess for FakeOrganizationAccess {
         organization: OrganizationId,
     ) -> Result<bool, StorageError> {
         Ok(self.is_member(actor, organization))
+    }
+
+    async fn may_administer_projects(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+    ) -> Result<bool, StorageError> {
+        let appointed = self
+            .administrators
+            .lock()
+            .unwrap()
+            .contains(&(actor, organization));
+        Ok(appointed && self.is_member(actor, organization))
     }
 
     async fn standing(

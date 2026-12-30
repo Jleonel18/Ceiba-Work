@@ -156,6 +156,14 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::LoadOrganizationProjects(ticket, organization) => Msg::OrganizationProjectsLoaded(
+            ticket,
+            gateway.organization_projects(&organization).await,
+        ),
+        Command::AdministerProject(ticket, organization, project) => Msg::ProjectAdministered(
+            ticket,
+            gateway.administer_project(&organization, &project).await,
+        ),
         Command::LoadOwnershipTransfer(ticket, organization) => {
             Msg::OwnershipTransferLoaded(ticket, gateway.ownership_transfer(&organization).await)
         }

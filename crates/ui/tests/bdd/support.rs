@@ -11,11 +11,12 @@ use ceiba_ui::gateway::{
     GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
     IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
-    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole, OwnershipTransfer,
-    OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate,
-    PullState, SavedFilter, SavedPlugins, SearchResult, ServerInfo, SessionId, SessionInfo,
-    SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
+    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
+    OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
+    ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary,
+    ProjectTemplate, PullState, SavedFilter, SavedPlugins, SearchResult, ServerInfo, SessionId,
+    SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft,
+    VersionState,
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, BoardMode, Burndown, Reports};
 use ceiba_ui::gateway::{
@@ -67,6 +68,8 @@ pub enum Call {
     IssueResetCode,
     Expel,
     ChangeOrganizationRole,
+    OrganizationProjects,
+    AdministerProject,
     OwnershipTransfer,
     OfferOwnership,
     AcceptOwnership,
@@ -1489,6 +1492,56 @@ impl Gateway for FakeServer {
         }
         self.with_account(username, |account| account.role = role);
         self.answer(Call::ChangeOrganizationRole)
+    }
+
+    async fn organization_projects(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationProject>, GatewayError> {
+        self.enter(Call::OrganizationProjects)?;
+        let name = self.managing(organization)?;
+        let username = self.signed_in()?;
+        let mut projects: Vec<OrganizationProject> = self
+            .projects
+            .borrow()
+            .iter()
+            .filter(|project| project.organization == name)
+            .map(|project| OrganizationProject {
+                id: project.id.clone(),
+                key: project.key.clone(),
+                name: project.name.clone(),
+                members: u32::try_from(project.members.len()).unwrap(),
+                admins: project
+                    .members
+                    .iter()
+                    .filter(|(_, role)| **role == ProjectRole::Admin)
+                    .map(|(username, _)| account_of(username))
+                    .collect(),
+                role: project.members.get(&username).copied(),
+            })
+            .collect();
+        projects.sort_by_key(|project| (!project.admins.is_empty(), project.key.clone()));
+        Ok(projects)
+    }
+
+    async fn administer_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::AdministerProject)?;
+        let name = self.managing(organization)?;
+        let username = self.signed_in()?;
+        let mut projects = self.projects.borrow_mut();
+        let found = projects
+            .iter_mut()
+            .find(|one| one.id == *project && one.organization == name)
+            .ok_or_else(|| Self::code("project_not_found"))?;
+        if found.members.get(&username) == Some(&ProjectRole::Admin) {
+            return Err(Self::code("already_project_admin"));
+        }
+        found.members.insert(username, ProjectRole::Admin);
+        self.answer(Call::AdministerProject)
     }
 
     async fn ownership_transfer(
@@ -3954,6 +4007,7 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         | "already_expelled"
         | "member_expelled"
         | "ownership_transfer_pending"
+        | "already_project_admin"
         | "owner_deactivated"
         | "owner_must_transfer"
         | "not_expelled"

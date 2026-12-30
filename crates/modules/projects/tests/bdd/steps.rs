@@ -33,7 +33,7 @@ pub(crate) fn account(world: &mut ProjectsWorld, username: &str) -> AccountId {
         .or_insert_with(|| AccountId::new(Id::new_v7(Timestamp::UNIX_EPOCH)))
 }
 
-fn organization(world: &ProjectsWorld, name: &str) -> OrganizationId {
+pub(crate) fn organization(world: &ProjectsWorld, name: &str) -> OrganizationId {
     *world
         .organizations
         .get(name)
@@ -484,7 +484,7 @@ async fn other_rejected(world: &mut ProjectsWorld, reason: String) {
     assert_eq!(rejected, vec![rejection(&reason)]);
 }
 
-fn role_from_text(text: &str) -> Role {
+pub(crate) fn role_from_text(text: &str) -> Role {
     match text {
         "admin" => Role::Admin,
         "miembro" => Role::Member,
@@ -974,6 +974,7 @@ fn member_rejection(reason: &str) -> MemberRejection {
         "no tiene permiso" => MemberRejection::NotAllowed,
         "el proyecto no se encuentra" => MemberRejection::NotFound,
         "la cuenta no pertenece a la organización" => MemberRejection::NotInOrganization,
+        "ya es admin del proyecto" => MemberRejection::AlreadyAdmin,
         "ya es miembro del proyecto" => MemberRejection::AlreadyMember,
         "no es miembro del proyecto" => MemberRejection::NotMember,
         "ya tiene ese papel" => MemberRejection::SameRole,

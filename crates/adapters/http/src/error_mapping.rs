@@ -67,9 +67,10 @@ use ceiba_projects::application::ports::{
     CodeGenerationError, StorageError as ProjectsStorageError,
 };
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, ChangeProjectRulesError,
-    CreateProjectError, DeleteProjectError, EditProjectError, JoinProjectWithCodeError,
-    ListMyProjectsError, ListProjectMembersError, OpenProjectError, RegenerateProjectCodeError,
+    AddProjectMemberError, BecomeProjectAdminError, ChangeProjectMemberRoleError,
+    ChangeProjectRulesError, CreateProjectError, DeleteProjectError, EditProjectError,
+    JoinProjectWithCodeError, ListMyProjectsError, ListOrganizationProjectsError,
+    ListProjectMembersError, OpenProjectError, RegenerateProjectCodeError,
     RemoveProjectMemberError, ViewProjectCodeError,
 };
 use ceiba_projects::domain::{
@@ -641,6 +642,27 @@ impl From<RegenerateProjectCodeError> for ApiError {
             RegenerateProjectCodeError::Changed => changed_meanwhile(),
             RegenerateProjectCodeError::CodeGeneration(error) => error.into(),
             RegenerateProjectCodeError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ListOrganizationProjectsError> for ApiError {
+    fn from(error: ListOrganizationProjectsError) -> Self {
+        match error {
+            ListOrganizationProjectsError::NotAllowed => Self::not_allowed(),
+            ListOrganizationProjectsError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<BecomeProjectAdminError> for ApiError {
+    fn from(error: BecomeProjectAdminError) -> Self {
+        match error {
+            BecomeProjectAdminError::NotAllowed => Self::not_allowed(),
+            BecomeProjectAdminError::NotFound => project_not_found(),
+            BecomeProjectAdminError::AlreadyAdmin => conflict("already_project_admin"),
+            BecomeProjectAdminError::Changed => changed_meanwhile(),
+            BecomeProjectAdminError::Storage(error) => error.into(),
         }
     }
 }

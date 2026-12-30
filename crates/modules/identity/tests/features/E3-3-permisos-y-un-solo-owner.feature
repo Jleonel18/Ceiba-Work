@@ -38,6 +38,7 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
       | ana     | puede     | trabajar en sus proyectos             |
       | ana     | puede     | elegir los plugins                    |
       | ana     | puede     | conectar la IA                        |
+      | ana     | puede     | administrar cualquier proyecto        |
       | ana     | puede     | nombrar y quitar admins               |
       | ana     | puede     | transferir la propiedad               |
       | ana     | puede     | responder a una transferencia         |
@@ -51,6 +52,7 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
       | marta   | puede     | trabajar en sus proyectos             |
       | marta   | puede     | elegir los plugins                    |
       | marta   | puede     | conectar la IA                        |
+      | marta   | puede     | administrar cualquier proyecto        |
       | marta   | puede     | nombrar y quitar admins               |
       | marta   | no puede  | transferir la propiedad               |
       | marta   | puede     | responder a una transferencia         |
@@ -64,6 +66,7 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
       | luis    | puede     | trabajar en sus proyectos             |
       | luis    | no puede  | elegir los plugins                    |
       | luis    | no puede  | conectar la IA                        |
+      | luis    | no puede  | administrar cualquier proyecto        |
       | luis    | no puede  | nombrar y quitar admins               |
       | luis    | no puede  | transferir la propiedad               |
       | luis    | puede     | responder a una transferencia         |
@@ -76,6 +79,7 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
       | persona | acción                          |
       | marta   | ver quién pertenece             |
       | marta   | expulsar y readmitir miembros   |
+      | marta   | administrar cualquier proyecto  |
       | marta   | crear proyectos                 |
       | luis    | ver quién pertenece             |
       | luis    | trabajar en sus proyectos       |

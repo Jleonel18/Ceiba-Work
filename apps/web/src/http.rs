@@ -12,12 +12,12 @@ use ceiba_ui::gateway::{
     GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
     IssuedResetCode, IssuesChange, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
-    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole,
-    OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectAi, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, PullChecks, PullReview, PullState, RefusedIssue, RequestId,
-    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState, Version,
-    VersionDraft, VersionState, WorkspaceUse,
+    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject,
+    OrganizationRole, OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectAi,
+    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
+    ProjectRules, ProjectSummary, ProjectTemplate, PullChecks, PullReview, PullState, RefusedIssue,
+    RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
+    Version, VersionDraft, VersionState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Happened};
 use ceiba_ui::gateway::{
@@ -695,6 +695,21 @@ struct AddMemberBody<'a> {
 #[derive(Serialize)]
 struct RoleBody {
     role: &'static str,
+}
+
+#[derive(Deserialize)]
+struct OrganizationProjectsBody {
+    projects: Vec<OrganizationProjectBody>,
+}
+
+#[derive(Deserialize)]
+struct OrganizationProjectBody {
+    project_id: String,
+    key: String,
+    name: String,
+    members: u32,
+    admins: Vec<String>,
+    role: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1704,6 +1719,42 @@ impl Gateway for HttpGateway {
             role: organization_role_name(role),
         })?;
         send("PUT", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn organization_projects(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationProject>, GatewayError> {
+        let path = organization_path(organization, "/administration/projects");
+        fetch("GET", &path, None, |text| {
+            let body: OrganizationProjectsBody = read(&text)?;
+            body.projects
+                .into_iter()
+                .map(|project| {
+                    Ok(OrganizationProject {
+                        role: project.role.as_deref().map(role).transpose()?,
+                        id: ProjectId(project.project_id),
+                        key: project.key,
+                        name: project.name,
+                        members: project.members,
+                        admins: project.admins.into_iter().map(AccountId).collect(),
+                    })
+                })
+                .collect()
+        })
+        .await
+    }
+
+    async fn administer_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(
+            organization,
+            &format!("/administration/projects/{}", project.0),
+        );
+        send("POST", &path, None).await.map(|_| ())
     }
 
     async fn ownership_transfer(

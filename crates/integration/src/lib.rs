@@ -174,6 +174,21 @@ where
             .map_err(storage_error)
     }
 
+    async fn may_administer_projects(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+    ) -> Result<bool, StorageError> {
+        CheckOrganizationPermission::new(&self.accounts, &self.organizations)
+            .execute(
+                identity_account(actor),
+                identity_organization(organization),
+                OrganizationAction::AdministerProjects,
+            )
+            .await
+            .map_err(storage_error)
+    }
+
     async fn standing(
         &self,
         account: AccountId,

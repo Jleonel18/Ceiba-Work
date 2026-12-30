@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod activity;
+pub mod administration;
 pub mod ai;
 pub mod assistant;
 pub mod bell;

@@ -230,6 +230,14 @@ impl ProjectRepository for SwitchableProjects {
             .await
     }
 
+    async fn find_projects_of_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Vec<(Project, Vec<Membership>)>, StorageError> {
+        self.check()?;
+        self.inner.find_projects_of_organization(organization).await
+    }
+
     async fn save_members(
         &self,
         project: &Project,

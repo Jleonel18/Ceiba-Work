@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod administration;
 mod rules;
 mod steps;
 mod support;
@@ -12,9 +13,10 @@ mod support;
 use std::collections::HashMap;
 
 use ceiba_projects::application::{
-    AddProjectMemberError, ChangeProjectMemberRoleError, ChangeProjectRulesError,
-    CreateProjectError, DeleteProjectError, EditProjectError, JoinProjectWithCodeError,
-    ListMyProjectsError, ListProjectMembersError, OpenProjectError, OpenedProject, ProjectMember,
+    AddProjectMemberError, BecomeProjectAdminError, ChangeProjectMemberRoleError,
+    ChangeProjectRulesError, CreateProjectError, DeleteProjectError, EditProjectError,
+    JoinProjectWithCodeError, ListMyProjectsError, ListOrganizationProjectsError,
+    ListProjectMembersError, OpenProjectError, OpenedProject, OrganizationProject, ProjectMember,
     ProjectPermission, ProjectSummary, RegenerateProjectCodeError, RemoveProjectMemberError,
     ViewProjectCodeError,
 };
@@ -46,6 +48,10 @@ pub struct ProjectsWorld {
     pub simultaneous_creations: Vec<Result<(), CreateProjectError>>,
     /// Result of the last attempt to list one's projects (E2-2).
     pub project_list: Option<Result<Vec<ProjectSummary>, ListMyProjectsError>>,
+    /// Result of the last attempt to list every project of an organization
+    /// (E3-4).
+    pub organization_projects:
+        Option<Result<Vec<OrganizationProject>, ListOrganizationProjectsError>>,
     /// Result of the last attempt to open a project (E2-2).
     pub opened: Option<Result<OpenedProject, OpenProjectError>>,
     /// Result of the last attempt to list the members of a project (E3-1).
@@ -74,6 +80,8 @@ pub enum MemberRejection {
     NotFound,
     NotInOrganization,
     AlreadyMember,
+    /// E3-4: whoever administers the organization is already an admin.
+    AlreadyAdmin,
     NotMember,
     SameRole,
     LastAdmin,
@@ -87,6 +95,18 @@ pub enum MemberRejection {
     InvalidKey,
     InvalidDescription,
     KeyTaken,
+}
+
+impl From<BecomeProjectAdminError> for MemberRejection {
+    fn from(error: BecomeProjectAdminError) -> Self {
+        match error {
+            BecomeProjectAdminError::NotAllowed => Self::NotAllowed,
+            BecomeProjectAdminError::NotFound => Self::NotFound,
+            BecomeProjectAdminError::AlreadyAdmin => Self::AlreadyAdmin,
+            BecomeProjectAdminError::Changed => Self::Changed,
+            BecomeProjectAdminError::Storage(error) => panic!("storage failed: {error:?}"),
+        }
+    }
 }
 
 impl From<EditProjectError> for MemberRejection {

@@ -224,6 +224,7 @@ impl App {
         self.ownership.notice = None;
         if let Screen::Organization(page) = &mut self.screen {
             page.notice = None;
+            page.projects.notice = None;
         }
     }
 

@@ -242,6 +242,30 @@ pub struct GitHubTexts {
     pub too_many: Notice,
 }
 
+/// Administering any project of the organization (E3-4, D104).
+#[derive(Debug)]
+pub struct AdministrationTexts {
+    pub title: &'static str,
+    pub lead: &'static str,
+    pub members: &'static str,
+    pub admins: &'static str,
+    /// In the place of its admins.
+    pub no_admin: &'static str,
+    pub none: &'static str,
+    pub load_failed: Notice,
+    /// The button of a project and the main one of its dialog.
+    pub administer: &'static str,
+    /// Before the project.
+    pub dialog_title: &'static str,
+    pub dialog_lead: &'static str,
+    /// Around the project.
+    pub administers: Around,
+    pub administers_detail: &'static str,
+    /// Around the project.
+    pub not_found: Around,
+    pub not_found_detail: &'static str,
+}
+
 /// Transferring the ownership (E18-5, D102).
 #[derive(Debug)]
 pub struct OwnershipTexts {
@@ -680,6 +704,7 @@ pub struct Texts {
     pub member_expelled: (Around, &'static str),
     pub target_is_owner: (Around, &'static str),
     pub account_not_found: (Around, &'static str),
+    pub administration: AdministrationTexts,
     pub ownership: OwnershipTexts,
     /// Around the person and then the organization.
     pub readmitted: (&'static str, &'static str, &'static str),
@@ -2486,6 +2511,25 @@ static SPANISH: Texts = Texts {
         "El papel del owner solo cambia al transferir la propiedad.",
     ),
     account_not_found: (("No encontramos a ", "."), "Volvimos a cargar la lista."),
+    administration: AdministrationTexts {
+        title: "Proyectos",
+        lead: "Todos los de la organización. Para entrar en uno, primero pasas a ser su admin.",
+        members: "Miembros",
+        admins: "Admins",
+        no_admin: "Sin admin",
+        none: "Todavía no hay proyectos.",
+        load_failed: Notice {
+            title: "No pudimos cargar los proyectos.",
+            detail: "Revisa tu conexión y vuelve a intentarlo.",
+        },
+        administer: "Administrar",
+        dialog_title: "Administrar ",
+        dialog_lead: "Pasarás a ser admin del proyecto, con acceso a todo su contenido. Sus miembros te verán en la lista y en la actividad. Podrás salir cuando quede otro admin.",
+        administers: ("Ya eres admin de ", "."),
+        administers_detail: "Ábrelo desde la lista o desde «Mis proyectos».",
+        not_found: ("No encontramos ", "."),
+        not_found_detail: "Puede que lo hayan borrado. Volvimos a cargar la lista.",
+    },
     ownership: OwnershipTexts {
         transfer: "Transferir la propiedad",
         offer_title: "Transferir la propiedad a ",
@@ -4316,6 +4360,25 @@ static ENGLISH: Texts = Texts {
         "The owner's role only changes by transferring the ownership.",
     ),
     account_not_found: (("We couldn't find ", "."), "We reloaded the list."),
+    administration: AdministrationTexts {
+        title: "Projects",
+        lead: "All of the organization's. To enter one, you first become its admin.",
+        members: "Members",
+        admins: "Admins",
+        no_admin: "No admin",
+        none: "There are no projects yet.",
+        load_failed: Notice {
+            title: "We couldn't load the projects.",
+            detail: "Check your connection and try again.",
+        },
+        administer: "Administer",
+        dialog_title: "Administer ",
+        dialog_lead: "You'll become an admin of the project, with access to everything in it. Its members will see you in the list and in the activity. You can leave once there's another admin.",
+        administers: ("You're now an admin of ", "."),
+        administers_detail: "Open it from the list or from «My projects».",
+        not_found: ("We couldn't find ", "."),
+        not_found_detail: "It may have been deleted. We reloaded the list.",
+    },
     ownership: OwnershipTexts {
         transfer: "Transfer ownership",
         offer_title: "Transfer ownership to ",

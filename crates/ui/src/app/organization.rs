@@ -4,6 +4,7 @@
 use super::{App, Command, Screen, Ticket};
 use crate::gateway::{GatewayError, IssuedResetCode, OrganizationMember, OrganizationRole};
 use crate::screens::account::Loadable;
+use crate::screens::administration::ProjectsSection;
 use crate::screens::organization::{
     CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, OrganizationPage,
     ResetCodeNotice, RoleRefusal, UnconfirmedRole,
@@ -35,12 +36,14 @@ impl App {
             page.code_loading = Some(code);
             commands.push(Command::LoadTeamCode(code, organization));
         }
+        commands.extend(self.load_organization_projects());
         commands.extend(self.load_ownership());
         commands
     }
 
-    /// Loads the people again, and the pending transfer with them: what
-    /// happens to one of its two members may end it (E18-5).
+    /// Loads the people again, and with them the pending transfer, which
+    /// may end with what happens to one of its two members (E18-5), and the
+    /// projects, which may be left without an admin (E3-4).
     pub(super) fn reload_members(&mut self) -> Vec<Command> {
         let Some(organization) = self.organization() else {
             return Vec::new();
@@ -51,6 +54,7 @@ impl App {
         };
         page.loading = Some(ticket);
         let mut commands = vec![Command::LoadMembers(ticket, organization)];
+        commands.extend(self.load_organization_projects());
         commands.extend(self.load_ownership());
         commands
     }
@@ -105,7 +109,7 @@ impl App {
 
     /// Takes one's own role as the system has it now (D101): the screen may
     /// be stale. Without the right to manage, what only managers see goes
-    /// away; with it, the team code is asked for.
+    /// away; with it, the team code and the projects are asked for.
     pub(super) fn follow_own_role(&mut self, role: OrganizationRole) -> Vec<Command> {
         if let Some(session) = &mut self.session {
             session.organization.role = role;
@@ -131,6 +135,7 @@ impl App {
             page.code_failed = false;
             page.copied = None;
             page.filter = MemberFilter::Active;
+            page.projects = ProjectsSection::new();
             if page
                 .dialog
                 .as_ref()
@@ -138,11 +143,17 @@ impl App {
             {
                 page.dialog = None;
             }
-        } else if page.team_code.is_none() && page.code_loading.is_none() && !page.code_failed {
-            page.code_loading = Some(ticket);
-            return vec![Command::LoadTeamCode(ticket, organization)];
+            return Vec::new();
         }
-        Vec::new()
+        let mut commands = Vec::new();
+        if page.team_code.is_none() && page.code_loading.is_none() && !page.code_failed {
+            page.code_loading = Some(ticket);
+            commands.push(Command::LoadTeamCode(ticket, organization));
+        }
+        if page.projects.projects == Loadable::Loading && page.projects.loading.is_none() {
+            commands.extend(self.load_organization_projects());
+        }
+        commands
     }
 
     pub(super) fn team_code_loaded(
@@ -162,13 +173,14 @@ impl App {
         Vec::new()
     }
 
-    fn open_organization_dialog(&mut self, dialog: OrganizationDialog) -> Vec<Command> {
+    pub(super) fn open_organization_dialog(&mut self, dialog: OrganizationDialog) -> Vec<Command> {
         if let Some(page) = self.organization_page_mut()
             && page.dialog.is_none()
             && page.manages()
         {
             page.dialog = Some(dialog);
             page.notice = None;
+            page.projects.notice = None;
             self.ownership.notice = None;
         }
         Vec::new()
@@ -231,6 +243,7 @@ impl App {
         }
         page.readmitting = Some((ticket, username.clone()));
         page.notice = None;
+        page.projects.notice = None;
         self.ownership.notice = None;
         vec![Command::Readmit(ticket, organization, username)]
     }
@@ -310,6 +323,14 @@ impl App {
                     *role,
                 )]
             }
+            OrganizationDialog::AdministerProject { project, pending } => {
+                *pending = Some(ticket);
+                vec![Command::AdministerProject(
+                    ticket,
+                    organization,
+                    project.id.clone(),
+                )]
+            }
             OrganizationDialog::RegenerateTeamCode { pending } => {
                 *pending = Some(ticket);
                 vec![Command::RegenerateTeamCode(ticket, organization)]
@@ -373,13 +394,14 @@ impl App {
 
     /// Takes the answer of a dialog's request: the dialog, if it is the one
     /// that sent it.
-    fn sent_dialog(&mut self, ticket: Ticket) -> Option<OrganizationDialog> {
+    pub(super) fn sent_dialog(&mut self, ticket: Ticket) -> Option<OrganizationDialog> {
         let page = self.organization_page_mut()?;
         let sent = match &page.dialog {
             Some(
                 OrganizationDialog::Expel { pending, .. }
                 | OrganizationDialog::ResetCode { pending, .. }
                 | OrganizationDialog::ChangeRole { pending, .. }
+                | OrganizationDialog::AdministerProject { pending, .. }
                 | OrganizationDialog::RegenerateTeamCode { pending },
             ) => *pending == Some(ticket),
             None => false,
@@ -597,7 +619,7 @@ impl App {
 
     /// The open dialog's own request failed: it closes, so the notice on
     /// the page can be read and the action tried again.
-    fn dialog_failed(&mut self, error: &GatewayError) -> Vec<Command> {
+    pub(super) fn dialog_failed(&mut self, error: &GatewayError) -> Vec<Command> {
         if let Some(page) = self.organization_page_mut() {
             page.dialog = None;
             page.copied = None;

@@ -55,7 +55,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S20 · El tablero de cada equipo**: E5-5 (hecha, D98): varios estados en una columna, con nombre propio. Y E5-2 (hecha, D99): un límite de tareas por columna, que se marca al pasarse. Y E5-3 (hecha, D100): tablero por sprints o continuo.
 
-**S21 · Quién administra la organización**: E18-4 (hecha, D101): el owner y los admins nombran y quitan admins. Y E18-5 (hecha, D102): el owner transfiere la propiedad a otro miembro, que la acepta. Y E1-10 (hecha, D103): cada persona desactiva y reactiva su propia cuenta.
+**S21 · Quién administra la organización**: E18-4 (hecha, D101): el owner y los admins nombran y quitan admins. Y E18-5 (hecha, D102): el owner transfiere la propiedad a otro miembro, que la acepta. Y E1-10 (hecha, D103): cada persona desactiva y reactiva su propia cuenta. Y E3-4 (hecha, D104): el owner y los admins ven todos los proyectos y pasan a ser admins de cualquiera.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -97,7 +97,7 @@ Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación;
 | E3-1 | S2     | Como **admin del proyecto**, quiero añadir y quitar miembros del proyecto.                                                                                                                            | ✅    |
 | E3-2 | S2     | Como **admin del proyecto**, quiero dar a cada persona un papel (admin, miembro o solo lectura).                                                                                                      | ✅    |
 | E3-3 | S2     | Como **sistema**, quiero rechazar las acciones que el rol de alguien no permite, y que siempre quede al menos un admin en cada proyecto y exactamente un owner en cada organización.                  | ✅    |
-| E3-4 | —      | Como **owner o admin de la organización**, quiero poder administrar cualquier proyecto de mi organización para rescatar los que se queden sin admin.                                                  |       |
+| E3-4 | S21    | Como **owner o admin de la organización**, quiero poder administrar cualquier proyecto de mi organización para rescatar los que se queden sin admin.                                                  | ✅    |
 | E3-5 | S3     | Como **miembro de la organización**, quiero entrar en un proyecto de ella con el código del proyecto y quedar como miembro; el admin del proyecto puede ver el código para compartirlo y regenerarlo. | ✅    |
 
 ### E4 · Tareas (incidencias)

@@ -77,7 +77,7 @@ fn password_field(label: &str) -> PasswordField {
     }
 }
 
-fn project_role(text: &str) -> ProjectRole {
+pub(crate) fn project_role(text: &str) -> ProjectRole {
     match text.to_lowercase().as_str() {
         "admin" | "admin del proyecto" => ProjectRole::Admin,
         "miembro" => ProjectRole::Member,
