@@ -224,7 +224,8 @@ impl OrganizationPage {
 
     /// The role the person's row offers to give them (E18-4, D101): the
     /// other one for someone else, and «member» on the own row of an admin,
-    /// who may step down. None for the owner nor for someone expelled.
+    /// who may step down. None for the owner nor for someone expelled; nor
+    /// is someone who deactivated their account appointed (E1-10).
     pub fn role_offer(&self, member: &OrganizationMember) -> Option<OrganizationRole> {
         let own = member.username == self.me;
         if member.expelled || !(own && self.manages() || self.has_actions(member)) {
@@ -233,8 +234,14 @@ impl OrganizationPage {
         match member.role {
             OrganizationRole::Owner => None,
             OrganizationRole::Admin => Some(OrganizationRole::Member),
-            OrganizationRole::Member => (!own).then_some(OrganizationRole::Admin),
+            OrganizationRole::Member => (!own && member.active).then_some(OrganizationRole::Admin),
         }
+    }
+
+    /// Whether the person's row offers a one-time code: not to someone who
+    /// deactivated their account, since only they reactivate it (E1-10).
+    pub fn offers_reset_code(&self, member: &OrganizationMember) -> bool {
+        self.has_actions(member) && member.active && !member.expelled
     }
 
     pub fn team_code(&self) -> Option<&str> {

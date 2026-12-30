@@ -18,6 +18,11 @@ pub enum LoginNotice {
     Generic,
     /// `server_busy`: nothing to do with what the person wrote.
     ServerBusy,
+    /// `account_deactivated`, only after the right password (E1-10): the
+    /// person may reactivate it and get in.
+    AccountDeactivated,
+    /// The person has just deactivated their account (E1-10).
+    Deactivated,
     /// The session ended while the interface was in use.
     SessionEnded,
     /// A failure of the system, or no answer (E19-3); any other refusal is
@@ -82,6 +87,19 @@ impl LoginForm {
 
     pub fn notice(&self) -> Option<LoginNotice> {
         self.notice
+    }
+
+    /// Whether the screen offers «Reactivar y entrar» (E1-10).
+    pub fn offers_reactivation(&self) -> bool {
+        self.notice == Some(LoginNotice::AccountDeactivated)
+    }
+
+    /// The offer was for what was written: another name or password is
+    /// another sign-in.
+    pub(crate) fn withdraw_reactivation(&mut self) {
+        if self.offers_reactivation() && !self.is_sending() {
+            self.notice = None;
+        }
     }
 
     pub fn links(&self) -> [LoginLink; 2] {

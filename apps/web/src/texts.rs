@@ -281,6 +281,22 @@ pub struct OwnershipTexts {
     pub member_expelled: &'static str,
 }
 
+/// «Desactivar mi cuenta» (E1-10, D103).
+#[derive(Debug)]
+pub struct DeactivationTexts {
+    /// Also the button of the section and of its window.
+    pub title: &'static str,
+    pub help: &'static str,
+    pub window_help: &'static str,
+    /// What happens, a line each.
+    pub consequences: [&'static str; 4],
+    /// Around the organization.
+    pub owner: Around,
+    pub owner_detail: &'static str,
+    pub go_to_organization: &'static str,
+    pub too_many_attempts: Notice,
+}
+
 /// The AI in a project (E14, D76).
 #[derive(Debug)]
 pub struct AiTexts {
@@ -418,6 +434,11 @@ pub struct Texts {
     pub login_generic: Notice,
     pub server_busy: Notice,
     pub session_ended: Notice,
+    /// The account is deactivated and the password was right (E1-10).
+    pub account_is_deactivated: Notice,
+    pub reactivate: &'static str,
+    /// Just deactivated.
+    pub deactivated: Notice,
     /// No answer, or one the interface did not expect.
     pub unexpected: Notice,
     /// What went wrong, by its kind, where the screen has no words of its
@@ -602,6 +623,7 @@ pub struct Texts {
     pub new_missing: &'static str,
     pub password_changed: Notice,
     pub password_too_many_attempts: Notice,
+    pub deactivation: DeactivationTexts,
 
     // «Organización» (E1-5 to E1-8).
     pub organization: &'static str,
@@ -613,6 +635,7 @@ pub struct Texts {
     pub role_org_member: &'static str,
     pub state_active: &'static str,
     pub state_expelled: &'static str,
+    pub state_deactivated: &'static str,
     pub filter_active: &'static str,
     pub filter_expelled: &'static str,
     pub team_code_help: Around,
@@ -1566,6 +1589,8 @@ impl Texts {
         match notice {
             LoginNotice::Generic => self.login_generic,
             LoginNotice::ServerBusy => self.server_busy,
+            LoginNotice::AccountDeactivated => self.account_is_deactivated,
+            LoginNotice::Deactivated => self.deactivated,
             LoginNotice::SessionEnded => self.session_ended,
             LoginNotice::Failed(failure) => self.failure(failure),
         }
@@ -1725,6 +1750,15 @@ static SPANISH: Texts = Texts {
     session_ended: Notice {
         title: "Tu sesión terminó.",
         detail: "Vuelve a entrar para seguir.",
+    },
+    account_is_deactivated: Notice {
+        title: "Tu cuenta está desactivada.",
+        detail: "Reactívala para volver a tus organizaciones y proyectos.",
+    },
+    reactivate: "Reactivar y entrar",
+    deactivated: Notice {
+        title: "Desactivaste tu cuenta.",
+        detail: "Para volver, entra con tu nombre de usuario y tu contraseña.",
     },
     unexpected: Notice {
         title: "No pudimos hablar con el servidor.",
@@ -2358,6 +2392,24 @@ static SPANISH: Texts = Texts {
         title: "Demasiados intentos seguidos.",
         detail: "Espera unos minutos antes de volver a intentarlo. Tu contraseña no cambió.",
     },
+    deactivation: DeactivationTexts {
+        title: "Desactivar mi cuenta",
+        help: "Sales de todo este servidor hasta que quieras volver.",
+        window_help: "Vale para todo este servidor, hasta que la reactives.",
+        consequences: [
+            "Se cierran todas tus sesiones, también esta, y tus tokens personales dejan de valer.",
+            "Se conservan tus organizaciones, tus proyectos, tu papel, tus tareas y tu historial.",
+            "Donde seas el único admin de un proyecto, el owner de la organización también será admin.",
+            "Para volver, entra con tu nombre de usuario y tu contraseña. Si la olvidas, ningún admin podrá darte un código mientras la cuenta esté desactivada: dependerás de quien opera el servidor.",
+        ],
+        owner: ("Eres owner de ", "."),
+        owner_detail: "Antes de desactivar tu cuenta, transfiere la propiedad a otra persona y espera a que la acepte.",
+        go_to_organization: "Ir a Organización",
+        too_many_attempts: Notice {
+            title: "Demasiados intentos seguidos.",
+            detail: "Espera unos minutos antes de volver a intentarlo. Tu cuenta sigue activa.",
+        },
+    },
 
     organization: "Organización",
     organization_lead: "Las personas de la organización y su papel en ella.",
@@ -2368,6 +2420,7 @@ static SPANISH: Texts = Texts {
     role_org_member: "Miembro",
     state_active: "Activo",
     state_expelled: "Expulsado",
+    state_deactivated: "Desactivada",
     filter_active: "Activos",
     filter_expelled: "Expulsados",
     team_code_help: (
@@ -3528,6 +3581,15 @@ static ENGLISH: Texts = Texts {
         title: "Your session ended.",
         detail: "Sign in again to continue.",
     },
+    account_is_deactivated: Notice {
+        title: "Your account is deactivated.",
+        detail: "Reactivate it to get back to your organizations and projects.",
+    },
+    reactivate: "Reactivate and sign in",
+    deactivated: Notice {
+        title: "You deactivated your account.",
+        detail: "To come back, sign in with your username and password.",
+    },
     unexpected: Notice {
         title: "We couldn't reach the server.",
         detail: "Try again in a few seconds.",
@@ -4160,6 +4222,24 @@ static ENGLISH: Texts = Texts {
         title: "Too many attempts in a row.",
         detail: "Wait a few minutes before trying again. Your password didn't change.",
     },
+    deactivation: DeactivationTexts {
+        title: "Deactivate my account",
+        help: "You leave this whole server until you want to come back.",
+        window_help: "It applies to this whole server, until you reactivate it.",
+        consequences: [
+            "All your sessions close, this one too, and your personal tokens stop working.",
+            "Your organizations, projects, role, issues and history are kept.",
+            "Where you are the only admin of a project, the owner of the organization becomes admin too.",
+            "To come back, sign in with your username and password. If you forget it, no admin can give you a code while the account is deactivated: you will depend on whoever runs the server.",
+        ],
+        owner: ("You are the owner of ", "."),
+        owner_detail: "Before deactivating your account, transfer the ownership to someone else and wait for them to accept it.",
+        go_to_organization: "Go to Organization",
+        too_many_attempts: Notice {
+            title: "Too many attempts in a row.",
+            detail: "Wait a few minutes before trying again. Your account is still active.",
+        },
+    },
 
     organization: "Organization",
     organization_lead: "The people of the organization and their role in it.",
@@ -4170,6 +4250,7 @@ static ENGLISH: Texts = Texts {
     role_org_member: "Member",
     state_active: "Active",
     state_expelled: "Expelled",
+    state_deactivated: "Deactivated",
     filter_active: "Active",
     filter_expelled: "Expelled",
     team_code_help: (

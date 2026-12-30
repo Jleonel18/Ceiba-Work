@@ -590,6 +590,8 @@ pub struct OrganizationMember {
     pub account_id: AccountId,
     pub username: String,
     pub role: OrganizationRole,
+    /// Whether their account works; the person deactivates it (E1-10).
+    pub active: bool,
     pub expelled: bool,
     /// Only to the person themselves, the owner and the admins.
     pub email: Option<String>,
@@ -1659,6 +1661,15 @@ pub trait Gateway {
         device: Option<&str>,
     ) -> Result<(), GatewayError>;
 
+    /// `POST /sessions/reactivation` (E1-10): reactivates the account and
+    /// signs in, as [`Self::log_in`] does.
+    async fn reactivate_account(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError>;
+
     /// `DELETE /sessions/current` (E1-3).
     async fn log_out(&self) -> Result<(), GatewayError>;
 
@@ -1705,6 +1716,10 @@ pub trait Gateway {
 
     /// `PUT /account/password` (E1-4): this session stays open.
     async fn change_password(&self, current: &str, new: &str) -> Result<(), GatewayError>;
+
+    /// `POST /account/deactivation` (E1-10): every session closes, this one
+    /// too.
+    async fn deactivate_account(&self, password: &str) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/members` (E1-5).
     async fn list_members(

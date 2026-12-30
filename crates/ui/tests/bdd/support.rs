@@ -59,6 +59,8 @@ pub enum Call {
     CreateAccessToken,
     RevokeAccessToken,
     ChangePassword,
+    DeactivateAccount,
+    ReactivateAccount,
     ListMembers,
     TeamCode,
     RegenerateTeamCode,
@@ -152,6 +154,8 @@ pub struct FakeAccount {
     pub password: String,
     pub email: String,
     pub role: OrganizationRole,
+    /// The person deactivated it (E1-10).
+    pub deactivated: bool,
     /// Organization name → expelled.
     pub organizations: BTreeMap<String, bool>,
 }
@@ -518,6 +522,7 @@ impl FakeServer {
                 password: password.to_owned(),
                 email: format!("{username}@ejemplo.test"),
                 role: OrganizationRole::Member,
+                deactivated: false,
                 organizations: BTreeMap::new(),
             });
         account.password = password.to_owned();
@@ -1103,6 +1108,29 @@ impl Gateway for FakeServer {
         if !matches {
             return Err(Self::code("invalid_credentials"));
         }
+        if self.accounts.borrow()[username].deactivated {
+            return Err(Self::code("account_deactivated"));
+        }
+        self.open_session(username, device);
+        Ok(())
+    }
+
+    async fn reactivate_account(
+        &self,
+        username: &str,
+        password: &str,
+        device: Option<&str>,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::ReactivateAccount)?;
+        let matches = self
+            .accounts
+            .borrow()
+            .get(username)
+            .is_some_and(|account| account.password == password);
+        if !matches {
+            return Err(Self::code("invalid_credentials"));
+        }
+        self.with_account(username, |account| account.deactivated = false);
         self.open_session(username, device);
         Ok(())
     }
@@ -1304,6 +1332,27 @@ impl Gateway for FakeServer {
         Ok(())
     }
 
+    async fn deactivate_account(&self, password: &str) -> Result<(), GatewayError> {
+        self.enter(Call::DeactivateAccount)?;
+        let username = self.signed_in()?;
+        let account = self.accounts.borrow()[&username].clone();
+        if account.role == OrganizationRole::Owner {
+            return Err(Self::code("owner_must_transfer"));
+        }
+        if account.password != password {
+            return Err(Self::code("wrong_current_password"));
+        }
+        self.with_account(&username, |account| account.deactivated = true);
+        for session in self.sessions.borrow_mut().iter_mut() {
+            if session.username == username {
+                session.status = SessionStatus::Revoked;
+            }
+        }
+        *self.session.borrow_mut() = None;
+        *self.browser_session.borrow_mut() = None;
+        Ok(())
+    }
+
     async fn list_members(
         &self,
         organization: &OrganizationId,
@@ -1324,6 +1373,7 @@ impl Gateway for FakeServer {
                     account_id: account_of(username),
                     username: username.clone(),
                     role: account.role,
+                    active: !account.deactivated,
                     expelled,
                     email: (manages || *username == me).then(|| account.email.clone()),
                 })
@@ -3894,7 +3944,9 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
     let code = code.into();
     let status = match code.as_str() {
         "invalid_credentials" | "invalid_session" => 401,
-        "not_allowed" | "registration_closed" | "removed_from_project" => 403,
+        "not_allowed" | "account_deactivated" | "registration_closed" | "removed_from_project" => {
+            403
+        }
         "too_many_attempts" | "too_many_requests" => 429,
         "server_busy" => 503,
         "internal" | GatewayError::UNREADABLE => 500,
@@ -3903,6 +3955,7 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         | "member_expelled"
         | "ownership_transfer_pending"
         | "owner_deactivated"
+        | "owner_must_transfer"
         | "not_expelled"
         | "last_project_admin"
         | "workflow_not_prepared"

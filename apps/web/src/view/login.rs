@@ -23,7 +23,9 @@ pub fn LoginScreen() -> impl IntoView {
                 return view! { <FailureNotice failure=failure/> }.into_any();
             }
             let dot = match notice {
-                LoginNotice::SessionEnded => "dot ro",
+                LoginNotice::SessionEnded
+                | LoginNotice::AccountDeactivated
+                | LoginNotice::Deactivated => "dot ro",
                 _ => "dot signal",
             };
             view! { <NoticeBox notice=move || t().login_notice(notice) dot=dot/> }.into_any()
@@ -118,8 +120,16 @@ pub fn LoginScreen() -> impl IntoView {
                     </div>
                     <p class="hint"><i></i>{move || t().session_lasts}</p>
                     {notice}
+                    {move || store.login(|form| form.offers_reactivation()).then(|| view! {
+                        <button class="btn go wide reactivate" type="button" on:click=move |_| store.send(Msg::ReactivatePressed)>
+                            {move || t().reactivate}
+                        </button>
+                    })}
                     <LeftSessionNotice/>
-                    <button class="btn go wide" type="submit" aria-disabled=move || sending().to_string()>
+                    // The main action is reactivating while it is offered (E1-10).
+                    <button class="btn wide" type="submit" aria-disabled=move || sending().to_string()
+                        class:go=move || !store.login(|form| form.offers_reactivation())
+                        class:second=move || store.login(|form| form.offers_reactivation())>
                         {move || if sending() {
                             view! { <Spinner/> {t().entering} }.into_any()
                         } else {
