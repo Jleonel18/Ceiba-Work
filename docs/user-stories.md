@@ -196,6 +196,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E18-6 | —      | As the **owner**, I want to delete my organization.                                                                                                                                                                                                                                          |      |
 | E18-7 | —      | As **whoever runs the server**, I want to enable open sign-up, so that anyone can create their account and their organization.                                                                                                                                                               |      |
 | E18-8 | —      | As the **organization's owner or an admin**, I want to change its name.                                                                                                                                                                                                                      |      |
+| E18-9 | —      | As an **organization member**, I want to leave it on my own, keeping my account and the history of what I did; if I am its owner, I have to transfer the ownership first.                                                                                                                    |      |
 
 ### E19 · Logs and errors
 

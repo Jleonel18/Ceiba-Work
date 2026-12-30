@@ -196,6 +196,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E18-6 | —      | Como **owner**, quiero eliminar mi organización.                                                                                                                                                                                                                               |       |
 | E18-7 | —      | Como **quien opera el servidor**, quiero activar el registro abierto, para que cualquiera pueda crear su cuenta y su organización.                                                                                                                                             |       |
 | E18-8 | —      | Como **owner o admin de la organización**, quiero cambiar su nombre.                                                                                                                                                                                                           |       |
+| E18-9 | —      | Como **miembro de la organización**, quiero salir de ella por mi cuenta, conservando mi cuenta y el historial de lo que hice; si soy su owner, antes tengo que transferir la propiedad.                                                                                        |       |
 
 ### E19 · Registros y errores
 
