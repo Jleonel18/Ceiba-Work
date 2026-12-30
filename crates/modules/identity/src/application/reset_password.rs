@@ -344,7 +344,8 @@ where
             SaveOutcome::Saved => {}
             // The password changed since the code was read, or the person
             // accepted the ownership of an organization (E18-5) or joined
-            // another one (E18-2): the code no longer works, and this use of it did not happen.
+            // another one (E18-2): the code no longer works, and this use of
+            // it did not happen.
             SaveOutcome::Stale => return Err(CompletePasswordResetError::InvalidCode),
             // The email does not change here, so its own save cannot find
             // it taken.

@@ -111,9 +111,6 @@ pub(super) async fn insert_event_row(
     Ok(())
 }
 
-/// Saves the changes of a stored account with its events, as
-/// [`AccountRepository::save`], and commits. Returning before that rolls
-/// everything back.
 /// Locks the account row as its own update does, after the member rows: an
 /// account joining another organization (E18-2) holds it for share while it
 /// adds the member row, which is not there yet to be locked.
@@ -129,6 +126,9 @@ async fn lock_account(
     Ok(())
 }
 
+/// Saves the changes of a stored account with its events, as
+/// [`AccountRepository::save`], and commits. Returning before that rolls
+/// everything back.
 async fn update_account(
     mut transaction: Transaction<'_, Postgres>,
     account: &Account,
