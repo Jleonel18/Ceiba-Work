@@ -456,6 +456,20 @@ impl AccountRepository for FailingAccounts {
         self.inner.save(account, events).await
     }
 
+    async fn save_password_reset(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        self.check()?;
+        if self.failing_saves.load(Ordering::SeqCst) {
+            return Err(StorageError {
+                message: STORAGE_FAILURE.to_owned(),
+            });
+        }
+        self.inner.save_password_reset(account, events).await
+    }
+
     async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {
         self.check()?;
         self.inner.find_by_ids(ids).await

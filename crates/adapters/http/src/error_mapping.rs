@@ -29,8 +29,9 @@ use ceiba_identity::application::{
     AuthenticateAccessTokenError, AuthenticateError, ChangeOrganizationRoleError,
     ChangePasswordError, CompletePasswordResetError, CreateAccessTokenError, ExpelMemberError,
     FoundOrganizationError, IssuePasswordResetError, ListMembersError, LogInError, LogOutError,
-    OpenLocalWorkspaceError, ReadmitMemberError, RegenerateTeamCodeError,
-    RegisterWithTeamCodeError, RevokeAccessTokenError, ViewTeamCodeError,
+    OfferOwnershipError, OpenLocalWorkspaceError, OwnershipTransferError, ReadmitMemberError,
+    RegenerateTeamCodeError, RegisterWithTeamCodeError, RevokeAccessTokenError,
+    ViewOwnershipTransferError, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
@@ -360,6 +361,46 @@ impl From<ChangeOrganizationRoleError> for ApiError {
             ChangeOrganizationRoleError::OwnerDeactivated => conflict("owner_deactivated"),
             ChangeOrganizationRoleError::Changed => changed_meanwhile(),
             ChangeOrganizationRoleError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<ViewOwnershipTransferError> for ApiError {
+    fn from(error: ViewOwnershipTransferError) -> Self {
+        match error {
+            ViewOwnershipTransferError::NotAllowed => Self::not_allowed(),
+            ViewOwnershipTransferError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<OfferOwnershipError> for ApiError {
+    fn from(error: OfferOwnershipError) -> Self {
+        match error {
+            OfferOwnershipError::NotAllowed => Self::not_allowed(),
+            OfferOwnershipError::AccountNotFound => account_not_found(),
+            OfferOwnershipError::AlreadyOwner => unprocessable("target_is_owner"),
+            OfferOwnershipError::MemberExpelled => conflict("member_expelled"),
+            OfferOwnershipError::AccountDeactivated => unprocessable("account_deactivated"),
+            OfferOwnershipError::AlreadyPending => conflict("ownership_transfer_pending"),
+            OfferOwnershipError::Changed => changed_meanwhile(),
+            OfferOwnershipError::Storage(error) => error.into(),
+        }
+    }
+}
+
+/// Cancelling, accepting or rejecting. Without a pending transfer for the
+/// actor there is nothing to act on: whoever is not part of one is not told
+/// that it exists (D102).
+impl From<OwnershipTransferError> for ApiError {
+    fn from(error: OwnershipTransferError) -> Self {
+        match error {
+            OwnershipTransferError::NotAllowed => Self::not_allowed(),
+            OwnershipTransferError::NoTransfer => {
+                Self::new(StatusCode::NOT_FOUND, "ownership_transfer_not_found")
+            }
+            OwnershipTransferError::Changed => changed_meanwhile(),
+            OwnershipTransferError::Storage(error) => error.into(),
         }
     }
 }

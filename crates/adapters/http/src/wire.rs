@@ -2,7 +2,9 @@
 //! UUID strings, instants as RFC 3339 in UTC, enumerations as stable
 //! snake_case words.
 
-use ceiba_identity::domain::{OrganizationId, OrganizationRole, SessionStatus};
+use ceiba_identity::domain::{
+    OrganizationId, OrganizationRole, OwnershipTransferId, SessionStatus,
+};
 use ceiba_insights::domain::{
     AccountId as InsightsAccountId, OrganizationId as InsightsOrganizationId,
     ProjectId as InsightsProjectId,
@@ -228,6 +230,12 @@ pub(crate) fn planning_place(
 /// use case checks project permission before looking it up (D52).
 pub(crate) fn sprint_id(text: &str) -> SprintId {
     SprintId::new(text.parse::<Id>().unwrap_or(Id::NIL))
+}
+
+/// An invalid transfer UUID becomes an identifier that no transfer has, as
+/// [`sprint_id`] (E18-5).
+pub(crate) fn ownership_transfer_id(text: &str) -> OwnershipTransferId {
+    OwnershipTransferId::new(text.parse::<Id>().unwrap_or(Id::NIL))
 }
 
 /// An invalid version UUID becomes an identifier that no version has, as

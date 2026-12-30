@@ -88,6 +88,11 @@ impl<'a> Call<'a> {
         self
     }
 
+    pub(crate) fn with_cookie(mut self, cookie: &'a str) -> Self {
+        self.cookie = Some(cookie);
+        self
+    }
+
     pub(crate) fn with_body(mut self, body: Value) -> Self {
         self.body = Some(body);
         self
@@ -270,7 +275,7 @@ fn error_code(answer: &Answer) -> Option<&str> {
     answer.json.as_ref()?.get("code")?.as_str()
 }
 
-fn organization(world: &HttpWorld) -> String {
+pub(crate) fn organization(world: &HttpWorld) -> String {
     world
         .organization
         .clone()
@@ -392,7 +397,7 @@ async fn token_works(world: &HttpWorld, token: &str) -> bool {
     }
 }
 
-fn token_of(world: &HttpWorld, name: &str) -> String {
+pub(crate) fn token_of(world: &HttpWorld, name: &str) -> String {
     world
         .browsers
         .get(name)
