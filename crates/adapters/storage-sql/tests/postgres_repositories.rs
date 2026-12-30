@@ -17,6 +17,7 @@ use ceiba_ai::testing::connection_store_contract as ai_contract;
 use ceiba_email::testing::preference_repository_contract as preference_contract;
 use ceiba_github::testing::repository_store_contract as github_contract;
 use ceiba_identity::application::ports::LoginAttemptRepository;
+use ceiba_identity::domain as identity;
 use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
 use ceiba_identity::testing::access_token_repository_contract as token_contract;
 use ceiba_identity::testing::account_repository_contract as contract;
@@ -203,6 +204,40 @@ impl TestDatabase {
             .unwrap();
             pool.close().await;
             projects::AccountId::new(account)
+        }
+    }
+
+    /// Makes a stored account a member of another organization, behind the
+    /// adapter's back: no port founds a second organization yet (E18).
+    fn join_another_organization(
+        &self,
+    ) -> impl AsyncFn(identity::AccountId) -> identity::OrganizationId {
+        async |account: identity::AccountId| {
+            let pool = PgPool::connect(&self.url).await.unwrap();
+            let organization = Id::new_v7(ceiba_kernel::Timestamp::UNIX_EPOCH);
+            let now = "2026-11-13T10:00:00.000Z";
+            sqlx::query(
+                "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+                 VALUES ($1::uuid, 'Otra', $1, 1, $2::timestamptz, $2::timestamptz)",
+            )
+            .bind(organization.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO organization_member
+                     (organization_id, account_id, role, revision, created_at, updated_at)
+                 VALUES ($1::uuid, $2::uuid, 'member', 1, $3::timestamptz, $3::timestamptz)",
+            )
+            .bind(organization.to_string())
+            .bind(account.as_id().to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            pool.close().await;
+            identity::OrganizationId::new(organization)
         }
     }
 
@@ -5244,4 +5279,30 @@ async fn organization_accepting_while_being_expelled_saves_exactly_one() {
     )
     .await;
     database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_activation_is_saved_with_every_membership_or_not_at_all() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::an_activation_is_saved_with_every_membership_or_not_at_all(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+        database.join_another_organization(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_accepting_while_the_account_is_deactivated_saves_exactly_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::accepting_while_the_account_is_deactivated_saves_exactly_one(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+    )
+    .await;
 }

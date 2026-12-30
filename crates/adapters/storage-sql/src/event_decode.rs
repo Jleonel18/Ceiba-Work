@@ -54,7 +54,36 @@ pub(crate) fn decode_identity_event(
     let organization = || field("organization_id").map(OrganizationId::new);
     let account = |name: &str| field(name).map(AccountId::new);
 
+    let organizations = || -> Result<Vec<OrganizationId>, DeliveryError> {
+        payload
+            .get("organization_ids")
+            .and_then(Value::as_array)
+            .and_then(|ids| {
+                ids.iter()
+                    .map(|id| id.as_str().and_then(parse_id).map(OrganizationId::new))
+                    .collect()
+            })
+            .ok_or_else(|| {
+                malformed(
+                    stored,
+                    "field \"organization_ids\" is not a list of identifiers".to_owned(),
+                )
+            })
+    };
+
     let event = match stored.kind.as_str() {
+        "AccountDeactivated" => IdentityEvent::AccountDeactivated {
+            event_id,
+            account_id: account("account_id")?,
+            organization_ids: organizations()?,
+            occurred_at,
+        },
+        "AccountReactivated" => IdentityEvent::AccountReactivated {
+            event_id,
+            account_id: account("account_id")?,
+            organization_ids: organizations()?,
+            occurred_at,
+        },
         "OrganizationFounded" => {
             let name = payload
                 .get("name")
@@ -732,6 +761,43 @@ mod tests {
                 changed_by: account(),
                 occurred_at: now(),
             });
+        }
+    }
+
+    #[test]
+    fn the_activation_events_survive_the_row() {
+        for organization_ids in [
+            vec![],
+            vec![OrganizationId::new(new_id()), OrganizationId::new(new_id())],
+        ] {
+            round_trip(IdentityEvent::AccountDeactivated {
+                event_id: new_id(),
+                account_id: account(),
+                organization_ids: organization_ids.clone(),
+                occurred_at: now(),
+            });
+            round_trip(IdentityEvent::AccountReactivated {
+                event_id: new_id(),
+                account_id: account(),
+                organization_ids,
+                occurred_at: now(),
+            });
+        }
+    }
+
+    #[test]
+    fn an_activation_event_with_malformed_organizations_is_an_error() {
+        let one = new_id().to_string();
+        for organizations in [
+            "",
+            r#", "organization_ids": "x""#,
+            r#", "organization_ids": ["x"]"#,
+        ] {
+            let payload = format!(r#"{{"account_id": "{one}"{organizations}}}"#);
+            for kind in ["AccountDeactivated", "AccountReactivated"] {
+                let error = decode_identity_event(&stored(kind, &payload)).unwrap_err();
+                assert!(error.message.contains("organization_ids"), "{error:?}");
+            }
         }
     }
 

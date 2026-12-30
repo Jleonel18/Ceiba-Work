@@ -10,6 +10,7 @@ use ceiba_ai::testing::connection_store_contract as ai_contract;
 use ceiba_email::testing::preference_repository_contract as preference_contract;
 use ceiba_github::testing::repository_store_contract as github_contract;
 use ceiba_identity::application::ports::LoginAttemptRepository;
+use ceiba_identity::domain as identity;
 use ceiba_identity::domain::{Account, AttemptDecision, LoginThrottlePolicy, Username};
 use ceiba_identity::testing::access_token_repository_contract as token_contract;
 use ceiba_identity::testing::account_repository_contract as contract;
@@ -200,6 +201,43 @@ impl TestDatabase {
         let (output, ()) = tokio::join!(start(), release);
         blocker.close().await;
         output
+    }
+
+    /// Makes a stored account a member of another organization, behind the
+    /// adapter's back: no port founds a second organization yet (E18).
+    fn join_another_organization(
+        &self,
+    ) -> impl AsyncFn(identity::AccountId) -> identity::OrganizationId {
+        let path = self.directory.path().join("ceiba.db");
+        async move |account: identity::AccountId| {
+            let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+                .await
+                .unwrap();
+            let organization = Id::new_v7(ceiba_kernel::Timestamp::UNIX_EPOCH);
+            let now = "2026-11-13T10:00:00.000Z";
+            sqlx::query(
+                "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+                 VALUES (?1, 'Otra', ?1, 1, ?2, ?2)",
+            )
+            .bind(organization.to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO organization_member
+                     (organization_id, account_id, role, revision, created_at, updated_at)
+                 VALUES (?1, ?2, 'member', 1, ?3, ?3)",
+            )
+            .bind(organization.to_string())
+            .bind(account.as_id().to_string())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            pool.close().await;
+            identity::OrganizationId::new(organization)
+        }
     }
 
     /// Reads the stored events straight from the file, behind the adapter's
@@ -3739,6 +3777,28 @@ async fn organization_accepting_while_being_expelled_saves_exactly_one() {
     organization_contract::accepting_while_being_expelled_saves_exactly_one(
         &database.storage.organizations(),
         database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_activation_is_saved_with_every_membership_or_not_at_all() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_activation_is_saved_with_every_membership_or_not_at_all(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+        database.join_another_organization(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_accepting_while_the_account_is_deactivated_saves_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::accepting_while_the_account_is_deactivated_saves_exactly_one(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
     )
     .await;
 }

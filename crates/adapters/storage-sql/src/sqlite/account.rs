@@ -1,10 +1,12 @@
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome, StorageError};
-use ceiba_identity::domain::{Account, AccountId, IdentityEvent, OrganizationRole, Username};
+use ceiba_identity::domain::{
+    Account, AccountId, IdentityEvent, OrganizationMember, OrganizationRole, Username,
+};
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use super::{timestamp_from_text, timestamp_to_text};
-use crate::account_row::account_from_columns;
+use crate::account_row::{account_from_columns, ensure_memberships_of};
 use crate::error::storage_error;
 use crate::event_row::{EventRow, event_row};
 use crate::organization_row::role_to_text;
@@ -213,6 +215,51 @@ impl AccountRepository for SqliteAccountRepository {
         .map_err(storage_error)?;
         if owns {
             return Ok(SaveOutcome::Stale);
+        }
+        update_account(transaction, account, events).await
+    }
+
+    async fn save_activation(
+        &self,
+        account: &Account,
+        memberships: &[OrganizationMember],
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        ensure_memberships_of(account, memberships)?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // A write goes first: it takes SQLite's single write lock, so the
+        // memberships do not change between the checks and the save. It
+        // changes nothing.
+        sqlx::query("UPDATE account SET active = active WHERE id = ?1")
+            .bind(account.id().as_id().to_string())
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+        let stored: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM organization_member WHERE account_id = ?1")
+                .bind(account.id().as_id().to_string())
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(storage_error)?;
+        if usize::try_from(stored) != Ok(memberships.len()) {
+            return Ok(SaveOutcome::Stale);
+        }
+        for member in memberships {
+            let result = sqlx::query(
+                "UPDATE organization_member SET revision = ?3, updated_at = ?4
+                 WHERE organization_id = ?1 AND account_id = ?2 AND revision = ?3 - 1",
+            )
+            .bind(member.organization_id().as_id().to_string())
+            .bind(member.account_id().as_id().to_string())
+            .bind(i64::from(member.revision()))
+            .bind(timestamp_to_text(member.updated_at()))
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+            if result.rows_affected() == 0 {
+                return Ok(SaveOutcome::Stale);
+            }
         }
         update_account(transaction, account, events).await
     }
