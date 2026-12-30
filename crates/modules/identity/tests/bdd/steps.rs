@@ -2069,6 +2069,7 @@ fn organization_action_from_text(text: &str) -> OrganizationAction {
         "trabajar en sus proyectos" => OrganizationAction::UseProjects,
         "elegir los plugins" => OrganizationAction::ManagePlugins,
         "conectar la IA" => OrganizationAction::ConfigureAi,
+        "administrar cualquier proyecto" => OrganizationAction::AdministerProjects,
         "nombrar y quitar admins" => OrganizationAction::ManageAdmins,
         "transferir la propiedad" => OrganizationAction::TransferOwnership,
         "responder a una transferencia" => OrganizationAction::AnswerOwnershipTransfer,
