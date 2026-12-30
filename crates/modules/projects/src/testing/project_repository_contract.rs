@@ -439,7 +439,12 @@ pub async fn the_projects_of_an_organization_are_found_with_their_members<R: Pro
         assert_eq!(save(repository, created).await, CreateProjectOutcome::Saved);
     }
     let member = standing(repository, acme, luis, true, 2, 2).await;
-    let (web_later, update) = adding(&web.project, &[web.admin.clone()], &member, Role::ReadOnly);
+    let (web_later, update) = adding(
+        &web.project,
+        std::slice::from_ref(&web.admin),
+        &member,
+        Role::ReadOnly,
+    );
     assert_eq!(
         repository
             .save_members(&web_later, &update.changes, &update.events, None)

@@ -95,10 +95,10 @@ where
             for membership in memberships {
                 let account = membership.account_id();
                 let standing = match standings.get(&account) {
-                    Some(standing) => standing.clone(),
+                    Some(standing) => *standing,
                     None => {
                         let standing = self.organizations.standing(account, organization).await?;
-                        standings.insert(account, standing.clone());
+                        standings.insert(account, standing);
                         standing
                     }
                 };
