@@ -55,7 +55,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S20 · The board of each team**: E5-5 (done, D98): several statuses in one column, with its own name. And E5-2 (done, D99): a limit of issues per column, marked when it is exceeded. And E5-3 (done, D100): a sprint board or a continuous one.
 
-**S21 · Who runs the organization**: E18-4 (done, D101): the owner and the admins appoint and remove admins. And E18-5 (done, D102): the owner transfers the ownership to another member, who accepts it. And E1-10 (done, D103): each person deactivates and reactivates their own account.
+**S21 · Who runs the organization**: E18-4 (done, D101): the owner and the admins appoint and remove admins. And E18-5 (done, D102): the owner transfers the ownership to another member, who accepts it. And E1-10 (done, D103): each person deactivates and reactivates their own account. And E3-4 (done, D104): the owner and the admins see every project and become an admin of any of them.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -97,7 +97,7 @@ Roles: the **server** only hosts the system and has no roles in the application;
 | E3-1 | S2     | As a **project admin**, I want to add and remove project members.                                                                                                              | ✅   |
 | E3-2 | S2     | As a **project admin**, I want to give each person a role (admin, member or read-only).                                                                                        | ✅   |
 | E3-3 | S2     | As the **system**, I want to reject the actions someone's role does not allow, and always keep at least one admin in each project and exactly one owner in each organization.  | ✅   |
-| E3-4 | —      | As the **organization's owner or an admin**, I want to be able to administer any project in my organization to rescue those left without an admin.                             |      |
+| E3-4 | S21    | As the **organization's owner or an admin**, I want to be able to administer any project in my organization to rescue those left without an admin.                             | ✅    |
 | E3-5 | S3     | As an **organization member**, I want to join one of its projects with the project code and become a member; the project admin can see the code to share it and regenerate it. | ✅   |
 
 ### E4 · Issues
