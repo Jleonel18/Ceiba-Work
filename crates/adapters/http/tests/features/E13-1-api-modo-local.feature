@@ -74,6 +74,8 @@ Característica: La API dentro del escritorio, en modo local
       | DELETE /organizations/{org}/ownership-transfer/x                  |
       | POST /organizations/{org}/ownership-transfer/x/acceptance         |
       | POST /organizations/{org}/ownership-transfer/x/rejection          |
+      | GET /organizations/{org}/administration/projects                  |
+      | POST /organizations/{org}/administration/projects/{LOC}           |
       | POST /organizations/{org}/projects/join                           |
       | GET /organizations/{org}/projects/{LOC}/members                   |
       | GET /organizations/{org}/projects/{LOC}/code                      |
