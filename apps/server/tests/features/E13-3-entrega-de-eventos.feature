@@ -254,3 +254,33 @@ Característica: Entregar los eventos de un módulo a otro sin perderlos
     Entonces no queda ningún evento pendiente para "projects.organization-standing"
     Y "marta" es admin del proyecto "APP"
     Y el proyecto "APP" tiene 2 miembros
+
+  # --- Desactivar la propia cuenta (E1-10, D103) ---
+
+  @E1-10
+  Escenario: Al desactivar la cuenta el único admin, el owner entra como admin
+    Cuando "marta" desactiva su cuenta
+    Entonces hay 1 evento pendiente para "projects.organization-standing"
+    Y "marta" no puede abrir el proyecto "APP"
+    Cuando se entregan los eventos pendientes
+    Entonces "ana" es admin del proyecto "APP"
+    Y el proyecto "APP" todavía guarda la membresía de "marta"
+    Y la copia de projects dice que "marta" no puede trabajar en "Acme"
+
+  @E1-10
+  Escenario: Al reactivarla recupera sus proyectos con su papel
+    Dado que "marta" desactivó su cuenta y se entregaron los eventos
+    Cuando "marta" reactiva su cuenta
+    Y se entregan los eventos pendientes
+    Entonces no queda ningún evento pendiente para "projects.organization-standing"
+    Y la copia de projects dice que "marta" puede trabajar en "Acme"
+    Y "marta" es admin del proyecto "APP"
+    Y "ana" es admin del proyecto "APP"
+
+  @E1-10
+  Escenario: Si vuelve antes de que se entreguen los eventos, el owner no entra
+    Cuando "marta" desactiva su cuenta
+    Y "marta" reactiva su cuenta
+    Y se entregan los eventos pendientes
+    Entonces "marta" es admin del proyecto "APP"
+    Y el proyecto "APP" tiene 2 miembros

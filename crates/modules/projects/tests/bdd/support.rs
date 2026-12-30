@@ -101,6 +101,13 @@ impl FakeOrganizationAccess {
         self.next_revision(actor, organization);
     }
 
+    /// The account comes back (E1-10): it may work again within the same
+    /// admission.
+    pub fn reactivate(&self, actor: AccountId, organization: OrganizationId) {
+        self.members.lock().unwrap().insert((actor, organization));
+        self.next_revision(actor, organization);
+    }
+
     fn next_revision(&self, actor: AccountId, organization: OrganizationId) -> u32 {
         let mut revisions = self.revisions.lock().unwrap();
         let revision = revisions.entry((actor, organization)).or_default();

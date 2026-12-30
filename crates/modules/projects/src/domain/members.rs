@@ -309,51 +309,107 @@ impl Project {
             now,
         )];
         if needs_successor {
-            let owner_account = owner.account_id();
             // The membership just revoked is not one to replace.
             let current = self
-                .membership_in(members, owner_account)
-                .filter(|_| owner_account != account);
-            match current {
-                Some(current) if current.is_valid_under(owner) => {
-                    changes.push(MembershipChange::RoleChanged(
-                        current.with_role(Role::Admin, now),
-                    ));
-                    events.push(ProjectEvent::MemberRoleChanged {
-                        event_id: next_event_id(),
-                        project_id: self.id(),
-                        account_id: owner_account,
-                        role: Role::Admin,
-                        changed_by: revoked_by,
-                        occurred_at: now,
-                    });
-                }
-                stale => {
-                    // A membership of the Owner that no longer counts is
-                    // replaced, as adding someone readmitted does.
-                    if let Some(stale) = stale {
-                        changes.push(MembershipChange::Removed(stale.clone()));
-                        events.push(Self::removal_event(stale, revoked_by, next_event_id(), now));
-                    }
-                    changes.push(MembershipChange::Added(Membership::new(
-                        self.id(),
-                        owner_account,
-                        Role::Admin,
-                        owner.admission(),
-                        now,
-                    )));
-                    events.push(ProjectEvent::MemberAdded {
-                        event_id: next_event_id(),
-                        project_id: self.id(),
-                        account_id: owner_account,
-                        role: Role::Admin,
-                        added_by: revoked_by,
-                        occurred_at: now,
-                    });
-                }
-            }
+                .membership_in(members, owner.account_id())
+                .filter(|_| owner.account_id() != account);
+            let succession = self.owner_takes_over(current, owner, revoked_by, next_event_id, now);
+            changes.extend(succession.changes);
+            events.extend(succession.events);
         }
         Ok(MembersUpdate { changes, events })
+    }
+
+    /// The person of `standing` deactivated their account (E1-10): it may
+    /// not work anywhere until they come back. Their membership stays as it
+    /// is, but if they were the only admin who counts under `standings`
+    /// (those of the admins of the project), the Owner of the organization
+    /// becomes an admin too, as in [`Self::revoke_member`]. `None` when there
+    /// is nothing to do: they may work again, they are not an admin of the
+    /// project, or it has another one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cover_deactivated_admin(
+        &mut self,
+        members: &[Membership],
+        standings: &[OrganizationStanding],
+        standing: &OrganizationStanding,
+        owner: &OrganizationStanding,
+        next_event_id: impl FnMut() -> Id,
+        now: Timestamp,
+    ) -> Result<Option<MembersUpdate>, MembersViolation> {
+        let account = standing.account_id();
+        let left_alone = self
+            .membership_in(members, account)
+            .is_some_and(|membership| self.is_last_admin(members, standings, membership));
+        if standing.may_work() || !left_alone {
+            return Ok(None);
+        }
+        if !owner.may_work() {
+            return Err(MembersViolation::NotInOrganization);
+        }
+        self.touch_members(now);
+        let current = self.membership_in(members, owner.account_id());
+        Ok(Some(self.owner_takes_over(
+            current,
+            owner,
+            account,
+            next_event_id,
+            now,
+        )))
+    }
+
+    /// The Owner of the organization becomes an admin of the project, which
+    /// has none left who counts. `current` is the membership it has, if any.
+    fn owner_takes_over(
+        &self,
+        current: Option<&Membership>,
+        owner: &OrganizationStanding,
+        actor: AccountId,
+        mut next_event_id: impl FnMut() -> Id,
+        now: Timestamp,
+    ) -> MembersUpdate {
+        let owner_account = owner.account_id();
+        let mut changes = Vec::new();
+        let mut events = Vec::new();
+        match current {
+            Some(current) if current.is_valid_under(owner) => {
+                changes.push(MembershipChange::RoleChanged(
+                    current.with_role(Role::Admin, now),
+                ));
+                events.push(ProjectEvent::MemberRoleChanged {
+                    event_id: next_event_id(),
+                    project_id: self.id(),
+                    account_id: owner_account,
+                    role: Role::Admin,
+                    changed_by: actor,
+                    occurred_at: now,
+                });
+            }
+            stale => {
+                // A membership of the Owner that no longer counts is
+                // replaced, as adding someone readmitted does.
+                if let Some(stale) = stale {
+                    changes.push(MembershipChange::Removed(stale.clone()));
+                    events.push(Self::removal_event(stale, actor, next_event_id(), now));
+                }
+                changes.push(MembershipChange::Added(Membership::new(
+                    self.id(),
+                    owner_account,
+                    Role::Admin,
+                    owner.admission(),
+                    now,
+                )));
+                events.push(ProjectEvent::MemberAdded {
+                    event_id: next_event_id(),
+                    project_id: self.id(),
+                    account_id: owner_account,
+                    role: Role::Admin,
+                    added_by: actor,
+                    occurred_at: now,
+                });
+            }
+        }
+        MembersUpdate { changes, events }
     }
 
     /// An admin of the project gives the account of `standing` another

@@ -668,3 +668,149 @@ where
         Err(RemoveFromOrganizationProjectsError::Changed)
     }
 }
+
+/// Why a project was left without the admin that covers for whoever
+/// deactivated their account. The reaction can be repeated: what it already
+/// did is not done again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoverDeactivatedMemberError {
+    /// The members of a project kept changing in the meantime; try again.
+    Changed,
+    /// The organization has no Owner who can take over the project.
+    NoOwner,
+    Storage(StorageError),
+}
+
+impl From<StorageError> for CoverDeactivatedMemberError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
+    }
+}
+
+/// Use case: reaction to `AccountDeactivated` and to `AccountReactivated` of
+/// the identity module (E1-10, D103), once for each organization of the
+/// account. It refreshes this module's copy of whether the account may work
+/// in it, and while it may not, the Owner of the organization becomes an
+/// admin of each project whose only admin was the account.
+///
+/// Nobody leaves a project, unlike in [`RemoveFromOrganizationProjects`]:
+/// the memberships of the account stay and count again when it comes back.
+/// It can arrive late, twice or out of order: it looks at how the account is
+/// now, not at which of the two events arrived. Its events carry the account
+/// as their actor.
+pub struct CoverDeactivatedMember<'a, P, O, E, C, G> {
+    projects: &'a P,
+    organizations: &'a O,
+    events: &'a E,
+    clock: &'a C,
+    ids: &'a G,
+}
+
+impl<'a, P, O, E, C, G> CoverDeactivatedMember<'a, P, O, E, C, G>
+where
+    P: ProjectRepository,
+    O: OrganizationAccess,
+    E: EventPublisher,
+    C: Clock,
+    G: IdGenerator,
+{
+    /// How many times a project is read again when its members changed in
+    /// the meantime, before giving up.
+    const ATTEMPTS: usize = 3;
+
+    pub fn new(
+        projects: &'a P,
+        organizations: &'a O,
+        events: &'a E,
+        clock: &'a C,
+        ids: &'a G,
+    ) -> Self {
+        Self {
+            projects,
+            organizations,
+            events,
+            clock,
+            ids,
+        }
+    }
+
+    /// `account`, a member of `organization`, was deactivated or reactivated.
+    pub async fn execute(
+        &self,
+        account: AccountId,
+        organization: OrganizationId,
+    ) -> Result<(), CoverDeactivatedMemberError> {
+        let standing =
+            refresh_standing(self.projects, self.organizations, account, organization).await?;
+        if standing.may_work() {
+            return Ok(());
+        }
+        let owner = self
+            .organizations
+            .owner_of(organization)
+            .await?
+            .ok_or(CoverDeactivatedMemberError::NoOwner)?;
+        // The Owner may take over a project: make sure the copy knows it.
+        let owner =
+            refresh_standing(self.projects, self.organizations, owner, organization).await?;
+        let projects = self
+            .projects
+            .find_projects_of_member(organization, account)
+            .await?;
+        for (project, _) in projects {
+            self.cover(project.id(), organization, account, &owner)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Covers one project if it needs it, reading it again while its members
+    /// change in the meantime.
+    async fn cover(
+        &self,
+        project: ProjectId,
+        organization: OrganizationId,
+        account: AccountId,
+        owner: &OrganizationStanding,
+    ) -> Result<(), CoverDeactivatedMemberError> {
+        for _ in 0..Self::ATTEMPTS {
+            let Some(mut current) = self.projects.find_by_id(project).await? else {
+                return Ok(());
+            };
+            let members = self.projects.find_memberships(project).await?;
+            // Asked again: whoever came back meanwhile needs no cover.
+            let standing =
+                refresh_standing(self.projects, self.organizations, account, organization).await?;
+            let standings =
+                admin_standings(self.projects, self.organizations, &members, organization).await?;
+            let update = current
+                .cover_deactivated_admin(
+                    &members,
+                    &standings,
+                    &standing,
+                    owner,
+                    || self.ids.generate(),
+                    self.clock.now(),
+                )
+                // The only reason: the Owner may not work.
+                .map_err(|_| CoverDeactivatedMemberError::NoOwner)?;
+            let Some(update) = update else {
+                return Ok(());
+            };
+            // A reaction has no actor of its own to authorize.
+            match save_and_publish(self.projects, self.events, &current, update, None).await? {
+                SaveMembersOutcome::Saved => return Ok(()),
+                // The members or the copy changed in the meantime: read again.
+                SaveMembersOutcome::Stale
+                | SaveMembersOutcome::StillValid
+                | SaveMembersOutcome::AuthorityLost
+                | SaveMembersOutcome::LastAdmin => {}
+                // Only the Owner is ever added here, and the copy knows it.
+                SaveMembersOutcome::NotInOrganization => {
+                    return Err(CoverDeactivatedMemberError::NoOwner);
+                }
+            }
+        }
+        Err(CoverDeactivatedMemberError::Changed)
+    }
+}
