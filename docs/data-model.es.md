@@ -37,6 +37,7 @@ erDiagram
   ACCOUNT ||--o{ SAVED_FILTER : guarda
   ORGANIZATION ||--|{ ORGANIZATION_MEMBER : incluye
   ACCOUNT ||--o{ ORGANIZATION_MEMBER : pertenece
+  ORGANIZATION ||--o| OWNERSHIP_TRANSFER : ofrece
   ORGANIZATION ||--o{ PROJECT : contiene
   ORGANIZATION {
     uuid id PK
@@ -51,6 +52,16 @@ erDiagram
     datetime expelled_at "null si no está expulsado"
     int admission_revision "revision del periodo actual"
     int revision
+  }
+  OWNERSHIP_TRANSFER {
+    uuid organization_id PK, FK
+    uuid id UK
+    uuid offered_by FK
+    uuid recipient FK
+    int recipient_admission
+    int recipient_credentials
+    timestamp offered_at
+    timestamp expires_at
   }
   ACCOUNT {
     uuid id PK
@@ -457,6 +468,7 @@ Notas:
 - `KNOWN_DEVICE` guarda los dispositivos desde los que una cuenta entró bien (E1-11, D28, migración `0014_known_device`): solo el hash de su marca, su propia cuenta de fallos (`failures`, `last_attempt_at`, `locked_until`) y su último uso. Una cuenta tiene como mucho 20; al guardar uno nuevo sale en la misma transacción el usado hace más tiempo. Se borran al año sin usarse. Al cambiar la contraseña (E1-4) se borran todos los de la cuenta menos aquel desde el que se cambia, y al elegirla con un código de un solo uso (E1-6), todos.
 - `ACCOUNT.credential_version` empieza en 1 y sube en uno con cada cambio de contraseña. `SESSION.credential_version` es el valor que tenía la cuenta cuando se comprobó la contraseña al iniciar la sesión. La sesión desde la que se cambia la contraseña pasa a la versión nueva al final del cambio, y el valor guardado de una sesión nunca baja. La sesión solo sirve mientras los dos coinciden (D21).
 - `ORGANIZATION_MEMBER` tiene un índice único parcial sobre `organization_id` donde `role = 'owner'`: una organización nunca tiene dos Owner. `revision` empieza en 1 y sube con cada cambio del miembro; un guardado hecho con una copia vieja se rechaza. `created_at` es cuando la cuenta entró en la organización. `expelled_at` dice desde cuándo está expulsado (E1-7, migración `0009_member_expulsion`); vuelve a `NULL` al readmitirlo.
+- `OWNERSHIP_TRANSFER` llega con la migración `0053_ownership_transfer` (E18-5, D102): la propiedad que el Owner ofrece a otro miembro, con una fila como máximo por organización. `recipient_admission` es la `admission_revision` del destino cuando se le ofreció: si lo expulsan y lo readmiten, ya no vale. `recipient_credentials` es la `credential_version` de su cuenta en ese momento: si cambia su contraseña, tampoco vale. Se borra al aceptarla, rechazarla o cancelarla; una vencida se queda hasta que otra la reemplaza. La reversión quita la tabla y el Owner sigue siendo Owner.
 - `PROJECT (organization_id, key)` es único: la clave de un proyecto es única dentro de su organización, no en todo el servidor (D24), y lo mismo las claves que tuvo: `PROJECT_KEY` guarda todas las claves de cada proyecto, también la actual. La migración `0011_projects` (E2-1) crea `PROJECT` con `id`, `organization_id`, `key`, `name`, `template`, `next_issue_number` (lo retiró la migración `0019_issues`: la numeración es de `ISSUE_COUNTER`, D40) y `revision`, y `MEMBERSHIP` con `role` y `revision`; las demás columnas del diagrama llegan con sus historias. `PROJECT.template` es la plantilla con la que se creó (`scrum`, `kanban` o `bugs`; las dos últimas desde la migración `0045_project_template`, D83), de la que `workflow` saca los estados y el tablero iniciales. `MEMBERSHIP.created_at` es cuando la cuenta entró en el proyecto. Quitar a alguien del proyecto borra su fila de `MEMBERSHIP` (E3-1, D25). `PROJECT.members_revision` (migración `0012_project_members`) empieza en 1 y sube con cada miembro añadido, quitado o con el papel cambiado; el guardado lo comprueba en la misma transacción, para que dos cambios de miembros a la vez no dejen el proyecto sin admin. `ORGANIZATION_STANDING` (misma migración) es la copia que guarda `projects` de si una cuenta puede trabajar en una organización (D25); no tiene claves foráneas a `identity`, porque solo guarda sus identificadores. Una fila solo se sustituye por una `version` mayor, y guardar miembros la lee en la misma transacción. La migración la rellena una vez desde `ORGANIZATION_MEMBER` y `ACCOUNT`. `ORGANIZATION_MEMBER.admission_revision` es la revisión en que empezó el periodo actual del miembro (al entrar o al ser readmitido), y `MEMBERSHIP.admission`, la que tenía su cuenta cuando se concedió la membresía: una membresía solo cuenta mientras coincide con la de la copia y la cuenta puede trabajar en la organización. La misma migración rellena ambas con la revisión actual de cada miembro, y con 0 la de una membresía cuya cuenta no es miembro de la organización.
 - `PROJECT_KEY`, `DELETED_PROJECT` y `PROJECT.description` llegan con la migración `0034_project_keys` (E2-3, E2-4, D68). `PROJECT_KEY` tiene una fila por cada clave que un proyecto tiene o tuvo, única en la organización; `PROJECT.key` dice cuál es la actual. `DELETED_PROJECT` recuerda qué se borró, cuándo y quién lo hizo: borrar un proyecto lleva allí su fila y borra sus membresías, sus salidas y sus claves en la misma transacción, mientras que sus tareas, sus sprints y su flujo siguen en sus tablas, fuera de alcance.
 - Las reglas de un proyecto (migración `0047_project_rules`, E2-6, D86) son tres columnas de `PROJECT`, con sus valores por defecto para los que ya existían: `parallel_sprints`, `delete_with_subtasks` y `release_with_open_issues`. Cambiarlas sube `revision`. El rollback las quita y, donde un proyecto tiene varios sprints activos, deja activo el más antiguo y planificados los demás, para devolver `sprint_one_active_per_project`.
