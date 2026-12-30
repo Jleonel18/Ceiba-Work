@@ -3609,3 +3609,136 @@ async fn log_changes_leave_out_what_the_reports_do_not_count() {
     }
     assert_eq!(log.changes(project).await.unwrap(), []);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_offer_of_ownership_is_stored_with_its_event() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_offer_of_ownership_is_stored_with_its_event(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_offer_of_ownership_only_replaces_the_one_it_names() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_offer_of_ownership_only_replaces_the_one_it_names(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_an_offer_of_ownership_with_a_member_that_changed_is_refused() {
+    let database = TestDatabase::create().await;
+    organization_contract::an_offer_of_ownership_with_a_member_that_changed_is_refused(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_transfer_of_ownership_ends_once() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_transfer_of_ownership_ends_once(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_handover_of_ownership_changes_both_members() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_handover_of_ownership_changes_both_members(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_handover_of_ownership_that_cannot_be_saved_changes_nothing() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_handover_of_ownership_that_cannot_be_saved_changes_nothing(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_password_change_ends_an_offer_of_ownership() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_password_change_ends_an_offer_of_ownership(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_the_password_of_an_owner_is_not_reset() {
+    let database = TestDatabase::create().await;
+    organization_contract::the_password_of_an_owner_is_not_reset(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_accepting_while_the_password_is_reset_saves_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::accepting_while_the_password_is_reset_saves_exactly_one(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_transfer_of_ownership_with_the_wrong_members_is_an_error() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_transfer_of_ownership_with_the_wrong_members_is_an_error(
+        &database.storage.organizations(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_simultaneous_offers_of_ownership_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::simultaneous_offers_of_ownership_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_accepting_and_cancelling_a_transfer_at_once_save_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::accepting_and_cancelling_a_transfer_at_once_save_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_accepting_while_being_expelled_saves_exactly_one() {
+    let database = TestDatabase::create().await;
+    organization_contract::accepting_while_being_expelled_saves_exactly_one(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}

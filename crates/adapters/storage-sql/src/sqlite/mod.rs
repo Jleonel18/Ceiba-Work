@@ -180,6 +180,10 @@ const ROLLBACKS: &[(i64, &str)] = &[
         52,
         include_str!("../../rollbacks/sqlite/0052_board_mode.sql"),
     ),
+    (
+        53,
+        include_str!("../../rollbacks/sqlite/0053_ownership_transfer.sql"),
+    ),
 ];
 
 /// Undoes migration `version` if it is the latest one applied and has a

@@ -112,6 +112,58 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "role": organization_role_to_text(*role),
             "changed_by": changed_by.as_id().to_string(),
         }),
+        IdentityEvent::OwnershipTransferOffered {
+            transfer_id,
+            organization_id,
+            account_id,
+            offered_by,
+            expires_at,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "transfer_id": transfer_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "offered_by": offered_by.as_id().to_string(),
+            "expires_at": expires_at.to_string(),
+        }),
+        IdentityEvent::OwnershipTransferCancelled {
+            transfer_id,
+            organization_id,
+            account_id,
+            cancelled_by,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "transfer_id": transfer_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "cancelled_by": cancelled_by.as_id().to_string(),
+        }),
+        IdentityEvent::OwnershipTransferRejected {
+            transfer_id,
+            organization_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "transfer_id": transfer_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        IdentityEvent::OwnershipTransferred {
+            transfer_id,
+            organization_id,
+            account_id,
+            previous_owner,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "transfer_id": transfer_id.as_id().to_string(),
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+            "previous_owner": previous_owner.as_id().to_string(),
+        }),
         // Never the password nor its hash.
         IdentityEvent::PasswordChanged {
             account_id,

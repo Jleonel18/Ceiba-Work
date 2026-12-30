@@ -14,6 +14,7 @@ use sqlx::{AssertSqlSafe, ConnectOptions as _, PgPool};
 
 const BEFORE_MODE: i64 = 51;
 const BOARD_MODE: i64 = 52;
+const OWNERSHIP_TRANSFER: i64 = 53;
 const AT: &str = "2026-12-29T10:00:00.000Z";
 
 fn new_id() -> Id {
@@ -113,6 +114,9 @@ async fn the_workflows_survive_the_new_board_mode_and_its_undo() {
     assert_eq!(rows(&options).await, stored);
     assert!(set_kanban(&options).await);
 
+    PostgresStorage::undo_migration(&url, OWNERSHIP_TRANSFER)
+        .await
+        .unwrap();
     PostgresStorage::undo_migration(&url, BOARD_MODE)
         .await
         .unwrap();

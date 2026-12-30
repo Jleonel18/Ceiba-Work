@@ -1,9 +1,10 @@
 use ceiba_identity::application::ports::{
     FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
-    SaveOrganizationOutcome, StorageError,
+    SaveOrganizationOutcome, StorageError, TransferOutcome,
 };
 use ceiba_identity::domain::{
-    Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember, TeamCode,
+    Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
+    OrganizationRole, OwnershipTransfer, OwnershipTransferId, TeamCode,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -12,7 +13,8 @@ use super::account::{insert_account, insert_events, username_is_taken};
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::storage_error;
 use crate::organization_row::{
-    check_belongs, member_from_columns, organization_from_columns, role_to_text,
+    check_belongs, check_handover, check_offer_is_between, member_from_columns,
+    organization_from_columns, role_to_text, transfer_from_columns,
 };
 
 /// Organizations in the `organization` table of a SQLite database, their
@@ -95,6 +97,114 @@ async fn still_has_team_code(
             .execute(&mut **transaction)
             .await
             .map_err(storage_error)?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Whether `actor`, the membership a change was authorized with, is still
+/// the stored one: at the same revision, not expelled, and with its account
+/// active. Only after a write of the same transaction, which holds SQLite's
+/// single write lock.
+async fn actor_unchanged(
+    transaction: &mut Transaction<'_, Sqlite>,
+    actor: &OrganizationMember,
+) -> Result<bool, StorageError> {
+    is_active_member_at(transaction, actor, i64::from(actor.revision())).await
+}
+
+/// Whether the member is stored at `revision`, not expelled and with its
+/// account active.
+async fn is_active_member_at(
+    transaction: &mut Transaction<'_, Sqlite>,
+    member: &OrganizationMember,
+    revision: i64,
+) -> Result<bool, StorageError> {
+    let found: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM organization_member
+         JOIN account ON account.id = organization_member.account_id
+         WHERE organization_member.organization_id = ?1
+           AND organization_member.account_id = ?2
+           AND organization_member.revision = ?3
+           AND organization_member.expelled_at IS NULL
+           AND account.active = 1",
+    )
+    .bind(member.organization_id().as_id().to_string())
+    .bind(member.account_id().as_id().to_string())
+    .bind(revision)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(found.is_some())
+}
+
+/// Whether the member who accepts the ownership may still do it: stored one
+/// revision behind `new_owner`, not expelled and with its account active.
+async fn may_accept(
+    transaction: &mut Transaction<'_, Sqlite>,
+    new_owner: &OrganizationMember,
+) -> Result<bool, StorageError> {
+    is_active_member_at(transaction, new_owner, i64::from(new_owner.revision()) - 1).await
+}
+
+/// Whether the account of the recipient still has the credential version
+/// the stored transfer was offered with: a password reset by someone else
+/// ends the offer (E18-5). Only after a write of the same transaction, so it does
+/// not change until the end.
+async fn same_credentials(
+    transaction: &mut Transaction<'_, Sqlite>,
+    transfer: OwnershipTransferId,
+) -> Result<bool, StorageError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM ownership_transfer
+             JOIN account ON account.id = ownership_transfer.recipient
+             WHERE ownership_transfer.id = ?1
+               AND account.credential_version = ownership_transfer.recipient_credentials)",
+    )
+    .bind(transfer.as_id().to_string())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(storage_error)
+}
+
+/// Deletes the transfer of the organization of `member`. `false` when it is
+/// not stored any more.
+async fn delete_transfer(
+    transaction: &mut Transaction<'_, Sqlite>,
+    transfer: OwnershipTransferId,
+    member: &OrganizationMember,
+) -> Result<bool, StorageError> {
+    let result =
+        sqlx::query("DELETE FROM ownership_transfer WHERE organization_id = ?1 AND id = ?2")
+            .bind(member.organization_id().as_id().to_string())
+            .bind(transfer.as_id().to_string())
+            .execute(&mut **transaction)
+            .await
+            .map_err(storage_error)?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Gives the stored member its new role in a handover. `false` when the
+/// stored one is not one revision behind with the role `from`.
+async fn hand_over(
+    transaction: &mut Transaction<'_, Sqlite>,
+    member: &OrganizationMember,
+    from: OrganizationRole,
+) -> Result<bool, StorageError> {
+    let result = sqlx::query(
+        "UPDATE organization_member
+         SET role = ?3, revision = ?4, updated_at = ?5
+         WHERE organization_id = ?1 AND account_id = ?2 AND revision = ?4 - 1
+           AND role = ?6",
+    )
+    .bind(member.organization_id().as_id().to_string())
+    .bind(member.account_id().as_id().to_string())
+    .bind(role_to_text(member.role()))
+    .bind(i64::from(member.revision()))
+    .bind(timestamp_to_text(member.updated_at()))
+    .bind(role_to_text(from))
+    .execute(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
     Ok(result.rows_affected() == 1)
 }
 
@@ -382,6 +492,125 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         transaction.commit().await.map_err(storage_error)?;
         Ok(SaveMemberOutcome::Saved)
     }
+
+    async fn find_ownership_transfer(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<Option<OwnershipTransfer>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, organization_id, offered_by, recipient, recipient_admission,
+                    recipient_credentials, offered_at, expires_at
+             FROM ownership_transfer
+             WHERE organization_id = ?1",
+        )
+        .bind(organization_id.as_id().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage_error)?;
+        row.as_ref().map(transfer_from_row).transpose()
+    }
+
+    async fn save_ownership_offer(
+        &self,
+        transfer: &OwnershipTransfer,
+        replaced: Option<OwnershipTransferId>,
+        owner: &OrganizationMember,
+        recipient: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        check_offer_is_between(transfer, owner, recipient)?;
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The write goes first: it takes SQLite's single write lock, so
+        // nothing changes between the checks below and the save. Leaving
+        // before `commit` puts the replaced transfer back.
+        // With none to replace it deletes nothing, but still takes the lock.
+        sqlx::query("DELETE FROM ownership_transfer WHERE organization_id = ?1 AND id = ?2")
+            .bind(transfer.organization_id().as_id().to_string())
+            .bind(replaced.map(|id| id.as_id().to_string()))
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage_error)?;
+        if !actor_unchanged(&mut transaction, owner).await?
+            || !actor_unchanged(&mut transaction, recipient).await?
+        {
+            return Ok(TransferOutcome::Stale);
+        }
+        // Any other transfer of the organization keeps its place.
+        let result = sqlx::query(
+            "INSERT INTO ownership_transfer
+                 (organization_id, id, offered_by, recipient, recipient_admission,
+                  recipient_credentials, offered_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (organization_id) DO NOTHING",
+        )
+        .bind(transfer.organization_id().as_id().to_string())
+        .bind(transfer.id().as_id().to_string())
+        .bind(transfer.offered_by().as_id().to_string())
+        .bind(transfer.recipient().as_id().to_string())
+        .bind(i64::from(transfer.recipient_admission()))
+        .bind(i64::from(transfer.recipient_credentials()))
+        .bind(timestamp_to_text(transfer.offered_at()))
+        .bind(timestamp_to_text(transfer.expires_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if result.rows_affected() == 0 || !same_credentials(&mut transaction, transfer.id()).await?
+        {
+            return Ok(TransferOutcome::Stale);
+        }
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(TransferOutcome::Saved)
+    }
+
+    async fn end_ownership_transfer(
+        &self,
+        transfer: OwnershipTransferId,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The write goes first: it takes SQLite's single write lock, so the
+        // actor does not change between its check and the end.
+        if !delete_transfer(&mut transaction, transfer, actor).await?
+            || !actor_unchanged(&mut transaction, actor).await?
+        {
+            return Ok(TransferOutcome::Stale);
+        }
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(TransferOutcome::Saved)
+    }
+
+    async fn save_ownership_handover(
+        &self,
+        transfer: OwnershipTransferId,
+        previous_owner: &OrganizationMember,
+        new_owner: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        check_handover(previous_owner, new_owner)?;
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The write goes first: it takes SQLite's single write lock, so
+        // nothing changes between the checks and the save. It is the one of
+        // the Owner: the unique index never lets there be two, not even for
+        // an instant.
+        if !hand_over(&mut transaction, previous_owner, OrganizationRole::Owner).await?
+            || !may_accept(&mut transaction, new_owner).await?
+            || !same_credentials(&mut transaction, transfer).await?
+            || !delete_transfer(&mut transaction, transfer, new_owner).await?
+        {
+            return Ok(TransferOutcome::Stale);
+        }
+        for from in [OrganizationRole::Admin, OrganizationRole::Member] {
+            if hand_over(&mut transaction, new_owner, from).await? {
+                insert_events(&mut transaction, events).await?;
+                transaction.commit().await.map_err(storage_error)?;
+                return Ok(TransferOutcome::Saved);
+            }
+        }
+        Ok(TransferOutcome::Stale)
+    }
 }
 
 fn organization_from_row(row: &SqliteRow) -> Result<Organization, StorageError> {
@@ -422,5 +651,28 @@ fn member_from_row(row: &SqliteRow) -> Result<OrganizationMember, StorageError> 
         admission_revision,
         timestamp_from_text(&created_at)?,
         timestamp_from_text(&updated_at)?,
+    )
+}
+
+fn transfer_from_row(row: &SqliteRow) -> Result<OwnershipTransfer, StorageError> {
+    let id: String = row.try_get("id").map_err(storage_error)?;
+    let organization_id: String = row.try_get("organization_id").map_err(storage_error)?;
+    let offered_by: String = row.try_get("offered_by").map_err(storage_error)?;
+    let recipient: String = row.try_get("recipient").map_err(storage_error)?;
+    let recipient_admission: i64 = row.try_get("recipient_admission").map_err(storage_error)?;
+    let recipient_credentials: i64 = row
+        .try_get("recipient_credentials")
+        .map_err(storage_error)?;
+    let offered_at: String = row.try_get("offered_at").map_err(storage_error)?;
+    let expires_at: String = row.try_get("expires_at").map_err(storage_error)?;
+    transfer_from_columns(
+        &id,
+        &organization_id,
+        &offered_by,
+        &recipient,
+        recipient_admission,
+        recipient_credentials,
+        timestamp_from_text(&offered_at)?,
+        timestamp_from_text(&expires_at)?,
     )
 }
