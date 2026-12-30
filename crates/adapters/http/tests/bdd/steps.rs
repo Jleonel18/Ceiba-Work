@@ -34,7 +34,7 @@ use crate::support::STORAGE_FAILURE;
 use crate::{Answer, Browser, DeviceCookie, HttpWorld};
 
 /// The password of the accounts the scenarios create in passing.
-const PASSWORD: &str = "Clave-de-Prueba";
+pub(crate) const PASSWORD: &str = "Clave-de-Prueba";
 
 /// The host the requests are sent to: the server's own origin.
 pub(crate) const SERVER_HOST: &str = "ceiba.example";
@@ -1233,8 +1233,8 @@ async fn browsers_remove_admins_at_once(
     world.simultaneous = vec![a, b];
 }
 
-/// Deactivating an account is a later story (E1-10), so the scenario stores
-/// the account inactive directly.
+/// Stores the account inactive directly, whoever it is and with no session
+/// of its own; how a person does it is in `activation.rs` (E1-10).
 #[given(expr = "que la cuenta de {string} está desactivada en el servidor")]
 async fn account_is_deactivated(world: &mut HttpWorld, username: String) {
     let account = account_named(world, &username).await;
@@ -1576,6 +1576,16 @@ async fn address_founds(world: &mut HttpWorld, from: String) {
 #[when(expr = "la dirección {string} intenta registrarse con el código del equipo")]
 async fn address_registers(world: &mut HttpWorld, from: String) {
     let call = register_call("K7QM-2XRD-9TFA", "bruno");
+    let answer = send(&world.app, from_address(call, address(&from))).await;
+    world.last = Some(answer);
+}
+
+#[when(expr = "la dirección {string} intenta reactivar una cuenta")]
+async fn address_reactivates(world: &mut HttpWorld, from: String) {
+    let call = Call {
+        path: "/sessions/reactivation".into(),
+        ..log_in_call("bruno", PASSWORD, None)
+    };
     let answer = send(&world.app, from_address(call, address(&from))).await;
     world.last = Some(answer);
 }

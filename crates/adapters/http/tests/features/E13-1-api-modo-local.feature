@@ -60,6 +60,8 @@ Característica: La API dentro del escritorio, en modo local
       | GET /sessions                                                     |
       | DELETE /sessions/current                                          |
       | PUT /account/password                                             |
+      | POST /account/deactivation                                        |
+      | POST /sessions/reactivation                                       |
       | POST /password-resets                                             |
       | GET /organizations/{org}/team-code                                |
       | POST /organizations/{org}/team-code                               |
