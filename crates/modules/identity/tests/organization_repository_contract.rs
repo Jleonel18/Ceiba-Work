@@ -493,23 +493,7 @@ fn an_activation_is_saved_with_every_membership_or_not_at_all() {
             &accounts.organizations(),
             &accounts,
             stored_event_ids(&accounts),
-            async |account| {
-                let now = Timestamp::UNIX_EPOCH;
-                let id = OrganizationId::new(Id::new_v7(now));
-                let (other, _, _) = Organization::found(
-                    id,
-                    Id::new_v7(now),
-                    OrganizationName::new("Otra").unwrap(),
-                    TeamCode::parse("BBBB-CCCC-DDDD").unwrap(),
-                    AccountId::new(Id::new_v7(now)),
-                    now,
-                );
-                let (member, _) = other
-                    .admit_with_code(other.team_code(), account, Id::new_v7(now), now)
-                    .unwrap();
-                accounts.organizations().insert_directly(&other, &[member]);
-                id
-            },
+            join_another(&accounts),
         ),
     );
 }
@@ -521,6 +505,74 @@ fn accepting_while_the_account_is_deactivated_saves_exactly_one() {
         contract::accepting_while_the_account_is_deactivated_saves_exactly_one(
             &accounts.organizations(),
             &accounts,
+        ),
+    );
+}
+
+/// Another organization, with `account` in it, stored behind the ports
+/// (E18-1).
+fn join_another(accounts: &InMemoryAccountRepository) -> impl AsyncFn(AccountId) -> OrganizationId {
+    async |account| {
+        let now = Timestamp::UNIX_EPOCH;
+        let id = OrganizationId::new(Id::new_v7(now));
+        let (other, _, _) = Organization::found(
+            id,
+            Id::new_v7(now),
+            OrganizationName::new("Otra").unwrap(),
+            TeamCode::parse("BBBB-CCCC-DDDD").unwrap(),
+            AccountId::new(Id::new_v7(now)),
+            now,
+        );
+        let (member, _) = other
+            .admit_with_code(other.team_code(), account, Id::new_v7(now), now)
+            .unwrap();
+        accounts.organizations().insert_directly(&other, &[member]);
+        id
+    }
+}
+
+#[test]
+fn joining_another_organization_is_saved_whole_or_not_at_all() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::joining_another_organization_is_saved_whole_or_not_at_all(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+            join_another(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn joining_twice_at_once_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::joining_twice_at_once_saves_exactly_one(
+        &accounts.organizations(),
+        join_another(&accounts),
+    ));
+}
+
+#[test]
+fn a_password_is_not_reset_after_joining_another_organization() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_password_is_not_reset_after_joining_another_organization(
+            &accounts.organizations(),
+            &accounts,
+            join_another(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn joining_while_the_account_changes_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::joining_while_the_account_changes_saves_exactly_one(
+            &accounts.organizations(),
+            &accounts,
+            join_another(&accounts),
         ),
     );
 }

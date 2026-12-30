@@ -15,7 +15,7 @@
 use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{
-    AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
+    AccountRepository, FoundingOutcome, JoinOutcome, OrganizationRepository, RegisterMemberOutcome,
     SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome, TransferOutcome,
 };
 use crate::domain::{
@@ -2355,7 +2355,10 @@ pub async fn a_password_change_ends_an_offer_of_ownership<
     let luis = joined(organizations, &ana, "luis").await;
     let transfer = save_offer(organizations, &ana.owner, &luis.member).await;
     let (reset, _) = password_reset(&luis.account);
-    let outcome = accounts.save_password_reset(&reset, &[]).await.unwrap();
+    let outcome = accounts
+        .save_password_reset(&reset, std::slice::from_ref(&luis.member), &[])
+        .await
+        .unwrap();
     assert_eq!(outcome, SaveOutcome::Saved);
     let before = stored_event_ids().await;
 
@@ -2422,7 +2425,7 @@ pub async fn the_password_of_an_owner_is_not_reset<
 
     let (reset, event) = password_reset(&ana.account);
     let outcome = accounts
-        .save_password_reset(&reset, &[event])
+        .save_password_reset(&reset, std::slice::from_ref(&ana.owner), &[event])
         .await
         .unwrap();
     assert_eq!(outcome, SaveOutcome::Stale);
@@ -2435,7 +2438,11 @@ pub async fn the_password_of_an_owner_is_not_reset<
     let account = accounts.find_by_id(marta.account_id()).await.unwrap();
     let (reset, event) = password_reset(&account.unwrap());
     let outcome = accounts
-        .save_password_reset(&reset, std::slice::from_ref(&event))
+        .save_password_reset(
+            &reset,
+            std::slice::from_ref(&marta),
+            std::slice::from_ref(&event),
+        )
         .await
         .unwrap();
     assert_eq!(outcome, SaveOutcome::Saved);
@@ -2474,7 +2481,7 @@ pub async fn accepting_while_the_password_is_reset_saves_exactly_one<
         let (previous, new, _) = accepted(&transfer, &owner, &luis.member);
         let (reset, _) = password_reset(&luis.account);
         let accept = organizations.save_ownership_handover(transfer.id(), &previous, &new, &[]);
-        let set = accounts.save_password_reset(&reset, &[]);
+        let set = accounts.save_password_reset(&reset, std::slice::from_ref(&luis.member), &[]);
         // Each one starts first in half of the rounds.
         let (accept, set) = if round % 2 == 0 {
             futures::join!(accept, set)
@@ -2855,5 +2862,212 @@ pub async fn accepting_while_being_expelled_saves_exactly_one<O: OrganizationRep
             sorted(stored_event_ids().await),
             sorted([before, vec![event]].concat())
         );
+    }
+}
+
+/// Another organization of the server, which no port founds yet (E18-1):
+/// `join_another` stores it with ana in it.
+async fn another_organization<O: OrganizationRepository>(
+    organizations: &O,
+    ana: &Founding,
+    join_another: impl AsyncFn(AccountId) -> OrganizationId,
+) -> Organization {
+    let id = join_another(ana.account.id()).await;
+    organizations.find_by_id(id).await.unwrap().unwrap()
+}
+
+/// The membership of `account` in `organization`, admitted with its code and
+/// not saved yet.
+fn admitted(organization: &Organization, account: &Account) -> (OrganizationMember, IdentityEvent) {
+    organization
+        .admit_with_code(organization.team_code(), account.id(), new_id(), later())
+        .unwrap()
+}
+
+/// An account that exists joins one more organization, with its event, or
+/// nothing is saved (E18-2).
+pub async fn joining_another_organization_is_saved_whole_or_not_at_all<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+    join_another: impl AsyncFn(AccountId) -> OrganizationId,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let marta = joined(organizations, &ana, "marta").await;
+    let other = another_organization(organizations, &ana, join_another).await;
+    let code = other.team_code();
+    let (member, event) = admitted(&other, &luis.account);
+    let events = std::slice::from_ref(&event);
+    let before = stored_event_ids().await;
+
+    // With a code the organization does not have.
+    let outcome = organizations
+        .save_joined_member(&luis.account, &member, &team_code(), events)
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::TeamCodeReplaced));
+    // With an account that changed its password since it was read.
+    let (changed, _) = password_reset(&luis.account);
+    let outcome = organizations
+        .save_joined_member(&changed, &member, code, events)
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::Stale));
+    // Or that was deactivated.
+    let (gone, _) = admitted(&other, &marta.account);
+    deactivate(accounts, &marta.account).await;
+    let outcome = organizations
+        .save_joined_member(&marta.account, &gone, code, &[])
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::Stale));
+    // The membership of somebody else, or an event that is already stored.
+    let result = organizations
+        .save_joined_member(&luis.account, &gone, code, events)
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    let result = organizations
+        .save_joined_member(&luis.account, &member, code, &ana.events[..1])
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    let mine = organizations.memberships_of(luis.account.id()).await;
+    assert_eq!(mine, Ok(vec![luis.member.clone()]));
+    assert_eq!(sorted(stored_event_ids().await), sorted(before.clone()));
+
+    let outcome = organizations
+        .save_joined_member(&luis.account, &member, code, events)
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::Saved));
+    assert_eq!(stored_member(organizations, &member).await, member);
+    assert_eq!(
+        stored_member(organizations, &luis.member).await,
+        luis.member
+    );
+    let after = sorted([before, vec![event.id()]].concat());
+    assert_eq!(sorted(stored_event_ids().await), after);
+
+    // Whoever has a membership keeps it as it is, also when expelled.
+    let mut expelled = member.clone();
+    expelled.expel(new_id(), ana.account.id(), later()).unwrap();
+    let outcome = organizations.save_member(&expelled, None, &[]).await;
+    assert_eq!(outcome, Ok(SaveMemberOutcome::Saved));
+    let (again, event) = admitted(&other, &luis.account);
+    let outcome = organizations
+        .save_joined_member(&luis.account, &again, code, &[event])
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::AlreadyMember));
+    assert_eq!(stored_member(organizations, &member).await, expelled);
+    assert_eq!(sorted(stored_event_ids().await), after);
+}
+
+pub async fn joining_twice_at_once_saves_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    join_another: impl AsyncFn(AccountId) -> OrganizationId,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let other = another_organization(organizations, &ana, join_another).await;
+    let code = other.team_code();
+    for round in 0..ROUNDS {
+        let luis = joined(organizations, &ana, &format!("luis{round}")).await;
+        let (one, _) = admitted(&other, &luis.account);
+        let (two, _) = admitted(&other, &luis.account);
+        let (first, second) = futures::join!(
+            organizations.save_joined_member(&luis.account, &one, code, &[]),
+            organizations.save_joined_member(&luis.account, &two, code, &[]),
+        );
+        let mut outcomes = [first.unwrap(), second.unwrap()];
+        outcomes.sort_by_key(|outcome| *outcome != JoinOutcome::Saved);
+        assert_eq!(outcomes, [JoinOutcome::Saved, JoinOutcome::AlreadyMember]);
+    }
+}
+
+/// A one-time code never changes the password of whoever works by then in an
+/// organization they did not when it was checked (E18-2). One where they were
+/// expelled does not count.
+pub async fn a_password_is_not_reset_after_joining_another_organization<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    join_another: impl AsyncFn(AccountId) -> OrganizationId,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let other = another_organization(organizations, &ana, join_another).await;
+    let (member, _) = admitted(&other, &luis.account);
+    let outcome = organizations
+        .save_joined_member(&luis.account, &member, other.team_code(), &[])
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::Saved));
+
+    let (reset, _) = password_reset(&luis.account);
+    let checked = [luis.member.clone()];
+    let outcome = accounts.save_password_reset(&reset, &checked, &[]).await;
+    assert_eq!(outcome, Ok(SaveOutcome::Stale));
+
+    // Readmitted since it was checked: it was read as expelled.
+    let mut expelled = member.clone();
+    expelled.expel(new_id(), ana.account.id(), later()).unwrap();
+    let as_expelled = [luis.member.clone(), expelled.clone()];
+    let outcome = accounts
+        .save_password_reset(&reset, &as_expelled, &[])
+        .await;
+    assert_eq!(outcome, Ok(SaveOutcome::Stale));
+    assert_eq!(
+        stored_password(accounts, luis.account.id()).await,
+        password_of(&luis.account)
+    );
+
+    let outcome = organizations.save_member(&expelled, None, &[]).await;
+    assert_eq!(outcome, Ok(SaveMemberOutcome::Saved));
+    let outcome = accounts.save_password_reset(&reset, &checked, &[]).await;
+    assert_eq!(outcome, Ok(SaveOutcome::Saved));
+}
+
+/// Of joining another organization and changing the account at the same time
+/// (its password with a code, or deactivating it), exactly one is saved.
+pub async fn joining_while_the_account_changes_saves_exactly_one<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    join_another: impl AsyncFn(AccountId) -> OrganizationId,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let other = another_organization(organizations, &ana, join_another).await;
+    for round in 0..ROUNDS * 2 {
+        let luis = joined(organizations, &ana, &format!("luis{round}")).await;
+        let (member, _) = admitted(&other, &luis.account);
+        let join = organizations.save_joined_member(&luis.account, &member, other.team_code(), &[]);
+        let (reset, _) = password_reset(&luis.account);
+        let checked = [luis.member.clone()];
+        let (off, memberships, _) = deactivated(organizations, &luis.account).await;
+        let change = async {
+            if round % 4 < 2 {
+                accounts.save_password_reset(&reset, &checked, &[]).await
+            } else {
+                accounts.save_activation(&off, &memberships, &[]).await
+            }
+        };
+        // Each one starts first in half of the rounds.
+        let (join, change) = if round % 2 == 0 {
+            futures::join!(join, change)
+        } else {
+            let (change, join) = futures::join!(change, join);
+            (join, change)
+        };
+        let mine = organizations.memberships_of(luis.account.id()).await;
+        match (join.unwrap(), change.unwrap()) {
+            (JoinOutcome::Saved, SaveOutcome::Stale) => assert_eq!(mine.unwrap().len(), 2),
+            (JoinOutcome::Stale, SaveOutcome::Saved) => assert_eq!(mine.unwrap().len(), 1),
+            other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+        }
     }
 }

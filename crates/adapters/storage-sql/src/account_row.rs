@@ -2,12 +2,13 @@
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::domain::{
-    Account, AccountId, Email, OrganizationMember, PasswordHash, Username,
+    Account, AccountId, Email, OrganizationMember, OrganizationRole, PasswordHash, Username,
 };
 
 use ceiba_kernel::Timestamp;
 
 use crate::error::storage_error;
+use crate::organization_row::role_to_text;
 
 /// Reads a credential version, of an account or of a session, as stored.
 pub(crate) fn credential_version_from_column(stored: i64) -> Result<u32, StorageError> {
@@ -67,4 +68,22 @@ pub(crate) fn ensure_memberships_of(
     } else {
         Err(storage_error("a membership of another account"))
     }
+}
+
+/// Whether a one-time code may still set the password of an account whose
+/// memberships are now `stored` (organization, role, whether expelled) and
+/// were `checked` when the code was: nobody else resets an Owner's (D22),
+/// and the person must not work now in an organization they did not then
+/// (E18-2).
+pub(crate) fn may_reset_password(
+    stored: &[(String, String, bool)],
+    checked: &[OrganizationMember],
+) -> bool {
+    let owner = role_to_text(OrganizationRole::Owner);
+    stored.iter().all(|(organization, role, expelled)| {
+        let known = checked.iter().any(|member| {
+            !member.is_expelled() && member.organization_id().as_id().to_string() == *organization
+        });
+        role != owner && (*expelled || known)
+    })
 }

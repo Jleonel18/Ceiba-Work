@@ -460,6 +460,7 @@ impl AccountRepository for FailingAccounts {
     async fn save_password_reset(
         &self,
         account: &Account,
+        memberships: &[OrganizationMember],
         events: &[IdentityEvent],
     ) -> Result<SaveOutcome, StorageError> {
         self.check()?;
@@ -468,7 +469,9 @@ impl AccountRepository for FailingAccounts {
                 message: STORAGE_FAILURE.to_owned(),
             });
         }
-        self.inner.save_password_reset(account, events).await
+        self.inner
+            .save_password_reset(account, memberships, events)
+            .await
     }
 
     async fn save_activation(

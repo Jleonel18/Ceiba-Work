@@ -218,7 +218,7 @@ impl TestDatabase {
             let now = "2026-11-13T10:00:00.000Z";
             sqlx::query(
                 "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
-                 VALUES ($1::uuid, 'Otra', $1, 1, $2::timestamptz, $2::timestamptz)",
+                 VALUES ($1::uuid, 'Otra', 'BBBB-CCCC-DDDD', 1, $2::timestamptz, $2::timestamptz)",
             )
             .bind(organization.to_string())
             .bind(now)
@@ -5319,4 +5319,60 @@ async fn organization_accepting_while_the_account_is_deactivated_saves_exactly_o
         &database.storage.accounts(),
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_joining_another_organization_is_saved_whole_or_not_at_all() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::joining_another_organization_is_saved_whole_or_not_at_all(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+        database.join_another_organization(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_joining_twice_at_once_saves_exactly_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::joining_twice_at_once_saves_exactly_one(
+        &database.storage.organizations(),
+        database.join_another_organization(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_password_is_not_reset_after_joining_another_organization() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::a_password_is_not_reset_after_joining_another_organization(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.join_another_organization(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_joining_while_the_account_changes_saves_exactly_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::joining_while_the_account_changes_saves_exactly_one(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.join_another_organization(),
+    )
+    .await;
+    database.drop().await;
 }

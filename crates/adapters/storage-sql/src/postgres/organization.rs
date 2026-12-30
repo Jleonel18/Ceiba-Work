@@ -1,5 +1,5 @@
 use ceiba_identity::application::ports::{
-    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
+    FoundingOutcome, JoinOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
     SaveOrganizationOutcome, StorageError, TransferOutcome,
 };
 use ceiba_identity::domain::{
@@ -63,11 +63,25 @@ async fn insert_member(
     transaction: &mut Transaction<'_, Postgres>,
     member: &OrganizationMember,
 ) -> Result<(), StorageError> {
-    sqlx::query(
+    if insert_member_if_new(transaction, member).await? {
+        Ok(())
+    } else {
+        Err(storage_error("the membership is already stored"))
+    }
+}
+
+/// Whether the member was added: not if the account already has a
+/// membership in that organization.
+async fn insert_member_if_new(
+    transaction: &mut Transaction<'_, Postgres>,
+    member: &OrganizationMember,
+) -> Result<bool, StorageError> {
+    let result = sqlx::query(
         "INSERT INTO organization_member
              (organization_id, account_id, role, revision, admission_revision, created_at,
               updated_at)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)",
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)
+         ON CONFLICT (organization_id, account_id) DO NOTHING",
     )
     .bind(member.organization_id().as_id().to_string())
     .bind(member.account_id().as_id().to_string())
@@ -79,7 +93,7 @@ async fn insert_member(
     .execute(&mut **transaction)
     .await
     .map_err(storage_error)?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
 }
 
 /// Whether the organization still has the team code the account was
@@ -324,6 +338,51 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)?;
         Ok(RegisterMemberOutcome::Saved)
+    }
+
+    async fn save_joined_member(
+        &self,
+        account: &Account,
+        member: &OrganizationMember,
+        team_code: &TeamCode,
+        events: &[IdentityEvent],
+    ) -> Result<JoinOutcome, StorageError> {
+        check_belongs(account, member, None)?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The account first, for share, and the organization after: the lock
+        // order of `actor_unchanged`. A change of password or a deactivation
+        // waits for this transaction, or this one waits for it and finds the
+        // account changed.
+        let same_account: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM account
+             WHERE id = $1::uuid AND active AND credential_version = $2
+             FOR SHARE",
+        )
+        .bind(account.id().as_id().to_string())
+        .bind(i64::from(account.credential_version()))
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if same_account.is_none() {
+            return Ok(JoinOutcome::Stale);
+        }
+        if !still_has_team_code(&mut transaction, member.organization_id(), team_code).await? {
+            drop(transaction);
+            return if self.find_by_id(member.organization_id()).await?.is_some() {
+                Ok(JoinOutcome::TeamCodeReplaced)
+            } else {
+                Err(storage_error("the organization is not stored"))
+            };
+        }
+        // Two requests of the same person at once: the second one waits for
+        // the first here and adds nothing.
+        if !insert_member_if_new(&mut transaction, member).await? {
+            return Ok(JoinOutcome::AlreadyMember);
+        }
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(JoinOutcome::Saved)
     }
 
     async fn has_any(&self) -> Result<bool, StorageError> {

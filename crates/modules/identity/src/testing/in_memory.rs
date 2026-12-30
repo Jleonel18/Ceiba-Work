@@ -216,14 +216,22 @@ impl AccountRepository for InMemoryAccountRepository {
     async fn save_password_reset(
         &self,
         account: &Account,
+        memberships: &[OrganizationMember],
         events: &[IdentityEvent],
     ) -> Result<SaveOutcome, StorageError> {
         yield_now().await;
         let mut state = self.state.lock().unwrap();
-        let owns = state.members.iter().any(|member| {
-            member.account_id() == account.id() && member.role() == OrganizationRole::Owner
-        });
-        if owns {
+        let refused = state
+            .members
+            .iter()
+            .filter(|member| member.account_id() == account.id())
+            .any(|member| {
+                let known = memberships.iter().any(|known| {
+                    known.organization_id() == member.organization_id() && !known.is_expelled()
+                });
+                member.role() == OrganizationRole::Owner || !(member.is_expelled() || known)
+            });
+        if refused {
             return Ok(SaveOutcome::Stale);
         }
         state.save_account(account, events)

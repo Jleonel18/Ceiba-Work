@@ -7,6 +7,7 @@
 
 mod access_tokens;
 mod activation;
+mod joining;
 mod ownership;
 mod steps;
 mod support;
@@ -97,6 +98,11 @@ pub struct IdentityWorld {
     /// (E1-10).
     pub deactivation: Option<Result<(), ceiba_identity::application::DeactivateAccountError>>,
     pub reactivation: Option<Result<(), ceiba_identity::application::ReactivateAccountError>>,
+    /// The organization created besides the one of the scenario,
+    /// and the result of the last attempt to join one (E18-2).
+    pub other_organization: Option<OrganizationId>,
+    pub joining: Option<Result<(), ceiba_identity::application::JoinOrganizationError>>,
+    pub simultaneous_joins: Vec<Result<(), ceiba_identity::application::JoinOrganizationError>>,
     /// Whether each of two things done at the same time was saved.
     pub saved_at_once: Vec<bool>,
     /// Results of two expulsions attempted at the same time.
