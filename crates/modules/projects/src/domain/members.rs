@@ -269,7 +269,10 @@ impl Project {
     /// role if it is already a member whose membership counts under
     /// `owner`; otherwise added within its own admission, replacing the
     /// membership it may have that no longer counts (never given a role:
-    /// the storage refuses that, E3-2). An Owner who may not work in the
+    /// the storage refuses that, E3-2). The account may be the Owner itself:
+    /// expelled, readmitted, and given the ownership before the expulsion
+    /// was delivered (E18-5). It then keeps the project with a new
+    /// membership, within its own admission. An Owner who may not work in the
     /// organization cannot take over ([`MembersViolation::NotInOrganization`]).
     /// The events carry `revoked_by` as their actor, who expelled or
     /// readmitted; `next_event_id` gives the identifier of each event, one
@@ -294,10 +297,6 @@ impl Project {
             return Err(MembersViolation::StillValid);
         }
         let needs_successor = self.is_last_admin(members, standings, &removed);
-        // The Owner cannot be expelled, so it never succeeds itself.
-        if needs_successor && owner.account_id() == account {
-            return Err(MembersViolation::LastAdmin);
-        }
         if needs_successor && !owner.may_work() {
             return Err(MembersViolation::NotInOrganization);
         }
@@ -311,7 +310,11 @@ impl Project {
         )];
         if needs_successor {
             let owner_account = owner.account_id();
-            match self.membership_in(members, owner_account) {
+            // The membership just revoked is not one to replace.
+            let current = self
+                .membership_in(members, owner_account)
+                .filter(|_| owner_account != account);
+            match current {
                 Some(current) if current.is_valid_under(owner) => {
                     changes.push(MembershipChange::RoleChanged(
                         current.with_role(Role::Admin, now),
@@ -1036,6 +1039,48 @@ mod tests {
         ));
         let ids: Vec<Id> = update.events.iter().map(ProjectEvent::id).collect();
         assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+        assert!(keeps_an_admin(&members, &update.changes, |member| {
+            standings.iter().any(|s| member.is_valid_under(s))
+        }));
+    }
+
+    #[test]
+    fn the_only_admin_who_came_back_as_the_owner_keeps_the_project() {
+        // Expelled, readmitted and given the ownership (E18-5) before the
+        // expulsion was delivered: the account revoked is the Owner.
+        let acme = Organization::new();
+        let marta = acme.member();
+        let luis = acme.member();
+        let (mut project, mut members) = project_of(&acme, &marta);
+        add(&mut project, &mut members, &luis, Role::Member);
+        let marta_now = readmitted(&marta);
+
+        let standings = [marta_now, luis];
+        let update = project
+            .revoke_member(
+                &members,
+                &standings,
+                &marta_now,
+                &marta_now,
+                luis.account_id(),
+                new_id,
+                later(),
+            )
+            .unwrap();
+
+        let [
+            MembershipChange::Revoked(removed),
+            MembershipChange::Added(added),
+        ] = &update.changes[..]
+        else {
+            panic!("expected a revocation and an addition: {update:?}");
+        };
+        assert_eq!(removed, &members[0]);
+        assert_eq!(added.account_id(), marta.account_id());
+        assert_eq!(added.role(), Role::Admin);
+        assert!(added.is_valid_under(&marta_now));
+        let names: Vec<_> = update.events.iter().map(ProjectEvent::name).collect();
+        assert_eq!(names, ["MemberRemoved", "MemberAdded"]);
         assert!(keeps_an_admin(&members, &update.changes, |member| {
             standings.iter().any(|s| member.is_valid_under(s))
         }));

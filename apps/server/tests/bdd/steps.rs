@@ -4,10 +4,11 @@
 use std::sync::atomic::Ordering;
 
 use ceiba_identity::application::ports::AccountRepository;
+use ceiba_identity::application::ports::OrganizationRepository as _;
 use ceiba_identity::application::{
-    ChangeOrganizationRole, ChangePassword, ChangePasswordCommand, ExpelMember, FoundOrganization,
-    FoundOrganizationCommand, LogIn, LogInCommand, ReadmitMember, RegisterWithTeamCode,
-    RegisterWithTeamCodeCommand,
+    AnswerOwnershipTransfer, ChangeOrganizationRole, ChangePassword, ChangePasswordCommand,
+    ExpelMember, FoundOrganization, FoundOrganizationCommand, LogIn, LogInCommand, OfferOwnership,
+    ReadmitMember, RegisterWithTeamCode, RegisterWithTeamCodeCommand,
 };
 use ceiba_identity::domain::{
     AccountId as IdentityAccountId, IdentityEvent, LoginThrottlePolicy, OrganizationId,
@@ -538,6 +539,44 @@ async fn removes_admin(
     _organization: String,
 ) {
     change_organization_role(world, &actor, &member, OrganizationRole::Member).await;
+}
+
+#[when(expr = "{string} transfiere la propiedad de {string} a {string}, que la acepta")]
+async fn transfers_the_ownership(
+    world: &mut ServerWorld,
+    owner: String,
+    _organization: String,
+    recipient: String,
+) {
+    let owner = identity_account(world, &owner).await;
+    let accepting = identity_account(world, &recipient).await;
+    let organizations = world.accounts.organizations();
+    let ids = ids(world);
+    OfferOwnership::new(
+        &world.accounts,
+        &organizations,
+        &DiscardedEvents,
+        &world.clock,
+        &ids,
+    )
+    .execute(owner, organization(world), &recipient)
+    .await
+    .unwrap();
+    let transfer = organizations
+        .find_ownership_transfer(organization(world))
+        .await
+        .unwrap()
+        .expect("the ownership was offered");
+    AnswerOwnershipTransfer::new(
+        &world.accounts,
+        &organizations,
+        &DiscardedEvents,
+        &world.clock,
+        &ids,
+    )
+    .accept(accepting, organization(world), transfer.id())
+    .await
+    .unwrap();
 }
 
 #[then(expr = "{string} sigue siendo miembro del proyecto {string}, no admin")]

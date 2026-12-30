@@ -637,9 +637,10 @@ where
                 Err(MembersViolation::NotMember | MembersViolation::StillValid) => {
                     return Ok(());
                 }
-                // The Owner cannot be expelled; nothing sensible to do. A
-                // revocation adds nobody, and only gives the Owner the admin
-                // role when it is not one already.
+                // The Owner may not work in the organization; nothing
+                // sensible to do. The others never happen: a revocation adds
+                // nobody but the Owner, and only gives it the admin role when
+                // it is not one already.
                 Err(
                     MembersViolation::LastAdmin
                     | MembersViolation::AlreadyMember
