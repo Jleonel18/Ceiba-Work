@@ -5,6 +5,7 @@
 use crate::app::Ticket;
 use crate::gateway::{Failure, IssuedResetCode, OrganizationMember, OrganizationRole, RequestId};
 use crate::screens::account::Loadable;
+use crate::screens::administration::{NamedProject, ProjectsSection};
 
 /// Which people the table shows. Only those who may readmit see the
 /// expelled ones; the API leaves them out for everyone else.
@@ -109,6 +110,11 @@ pub enum OrganizationDialog {
         role: OrganizationRole,
         pending: Option<Ticket>,
     },
+    /// Confirm becoming an admin of a project (E3-4).
+    AdministerProject {
+        project: NamedProject,
+        pending: Option<Ticket>,
+    },
     /// Confirm a new team code (E1-8).
     RegenerateTeamCode { pending: Option<Ticket> },
 }
@@ -119,6 +125,7 @@ impl OrganizationDialog {
             Self::Expel { pending, .. }
             | Self::ResetCode { pending, .. }
             | Self::ChangeRole { pending, .. }
+            | Self::AdministerProject { pending, .. }
             | Self::RegenerateTeamCode { pending } => pending.is_some(),
         }
     }
@@ -141,6 +148,9 @@ pub struct OrganizationPage {
     pub(crate) notice: Option<OrganizationNotice>,
     pub(crate) readmitting: Option<(Ticket, String)>,
     pub(crate) unconfirmed: Option<UnconfirmedRole>,
+    /// Every project of the organization (E3-4). Only shown and loaded for
+    /// those who manage.
+    pub(crate) projects: ProjectsSection,
 }
 
 impl OrganizationPage {
@@ -159,6 +169,7 @@ impl OrganizationPage {
             notice: None,
             readmitting: None,
             unconfirmed: None,
+            projects: ProjectsSection::new(),
         }
     }
 
@@ -203,6 +214,12 @@ impl OrganizationPage {
     /// code, the filter and the actions of the rows.
     pub fn manages(&self) -> bool {
         self.role.manages_members()
+    }
+
+    /// The projects of the organization, if the person looking administers
+    /// them (E3-4).
+    pub fn projects(&self) -> Option<&ProjectsSection> {
+        self.manages().then_some(&self.projects)
     }
 
     /// The role of the person looking, as the list of people last said it.

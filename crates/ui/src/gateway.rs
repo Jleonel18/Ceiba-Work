@@ -93,6 +93,20 @@ pub struct ProjectSummary {
     pub role: ProjectRole,
 }
 
+/// A project of the organization, as whoever administers it sees it without
+/// being in it (E3-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrganizationProject {
+    pub id: ProjectId,
+    pub key: String,
+    pub name: String,
+    pub members: u32,
+    /// Its admins who can act now: none when nobody can manage it.
+    pub admins: Vec<AccountId>,
+    /// The person's own role, if they are in it.
+    pub role: Option<ProjectRole>,
+}
+
 /// A project one has opened, created or joined.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenedProject {
@@ -1764,6 +1778,21 @@ pub trait Gateway {
         organization: &OrganizationId,
         username: &str,
         role: OrganizationRole,
+    ) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/administration/projects` (E3-4, D104):
+    /// every project, only for the owner and the admins.
+    async fn organization_projects(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<OrganizationProject>, GatewayError>;
+
+    /// `POST /organizations/{org}/administration/projects/{project}`: the
+    /// person becomes an admin of the project.
+    async fn administer_project(
+        &self,
+        organization: &OrganizationId,
+        project: &ProjectId,
     ) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/ownership-transfer` (E18-5, D102): the

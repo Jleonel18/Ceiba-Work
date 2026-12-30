@@ -2,6 +2,7 @@
 
 mod account;
 mod activity;
+mod administration;
 mod ai;
 mod assistant;
 mod attachments;
@@ -34,12 +35,12 @@ use crate::gateway::{
     IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
     Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
     NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationPlugins, OrganizationRole, OwnershipTransfer, OwnershipTransferId, Placement,
-    PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
-    ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate,
-    Reports, RequestId, SavedFilter, SavedPlugins, SearchResult, Separator, ServerInfo, SessionId,
-    SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Version, VersionDraft, Workflow,
-    WorkflowChange, WorkspaceUse,
+    OrganizationPlugins, OrganizationProject, OrganizationRole, OwnershipTransfer,
+    OwnershipTransferId, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
+    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
+    ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter, SavedPlugins, SearchResult,
+    Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
+    Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -228,6 +229,10 @@ pub enum Msg {
     ReadmitPressed(String),
     /// Appoint or remove an admin, or step down: the role asked for (E18-4).
     OrganizationRolePressed(String, OrganizationRole),
+    /// «Administrar» on a project of the organization (E3-4).
+    AdministerProjectPressed(ProjectId),
+    /// «Reintentar» on the projects of the organization.
+    RetryOrganizationProjectsPressed,
     /// «Transferir la propiedad» on a person's row (E18-5).
     TransferOwnershipPressed(String),
     /// «Cancelar» on the pending transfer.
@@ -529,6 +534,8 @@ pub enum Msg {
     Expelled(Ticket, Result<(), GatewayError>),
     Readmitted(Ticket, Result<(), GatewayError>),
     OrganizationRoleChanged(Ticket, Result<(), GatewayError>),
+    OrganizationProjectsLoaded(Ticket, Result<Vec<OrganizationProject>, GatewayError>),
+    ProjectAdministered(Ticket, Result<(), GatewayError>),
     OwnershipTransferLoaded(Ticket, Result<Option<OwnershipTransfer>, GatewayError>),
     /// Offered, cancelled, accepted or rejected.
     OwnershipAnswered(Ticket, Result<(), GatewayError>),
@@ -796,6 +803,8 @@ pub enum Command {
     Expel(Ticket, OrganizationId, String),
     Readmit(Ticket, OrganizationId, String),
     ChangeOrganizationRole(Ticket, OrganizationId, String, OrganizationRole),
+    LoadOrganizationProjects(Ticket, OrganizationId),
+    AdministerProject(Ticket, OrganizationId, ProjectId),
     LoadOwnershipTransfer(Ticket, OrganizationId),
     OfferOwnership(Ticket, OrganizationId, String),
     CancelOwnershipTransfer(Ticket, OrganizationId, OwnershipTransferId),
@@ -1355,6 +1364,12 @@ impl App {
             Msg::OrganizationRoleChanged(ticket, answer) => {
                 self.organization_role_changed(ticket, answer)
             }
+            Msg::AdministerProjectPressed(project) => self.open_administer_project(&project),
+            Msg::RetryOrganizationProjectsPressed => self.retry_organization_projects(),
+            Msg::OrganizationProjectsLoaded(ticket, answer) => {
+                self.organization_projects_loaded(ticket, answer)
+            }
+            Msg::ProjectAdministered(ticket, answer) => self.project_administered(ticket, answer),
             Msg::TransferOwnershipPressed(username) => self.open_ownership_offer(username),
             Msg::CancelOwnershipPressed => self.cancel_ownership(),
             Msg::AcceptOwnershipPressed => self.open_ownership_acceptance(),

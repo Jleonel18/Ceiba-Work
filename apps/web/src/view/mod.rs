@@ -3,6 +3,7 @@
 
 mod account;
 mod activity;
+mod administration;
 mod ai;
 mod assistant;
 mod attachments;

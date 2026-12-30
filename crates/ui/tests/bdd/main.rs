@@ -9,6 +9,7 @@
 
 mod activation;
 mod activity;
+mod administration;
 mod ai;
 mod assistant;
 mod attachments;
@@ -226,6 +227,7 @@ impl UiWorld {
                     | Command::JoinProject(..)
                     | Command::LogOut(..)
                     | Command::ChangeOrganizationRole(..)
+                    | Command::AdministerProject(..)
                     | Command::OfferOwnership(..)
                     | Command::CancelOwnershipTransfer(..)
                     | Command::AcceptOwnership(..)

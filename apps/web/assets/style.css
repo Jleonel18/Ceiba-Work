@@ -4953,3 +4953,46 @@ dialog.issue-panel .dlg-body {
     min-height: 44px;
   }
 }
+
+/* ---------- every project of the organization (E3-4) ---------- */
+.org-projects {
+  margin-top: 40px;
+}
+.org-projects .status:empty {
+  margin-bottom: 0;
+}
+.org-projects .org-count {
+  width: 100px;
+  font-variant-numeric: tabular-nums;
+}
+.org-projects td.org-count,
+.org-projects td.org-admins {
+  color: var(--ink-2);
+}
+.org-projects td.org-admins {
+  overflow-wrap: anywhere;
+}
+.org-projects .act {
+  width: 130px;
+}
+.org-projects td {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+@media (max-width: 900px) {
+  .org-projects .key {
+    overflow-wrap: anywhere;
+  }
+  .org-projects .table th:first-child {
+    width: 88px;
+  }
+  .org-projects .act {
+    width: 116px;
+  }
+  .org-projects .act .open,
+  .org-projects .act .link-act {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
