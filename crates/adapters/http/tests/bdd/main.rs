@@ -20,6 +20,7 @@ mod email;
 mod filters;
 mod github;
 mod health;
+mod joining;
 mod local;
 mod logs;
 mod mcp;
