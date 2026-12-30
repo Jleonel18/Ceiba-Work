@@ -13,11 +13,11 @@ use ceiba_ui::gateway::{
     IssuedResetCode, IssuesChange, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
     OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole,
-    PluginChoice, PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership,
-    ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullChecks,
-    PullReview, PullState, RefusedIssue, RequestId, ServerInfo, SessionId, SessionInfo,
-    SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
-    WorkspaceUse,
+    OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectAi, ProjectEdit,
+    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
+    ProjectSummary, ProjectTemplate, PullChecks, PullReview, PullState, RefusedIssue, RequestId,
+    ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState, Version,
+    VersionDraft, VersionState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Happened};
 use ceiba_ui::gateway::{
@@ -689,6 +689,24 @@ struct AddMemberBody<'a> {
 #[derive(Serialize)]
 struct RoleBody {
     role: &'static str,
+}
+
+#[derive(Serialize)]
+struct OfferBody<'a> {
+    username: &'a str,
+}
+
+#[derive(Deserialize)]
+struct OwnershipBody {
+    transfer: Option<TransferBody>,
+}
+
+#[derive(Deserialize)]
+struct TransferBody {
+    id: String,
+    offered_by: String,
+    recipient: String,
+    expires_at: String,
 }
 
 #[derive(Deserialize)]
@@ -1656,6 +1674,66 @@ impl Gateway for HttpGateway {
             role: organization_role_name(role),
         })?;
         send("PUT", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn ownership_transfer(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<OwnershipTransfer>, GatewayError> {
+        let path = organization_path(organization, "/ownership-transfer");
+        fetch("GET", &path, None, |text| {
+            let body: OwnershipBody = read(&text)?;
+            Ok(body.transfer.map(|transfer| OwnershipTransfer {
+                id: OwnershipTransferId(transfer.id),
+                offered_by: transfer.offered_by,
+                recipient: transfer.recipient,
+                expires_at: transfer.expires_at,
+            }))
+        })
+        .await
+    }
+
+    async fn offer_ownership(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, "/ownership-transfer");
+        let body = write(&OfferBody { username })?;
+        send("POST", &path, Some(body)).await.map(|_| ())
+    }
+
+    async fn cancel_ownership_transfer(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(organization, &format!("/ownership-transfer/{}", transfer.0));
+        send("DELETE", &path, None).await.map(|_| ())
+    }
+
+    async fn accept_ownership(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(
+            organization,
+            &format!("/ownership-transfer/{}/acceptance", transfer.0),
+        );
+        send("POST", &path, None).await.map(|_| ())
+    }
+
+    async fn reject_ownership(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError> {
+        let path = organization_path(
+            organization,
+            &format!("/ownership-transfer/{}/rejection", transfer.0),
+        );
+        send("POST", &path, None).await.map(|_| ())
     }
 
     async fn list_projects(

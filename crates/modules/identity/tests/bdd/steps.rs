@@ -6,7 +6,7 @@ use std::time::Duration;
 use ceiba_identity::application::ports::{
     AccountRepository, FoundingOutcome, KnownDeviceRepository, OrganizationRepository,
     RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome,
-    SessionRepository, SessionTokens, StorageError,
+    SessionRepository, SessionTokens, StorageError, TransferOutcome,
 };
 use ceiba_identity::application::{
     Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
@@ -30,13 +30,15 @@ use ceiba_identity::application::{
 use ceiba_identity::domain::{
     Account, AccountId, Email, EmailViolation, IdentityEvent, KnownDevice, Organization,
     OrganizationAction, OrganizationId, OrganizationMember, OrganizationName,
-    OrganizationNameViolation, OrganizationRole, PasswordHash, PasswordPolicyViolation,
-    SessionPolicy, SessionStatus, TeamCode, Username, UsernameViolation,
+    OrganizationNameViolation, OrganizationRole, OwnershipTransfer, OwnershipTransferId,
+    PasswordHash, PasswordPolicyViolation, SessionPolicy, SessionStatus, TeamCode, Username,
+    UsernameViolation,
 };
 use ceiba_identity::testing::{InMemoryOrganizationRepository, InMemoryPasswordResetRepository};
 use ceiba_kernel::{Clock, Id, Timestamp};
 use cucumber::{given, then, when};
 
+use crate::ownership::accept_ownership;
 use crate::{IdentityWorld, Rejection};
 
 async fn find_account(world: &IdentityWorld, username: &str) -> Option<Account> {
@@ -70,7 +72,7 @@ pub(crate) fn organization(world: &IdentityWorld) -> OrganizationId {
 }
 
 /// Reads an instant written as in the scenarios: `2026-11-10T15:00:00Z`.
-fn instant(text: &str) -> Timestamp {
+pub(crate) fn instant(text: &str) -> Timestamp {
     Timestamp::parse_rfc3339(text).unwrap()
 }
 
@@ -1402,10 +1404,18 @@ async fn use_code(
     code: &str,
     new: &str,
 ) -> Result<(), CompletePasswordResetError> {
-    let organizations = organizations(world);
+    use_code_with(world, &organizations(world), code, new).await
+}
+
+async fn use_code_with<O: OrganizationRepository>(
+    world: &IdentityWorld,
+    organizations: &O,
+    code: &str,
+    new: &str,
+) -> Result<(), CompletePasswordResetError> {
     CompletePasswordReset::new(
         &world.accounts,
-        &organizations,
+        organizations,
         &password_resets(world),
         &world.sessions,
         &world.login_attempts,
@@ -1467,6 +1477,19 @@ async fn can_still_use_code(world: &mut IdentityWorld, username: String, new: St
 #[when(expr = "{string} intenta usar el código para elegir la contraseña {string}")]
 async fn tries_to_use_code(world: &mut IdentityWorld, _username: String, new: String) {
     world.code_use = Some(use_code(world, &issued_code(world), &new).await);
+}
+
+#[when(
+    expr = "{string} acepta la propiedad justo después de que se compruebe su código para elegir la contraseña {string}"
+)]
+async fn accepts_while_using_code(world: &mut IdentityWorld, username: String, new: String) {
+    let result = {
+        let world = &*world;
+        let organizations =
+            InterruptedOrganizations::new(world, &username, Meanwhile::AcceptsOwnership).await;
+        use_code_with(world, &organizations, &issued_code(world), &new).await
+    };
+    world.code_use = Some(result);
 }
 
 #[when(expr = "alguien intenta usar el código {string} para elegir la contraseña {string}")]
@@ -2017,6 +2040,8 @@ fn organization_action_from_text(text: &str) -> OrganizationAction {
         "elegir los plugins" => OrganizationAction::ManagePlugins,
         "conectar la IA" => OrganizationAction::ConfigureAi,
         "nombrar y quitar admins" => OrganizationAction::ManageAdmins,
+        "transferir la propiedad" => OrganizationAction::TransferOwnership,
+        "responder a una transferencia" => OrganizationAction::AnswerOwnershipTransfer,
         other => panic!("unknown action {other:?}"),
     }
 }
@@ -2055,13 +2080,15 @@ async fn exactly_one_owner(world: &mut IdentityWorld) {
 
 /// What happens to the actor right after it is authorized.
 #[derive(Debug, Clone)]
-enum Meanwhile {
+pub(crate) enum Meanwhile {
     /// The account with this username expels the watched account.
     ExpelledBy(String),
     /// The account with this username removes the actor as an admin.
     RemovedAsAdminBy(String),
     /// The actor's account is deactivated.
     Deactivated,
+    /// The watched account accepts the ownership it was offered (E18-5).
+    AcceptsOwnership,
 }
 
 /// The organizations of the scenario's storage, which change the actor's
@@ -2069,7 +2096,7 @@ enum Meanwhile {
 /// authorize it: between the authorization and the save, every time, with
 /// no race to win. A scenario may watch the member being changed instead of
 /// the actor, to change it right after it is read.
-struct InterruptedOrganizations<'w> {
+pub(crate) struct InterruptedOrganizations<'w> {
     world: &'w IdentityWorld,
     inner: InMemoryOrganizationRepository,
     /// The watched account and what happens to it; taken the first time its
@@ -2078,7 +2105,7 @@ struct InterruptedOrganizations<'w> {
 }
 
 impl<'w> InterruptedOrganizations<'w> {
-    async fn new(world: &'w IdentityWorld, actor: &str, meanwhile: Meanwhile) -> Self {
+    pub(crate) async fn new(world: &'w IdentityWorld, actor: &str, meanwhile: Meanwhile) -> Self {
         let actor_id = account_named(world, actor).await.id();
         Self {
             world,
@@ -2106,6 +2133,9 @@ impl<'w> InterruptedOrganizations<'w> {
                     .unwrap();
             }
             Some((_, actor, Meanwhile::Deactivated)) => deactivate(self.world, &actor).await,
+            Some((_, actor, Meanwhile::AcceptsOwnership)) => {
+                accept_ownership(self.world, &actor).await;
+            }
             None => {}
         }
     }
@@ -2183,7 +2213,9 @@ impl OrganizationRepository for InterruptedOrganizations<'_> {
         &self,
         account_id: AccountId,
     ) -> Result<Vec<OrganizationMember>, StorageError> {
-        self.inner.memberships_of(account_id).await
+        let found = self.inner.memberships_of(account_id).await;
+        self.interrupt_if_due(account_id).await;
+        found
     }
 
     async fn save_member(
@@ -2193,6 +2225,49 @@ impl OrganizationRepository for InterruptedOrganizations<'_> {
         events: &[IdentityEvent],
     ) -> Result<SaveMemberOutcome, StorageError> {
         self.inner.save_member(member, actor, events).await
+    }
+
+    async fn find_ownership_transfer(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<Option<OwnershipTransfer>, StorageError> {
+        self.inner.find_ownership_transfer(organization_id).await
+    }
+
+    async fn save_ownership_offer(
+        &self,
+        transfer: &OwnershipTransfer,
+        replaced: Option<OwnershipTransferId>,
+        owner: &OrganizationMember,
+        recipient: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        self.inner
+            .save_ownership_offer(transfer, replaced, owner, recipient, events)
+            .await
+    }
+
+    async fn end_ownership_transfer(
+        &self,
+        transfer: OwnershipTransferId,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        self.inner
+            .end_ownership_transfer(transfer, actor, events)
+            .await
+    }
+
+    async fn save_ownership_handover(
+        &self,
+        transfer: OwnershipTransferId,
+        previous_owner: &OrganizationMember,
+        new_owner: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        self.inner
+            .save_ownership_handover(transfer, previous_owner, new_owner, events)
+            .await
     }
 }
 

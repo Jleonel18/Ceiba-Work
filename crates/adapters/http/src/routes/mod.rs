@@ -28,6 +28,7 @@ mod members;
 mod metrics;
 mod notifications;
 mod organizations;
+mod ownership_transfer;
 mod password_resets;
 mod plugins;
 mod projects;
@@ -221,6 +222,22 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
         .route(
             "/organizations/{org}/members/{username}/role",
             put(members::change_role::<P>),
+        )
+        .route(
+            "/organizations/{org}/ownership-transfer",
+            get(ownership_transfer::show::<P>).post(ownership_transfer::offer::<P>),
+        )
+        .route(
+            "/organizations/{org}/ownership-transfer/{transfer}",
+            delete(ownership_transfer::cancel::<P>),
+        )
+        .route(
+            "/organizations/{org}/ownership-transfer/{transfer}/acceptance",
+            post(ownership_transfer::accept::<P>),
+        )
+        .route(
+            "/organizations/{org}/ownership-transfer/{transfer}/rejection",
+            post(ownership_transfer::reject::<P>),
         )
         .route(
             "/organizations/{org}/projects/join",

@@ -8,7 +8,8 @@ use super::in_memory_organizations::InMemoryOrganizationRepository;
 use super::in_memory_password_resets::InMemoryPasswordResetRepository;
 use crate::application::ports::{AccountRepository, SaveOutcome, StorageError};
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Organization, OrganizationMember, PasswordReset, Username,
+    Account, AccountId, IdentityEvent, Organization, OrganizationMember, OrganizationRole,
+    OwnershipTransfer, PasswordReset, Username,
 };
 
 /// Hands control to the other tasks once, as a real database call would.
@@ -43,6 +44,8 @@ pub(super) struct State {
     pub(super) events: Vec<IdentityEvent>,
     pub(super) organizations: Vec<Organization>,
     pub(super) members: Vec<OrganizationMember>,
+    /// One per organization at most.
+    pub(super) transfers: Vec<OwnershipTransfer>,
     pub(super) resets: Vec<PasswordReset>,
     /// The events each subscriber has acknowledged: (subscriber, event).
     pub(super) delivered: HashSet<(&'static str, ceiba_kernel::Id)>,
@@ -52,6 +55,37 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Saves the changes of a stored account, as [`AccountRepository::save`].
+    fn save_account(
+        &mut self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        // Only an account already stored is updated, and a copy read before
+        // a password change does not overwrite it.
+        let Some(position) = self.accounts.iter().position(|stored| {
+            let version = stored.credential_version();
+            let same_password = version == account.credential_version()
+                && stored.password_hash() == account.password_hash();
+            let next_password = version.checked_add(1) == Some(account.credential_version());
+            stored.id() == account.id() && (same_password || next_password)
+        }) else {
+            return Ok(SaveOutcome::Stale);
+        };
+        if self.accounts[position].username() != account.username() {
+            return Err(StorageError {
+                message: "the username of an account does not change".to_owned(),
+            });
+        }
+        if self.taken_by_another(account) == Some(Taken::Email) {
+            return Ok(SaveOutcome::EmailTaken);
+        }
+        // Events first: if they cannot be stored, the account is not either.
+        self.append(events)?;
+        self.accounts[position] = account.clone();
+        Ok(SaveOutcome::Saved)
+    }
+
     /// Whether another account already has the username or the email of
     /// `account`. The username is reported first.
     pub(super) fn taken_by_another(&self, account: &Account) -> Option<Taken> {
@@ -176,29 +210,23 @@ impl AccountRepository for InMemoryAccountRepository {
         yield_now().await;
         // Check and save under the same lock, with no await in between.
         let mut state = self.state.lock().unwrap();
-        // Only an account already stored is updated, and a copy read before
-        // a password change does not overwrite it.
-        let Some(position) = state.accounts.iter().position(|stored| {
-            let version = stored.credential_version();
-            let same_password = version == account.credential_version()
-                && stored.password_hash() == account.password_hash();
-            let next_password = version.checked_add(1) == Some(account.credential_version());
-            stored.id() == account.id() && (same_password || next_password)
-        }) else {
+        state.save_account(account, events)
+    }
+
+    async fn save_password_reset(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
+        yield_now().await;
+        let mut state = self.state.lock().unwrap();
+        let owns = state.members.iter().any(|member| {
+            member.account_id() == account.id() && member.role() == OrganizationRole::Owner
+        });
+        if owns {
             return Ok(SaveOutcome::Stale);
-        };
-        if state.accounts[position].username() != account.username() {
-            return Err(StorageError {
-                message: "the username of an account does not change".to_owned(),
-            });
         }
-        if state.taken_by_another(account) == Some(Taken::Email) {
-            return Ok(SaveOutcome::EmailTaken);
-        }
-        // Events first: if they cannot be stored, the account is not either.
-        state.append(events)?;
-        state.accounts[position] = account.clone();
-        Ok(SaveOutcome::Saved)
+        state.save_account(account, events)
     }
 
     async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {

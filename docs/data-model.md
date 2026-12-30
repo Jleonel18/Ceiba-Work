@@ -37,6 +37,7 @@ erDiagram
   ACCOUNT ||--o{ SAVED_FILTER : saves
   ORGANIZATION ||--|{ ORGANIZATION_MEMBER : includes
   ACCOUNT ||--o{ ORGANIZATION_MEMBER : belongs
+  ORGANIZATION ||--o| OWNERSHIP_TRANSFER : offers
   ORGANIZATION ||--o{ PROJECT : contains
   ORGANIZATION {
     uuid id PK
@@ -51,6 +52,16 @@ erDiagram
     datetime expelled_at "null if not expelled"
     int admission_revision "revision of the current period"
     int revision
+  }
+  OWNERSHIP_TRANSFER {
+    uuid organization_id PK, FK
+    uuid id UK
+    uuid offered_by FK
+    uuid recipient FK
+    int recipient_admission
+    int recipient_credentials
+    timestamp offered_at
+    timestamp expires_at
   }
   ACCOUNT {
     uuid id PK
@@ -457,6 +468,7 @@ Notes:
 - `KNOWN_DEVICE` stores the devices from which an account has signed in successfully (E1-11, D28, migration `0014_known_device`): only the hash of its marker, its own failure count (`failures`, `last_attempt_at`, `locked_until`) and its last use. An account has at most 20; saving a new one removes, in the same transaction, the one used longest ago. They are deleted after a year without use. When the password is changed (E1-4) all of the account's devices are deleted except the one from which it is changed, and when it is chosen with a one-time code (E1-6), all of them.
 - `ACCOUNT.credential_version` starts at 1 and goes up by one with each password change. `SESSION.credential_version` is the value the account had when the password was checked at sign-in. The session from which the password is changed moves to the new version at the end of the change, and a session's stored value never goes down. The session is only valid while the two match (D21).
 - `ORGANIZATION_MEMBER` has a partial unique index on `organization_id` where `role = 'owner'`: an organization never has two Owners. `revision` starts at 1 and goes up with each change to the member; a save made with a stale copy is rejected. `created_at` is when the account joined the organization. `expelled_at` says since when the member has been expelled (E1-7, migration `0009_member_expulsion`); it goes back to `NULL` when they are readmitted.
+- `OWNERSHIP_TRANSFER` arrives with the migration `0053_ownership_transfer` (E18-5, D102): the ownership the Owner offers to another member, with at most one row per organization. `recipient_admission` is the recipient's `admission_revision` when it was offered: if they are expelled and readmitted, it no longer counts. `recipient_credentials` is the `credential_version` of their account at that moment: if their password changes, it no longer counts either. It is deleted when it is accepted, rejected or cancelled; an expired one stays until another replaces it. The rollback removes the table and the Owner remains the Owner.
 - `PROJECT (organization_id, key)` is unique: a project's key is unique within its organization, not across the whole server (D24), and so are the keys it had: `PROJECT_KEY` holds every key of each project, the current one included. The `0011_projects` migration (E2-1) creates `PROJECT` with `id`, `organization_id`, `key`, `name`, `template`, `next_issue_number` (removed by the `0019_issues` migration: numbering belongs to `ISSUE_COUNTER`, D40) and `revision`, and `MEMBERSHIP` with `role` and `revision`; the other columns in the diagram arrive with their stories. `PROJECT.template` is the template it was created with (`scrum`, `kanban` or `bugs`; the last two since the `0045_project_template` migration, D83), from which `workflow` takes the initial statuses and board. `MEMBERSHIP.created_at` is when the account joined the project. Removing someone from the project deletes their `MEMBERSHIP` row (E3-1, D25). `PROJECT.members_revision` (migration `0012_project_members`) starts at 1 and goes up with each member added, removed or with their role changed; the save checks it in the same transaction, so that two simultaneous member changes do not leave the project without an admin. `ORGANIZATION_STANDING` (same migration) is the copy that `projects` keeps of whether an account can work in an organization (D25); it has no foreign keys to `identity`, because it only stores its identifiers. A row is only replaced by a higher `version`, and saving members reads it in the same transaction. The migration fills it once from `ORGANIZATION_MEMBER` and `ACCOUNT`. `ORGANIZATION_MEMBER.admission_revision` is the revision in which the member's current period began (on joining or on being readmitted), and `MEMBERSHIP.admission` is the one their account had when the membership was granted: a membership only counts while it matches the one in the copy and the account can work in the organization. The same migration fills both with each member's current revision, and with 0 for a membership whose account is not a member of the organization.
 - `PROJECT_KEY`, `DELETED_PROJECT` and `PROJECT.description` arrive with the migration `0034_project_keys` (E2-3, E2-4, D68). `PROJECT_KEY` has one row per key a project has or had, unique in the organization; `PROJECT.key` says which is the current one. `DELETED_PROJECT` remembers what was deleted, when and by whom: deleting a project moves its row there and deletes its memberships, removals and keys in the same transaction, while its issues, sprints and workflow stay in their tables, out of reach.
 - The rules of a project (migration `0047_project_rules`, E2-6, D86) are three columns of `PROJECT`, with their defaults for those that already existed: `parallel_sprints`, `delete_with_subtasks` and `release_with_open_issues`. Changing them moves `revision`. The rollback removes them and, where a project has several active sprints, leaves the oldest active and the others planned, to bring back `sprint_one_active_per_project`.

@@ -9,6 +9,7 @@ mod events;
 mod known_device;
 mod login_attempts;
 mod organization;
+mod ownership_transfer;
 mod password;
 mod password_reset;
 mod session;
@@ -26,6 +27,9 @@ pub use organization::{
     ChangeRoleViolation, ExpelViolation, Organization, OrganizationAction, OrganizationId,
     OrganizationMember, OrganizationName, OrganizationNameViolation, OrganizationRole,
     ReadmitViolation, WrongTeamCode,
+};
+pub use ownership_transfer::{
+    NoPendingTransfer, OfferViolation, OwnershipTransfer, OwnershipTransferId,
 };
 pub use password::{Password, PasswordHash, PasswordPolicyViolation};
 pub use password_reset::{PasswordReset, PasswordResetId};

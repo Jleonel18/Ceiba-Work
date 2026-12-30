@@ -4,7 +4,7 @@
 use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::domain::{
     Account, AccountId, Organization, OrganizationId, OrganizationMember, OrganizationName,
-    OrganizationRole, TeamCode,
+    OrganizationRole, OwnershipTransfer, OwnershipTransferId, TeamCode,
 };
 use ceiba_kernel::Timestamp;
 
@@ -87,6 +87,67 @@ pub(crate) fn member_from_columns(
         created_at,
         updated_at,
     ))
+}
+
+/// Rebuilds a transfer of ownership from the values of its row.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn transfer_from_columns(
+    id: &str,
+    organization_id: &str,
+    offered_by: &str,
+    recipient: &str,
+    recipient_admission: i64,
+    recipient_credentials: i64,
+    offered_at: Timestamp,
+    expires_at: Timestamp,
+) -> Result<OwnershipTransfer, StorageError> {
+    Ok(OwnershipTransfer::restore(
+        OwnershipTransferId::new(id_from_text(id, "transfer")?),
+        OrganizationId::new(id_from_text(organization_id, "organization")?),
+        AccountId::new(id_from_text(offered_by, "account")?),
+        AccountId::new(id_from_text(recipient, "account")?),
+        revision_from_column(recipient_admission)?,
+        revision_from_column(recipient_credentials)?,
+        offered_at,
+        expires_at,
+    ))
+}
+
+/// An offer is saved with the two memberships it is between: anything else
+/// is a mistake of the caller, reported before touching the database.
+pub(crate) fn check_offer_is_between(
+    transfer: &OwnershipTransfer,
+    owner: &OrganizationMember,
+    recipient: &OrganizationMember,
+) -> Result<(), StorageError> {
+    let between = owner.organization_id() == transfer.organization_id()
+        && recipient.organization_id() == transfer.organization_id()
+        && owner.account_id() == transfer.offered_by()
+        && recipient.account_id() == transfer.recipient();
+    if between {
+        Ok(())
+    } else {
+        Err(storage_error("the transfer is not between these members"))
+    }
+}
+
+/// A handover leaves an Admin and an Owner of one organization: anything
+/// else is a mistake of the caller, reported before touching the database.
+pub(crate) fn check_handover(
+    previous_owner: &OrganizationMember,
+    new_owner: &OrganizationMember,
+) -> Result<(), StorageError> {
+    let valid = previous_owner.organization_id() == new_owner.organization_id()
+        && previous_owner.account_id() != new_owner.account_id()
+        && previous_owner.role() == OrganizationRole::Admin
+        && new_owner.role() == OrganizationRole::Owner;
+    if valid {
+        Ok(())
+    } else {
+        Err(storage_error(
+            "a handover leaves an admin and an owner of one organization",
+        ))
+    }
 }
 
 /// A membership saved together with a new account must be that account's,

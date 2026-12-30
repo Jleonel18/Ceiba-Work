@@ -8,6 +8,7 @@ use crate::screens::organization::{
     CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, OrganizationPage,
     ResetCodeNotice, RoleRefusal, UnconfirmedRole,
 };
+use crate::screens::ownership::OwnershipDialog;
 use crate::screens::project::{ProjectDialog, ProjectTab, ProjectView};
 
 impl App {
@@ -34,10 +35,13 @@ impl App {
             page.code_loading = Some(code);
             commands.push(Command::LoadTeamCode(code, organization));
         }
+        commands.extend(self.load_ownership());
         commands
     }
 
-    fn reload_members(&mut self) -> Vec<Command> {
+    /// Loads the people again, and the pending transfer with them: what
+    /// happens to one of its two members may end it (E18-5).
+    pub(super) fn reload_members(&mut self) -> Vec<Command> {
         let Some(organization) = self.organization() else {
             return Vec::new();
         };
@@ -46,7 +50,9 @@ impl App {
             return Vec::new();
         };
         page.loading = Some(ticket);
-        vec![Command::LoadMembers(ticket, organization)]
+        let mut commands = vec![Command::LoadMembers(ticket, organization)];
+        commands.extend(self.load_ownership());
+        commands
     }
 
     pub(super) fn members_loaded(
@@ -100,9 +106,15 @@ impl App {
     /// Takes one's own role as the system has it now (D101): the screen may
     /// be stale. Without the right to manage, what only managers see goes
     /// away; with it, the team code is asked for.
-    fn follow_own_role(&mut self, role: OrganizationRole) -> Vec<Command> {
+    pub(super) fn follow_own_role(&mut self, role: OrganizationRole) -> Vec<Command> {
         if let Some(session) = &mut self.session {
             session.organization.role = role;
+        }
+        // Only the owner offers the ownership (E18-5).
+        if role != OrganizationRole::Owner
+            && matches!(self.ownership.dialog, Some(OwnershipDialog::Offer(_)))
+        {
+            self.close_ownership_dialog();
         }
         let Some(organization) = self.organization() else {
             return Vec::new();
@@ -157,6 +169,7 @@ impl App {
         {
             page.dialog = Some(dialog);
             page.notice = None;
+            self.ownership.notice = None;
         }
         Vec::new()
     }
@@ -218,11 +231,15 @@ impl App {
         }
         page.readmitting = Some((ticket, username.clone()));
         page.notice = None;
+        self.ownership.notice = None;
         vec![Command::Readmit(ticket, organization, username)]
     }
 
     /// The main button of the open dialog, on any page.
     pub(super) fn confirm_dialog(&mut self) -> Vec<Command> {
+        if self.ownership.dialog.is_some() {
+            return self.confirm_ownership();
+        }
         // The confirmation of a column belongs to the board tab only.
         if self
             .project_page_mut()
@@ -300,6 +317,7 @@ impl App {
     /// Cancel, the close button or Escape: a dialog whose request is on
     /// its way stays, its answer belongs there.
     pub(super) fn close_page_dialog(&mut self) {
+        self.close_ownership_dialog();
         if let Some(board) = self.board_mut() {
             board.menu = None;
             board.leave_mode_dialog();

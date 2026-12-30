@@ -19,6 +19,7 @@ mod github;
 mod list;
 mod login;
 mod organization;
+mod ownership;
 mod plugins;
 mod project;
 mod project_plugins;

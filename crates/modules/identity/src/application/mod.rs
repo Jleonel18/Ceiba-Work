@@ -37,6 +37,7 @@ pub mod ports;
 mod regenerate_team_code;
 mod register_with_team_code;
 mod reset_password;
+mod transfer_ownership;
 mod view_my_account;
 mod view_server_status;
 mod view_team_code;
@@ -80,6 +81,11 @@ pub use register_with_team_code::{
 pub use reset_password::{
     CompletePasswordReset, CompletePasswordResetCommand, CompletePasswordResetError,
     IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,
+};
+pub use transfer_ownership::{
+    AnswerOwnershipTransfer, CancelOwnershipTransfer, OfferOwnership, OfferOwnershipError,
+    OwnershipTransferError, OwnershipTransferSummary, ViewOwnershipTransfer,
+    ViewOwnershipTransferError,
 };
 pub use view_my_account::{MyAccount, ViewMyAccount};
 pub use view_server_status::{ServerStatus, ViewServerStatus};

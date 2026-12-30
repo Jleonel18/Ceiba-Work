@@ -16,11 +16,12 @@ use ceiba_kernel::{Id, Timestamp};
 
 use crate::application::ports::{
     AccountRepository, FoundingOutcome, OrganizationRepository, RegisterMemberOutcome,
-    SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome,
+    SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome, TransferOutcome,
 };
 use crate::domain::{
     Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationMember,
-    OrganizationName, OrganizationRole, PasswordHash, TeamCode, Username,
+    OrganizationName, OrganizationRole, OwnershipTransfer, OwnershipTransferId, PasswordHash,
+    PasswordResetId, TeamCode, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -1924,5 +1925,764 @@ pub async fn stepping_down_while_being_expelled_saves_exactly_one<O: Organizatio
             round,
         )
         .await;
+    }
+}
+
+// --- Transfer of ownership (E18-5) ---
+
+/// `owner` offers the ownership to `recipient`: the transfer and its event,
+/// not saved yet.
+fn offering(
+    owner: &OrganizationMember,
+    recipient: &OrganizationMember,
+) -> (OwnershipTransfer, IdentityEvent) {
+    let id = OwnershipTransferId::new(new_id());
+    OwnershipTransfer::offer(id, new_id(), owner, recipient, 1, now()).unwrap()
+}
+
+async fn save_offer<O: OrganizationRepository>(
+    organizations: &O,
+    owner: &OrganizationMember,
+    recipient: &OrganizationMember,
+) -> OwnershipTransfer {
+    let (transfer, event) = offering(owner, recipient);
+    let outcome = organizations
+        .save_ownership_offer(&transfer, None, owner, recipient, &[event])
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Saved);
+    transfer
+}
+
+/// Both members after the transfer is accepted, and its event.
+fn accepted(
+    transfer: &OwnershipTransfer,
+    owner: &OrganizationMember,
+    recipient: &OrganizationMember,
+) -> (OrganizationMember, OrganizationMember, IdentityEvent) {
+    let (mut owner, mut recipient) = (owner.clone(), recipient.clone());
+    let event = transfer
+        .accept(
+            new_id(),
+            &mut owner,
+            &mut recipient,
+            transfer.recipient_credentials(),
+            later(),
+        )
+        .unwrap();
+    (owner, recipient, event)
+}
+
+/// A new member of the organization of `ana`, stored.
+async fn joined<O: OrganizationRepository>(
+    organizations: &O,
+    ana: &Founding,
+    username: &str,
+) -> Joining {
+    let joined = joining(&ana.organization, username);
+    join(organizations, &joined).await;
+    joined
+}
+
+async fn stored_member<O: OrganizationRepository>(
+    organizations: &O,
+    member: &OrganizationMember,
+) -> OrganizationMember {
+    organizations
+        .find_member(member.organization_id(), member.account_id())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// Stores `account` as a deactivated one, without touching its memberships.
+async fn deactivate<A: AccountRepository>(accounts: &A, account: &Account) {
+    let deactivated = Account::restore(
+        account.id(),
+        account.username().clone(),
+        account.email().cloned(),
+        account.password_hash().cloned(),
+        account.credential_version(),
+        false,
+        account.created_at(),
+        later(),
+    );
+    let outcome = accounts.save(&deactivated, &[]).await.unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+}
+
+/// The account after its password was set with a one-time code, not saved
+/// yet, and the event.
+fn password_reset(account: &Account) -> (Account, IdentityEvent) {
+    let mut account = account.clone();
+    let event = account.reset_password(
+        new_id(),
+        PasswordHash::new("hash-of-another-password"),
+        PasswordResetId::new(new_id()),
+        later(),
+    );
+    (account, event)
+}
+
+/// What a change of password changes of an account.
+fn password_of(account: &Account) -> (Option<String>, u32) {
+    let hash = account.password_hash().map(|hash| hash.as_str().to_owned());
+    (hash, account.credential_version())
+}
+
+async fn stored_password<A: AccountRepository>(
+    accounts: &A,
+    id: AccountId,
+) -> (Option<String>, u32) {
+    password_of(&accounts.find_by_id(id).await.unwrap().unwrap())
+}
+
+/// An offer is read back whole, and changes no member.
+pub async fn an_offer_of_ownership_is_stored_with_its_event<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let id = ana.organization.id();
+    let before = stored_event_ids().await;
+    assert_eq!(
+        organizations.find_ownership_transfer(id).await.unwrap(),
+        None
+    );
+
+    let (transfer, event) = offering(&ana.owner, &luis.member);
+    let event_id = event.id();
+    let outcome = organizations
+        .save_ownership_offer(&transfer, None, &ana.owner, &luis.member, &[event])
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, TransferOutcome::Saved);
+    assert_eq!(
+        organizations.find_ownership_transfer(id).await.unwrap(),
+        Some(transfer)
+    );
+    assert_eq!(
+        stored_member(organizations, &ana.owner).await,
+        ana.owner,
+        "the owner does not change"
+    );
+    assert_eq!(
+        stored_member(organizations, &luis.member).await,
+        luis.member
+    );
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event_id]].concat())
+    );
+}
+
+/// An organization has one transfer: another is saved only in the place of
+/// the one it names, and a refused one leaves the stored one.
+pub async fn an_offer_of_ownership_only_replaces_the_one_it_names<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await.member;
+    let marta = joined(organizations, &ana, "marta").await.member;
+    let first = save_offer(organizations, &ana.owner, &luis).await;
+    let before = stored_event_ids().await;
+    let id = ana.organization.id();
+
+    let (second, event) = offering(&ana.owner, &marta);
+    for replaced in [None, Some(OwnershipTransferId::new(new_id()))] {
+        let outcome = organizations
+            .save_ownership_offer(
+                &second,
+                replaced,
+                &ana.owner,
+                &marta,
+                std::slice::from_ref(&event),
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome, TransferOutcome::Stale, "{replaced:?}");
+        assert_eq!(
+            organizations
+                .find_ownership_transfer(id)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&first)
+        );
+    }
+    assert_eq!(sorted(stored_event_ids().await), sorted(before));
+
+    let outcome = organizations
+        .save_ownership_offer(&second, Some(first.id()), &ana.owner, &marta, &[event])
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Saved);
+    assert_eq!(
+        organizations.find_ownership_transfer(id).await.unwrap(),
+        Some(second)
+    );
+}
+
+/// An offer is not saved when the Owner or the recipient changed after they
+/// were read, and the one it would replace stays.
+pub async fn an_offer_of_ownership_with_a_member_that_changed_is_refused<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let marta = joined(organizations, &ana, "marta").await.member;
+    let first = save_offer(organizations, &ana.owner, &marta).await;
+
+    // Expelled after it was read.
+    let luis = joined(organizations, &ana, "luis").await.member;
+    let (expelled, _) = expelled_by(&luis, ana.account.id());
+    organizations
+        .save_member(&expelled, Some(&ana.owner), &[])
+        .await
+        .unwrap();
+    // With another role, and with the account deactivated.
+    let pedro = joined(organizations, &ana, "pedro").await.member;
+    let promoted = changed(&pedro, OrganizationRole::Admin);
+    organizations
+        .save_member(&promoted, None, &[])
+        .await
+        .unwrap();
+    let eva = joined(organizations, &ana, "eva").await;
+    deactivate(accounts, &eva.account).await;
+    // An Owner that is not at the revision it was read at.
+    let old_owner = changed(&ana.owner, OrganizationRole::Owner);
+
+    let before = stored_event_ids().await;
+    for (owner, recipient) in [
+        (&ana.owner, &luis),
+        (&ana.owner, &pedro),
+        (&ana.owner, &eva.member),
+        (&old_owner, &marta),
+    ] {
+        let (transfer, event) = offering(owner, recipient);
+        let outcome = organizations
+            .save_ownership_offer(&transfer, Some(first.id()), owner, recipient, &[event])
+            .await
+            .unwrap();
+        assert_eq!(outcome, TransferOutcome::Stale);
+    }
+    assert_eq!(
+        organizations
+            .find_ownership_transfer(ana.organization.id())
+            .await
+            .unwrap(),
+        Some(first)
+    );
+    assert_eq!(sorted(stored_event_ids().await), sorted(before));
+}
+
+/// A transfer ends once, and only by someone who has not changed.
+pub async fn a_transfer_of_ownership_ends_once<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await.member;
+    let transfer = save_offer(organizations, &ana.owner, &luis).await;
+    let id = ana.organization.id();
+    let before = stored_event_ids().await;
+
+    let another_revision = changed(&luis, OrganizationRole::Member);
+    let outcome = organizations
+        .end_ownership_transfer(
+            transfer.id(),
+            &another_revision,
+            &[transfer.reject(new_id(), later())],
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Stale);
+    assert!(
+        organizations
+            .find_ownership_transfer(id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(sorted(stored_event_ids().await), sorted(before.clone()));
+
+    let cancelled = transfer.cancel(new_id(), ana.account.id(), later());
+    let outcome = organizations
+        .end_ownership_transfer(transfer.id(), &ana.owner, std::slice::from_ref(&cancelled))
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Saved);
+    assert_eq!(
+        organizations.find_ownership_transfer(id).await.unwrap(),
+        None
+    );
+
+    let outcome = organizations
+        .end_ownership_transfer(transfer.id(), &luis, &[transfer.reject(new_id(), later())])
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Stale);
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![cancelled.id()]].concat())
+    );
+}
+
+/// An accepted transfer changes both members at once and disappears. It
+/// works for a Member and for an Admin, and only once.
+pub async fn a_handover_of_ownership_changes_both_members<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await.member;
+    let id = ana.organization.id();
+
+    // To a Member, and back to who is now an Admin.
+    let (mut owner, mut recipient) = (ana.owner.clone(), luis);
+    for _ in 0..2 {
+        let transfer = save_offer(organizations, &owner, &recipient).await;
+        let before = stored_event_ids().await;
+        let (previous, new, event) = accepted(&transfer, &owner, &recipient);
+        let events = [event];
+        for expected in [TransferOutcome::Saved, TransferOutcome::Stale] {
+            let outcome = organizations
+                .save_ownership_handover(transfer.id(), &previous, &new, &events)
+                .await
+                .unwrap();
+            assert_eq!(outcome, expected);
+        }
+        assert_eq!(stored_member(organizations, &previous).await, previous);
+        assert_eq!(stored_member(organizations, &new).await, new);
+        assert_eq!(new.role(), OrganizationRole::Owner);
+        assert_eq!(previous.role(), OrganizationRole::Admin);
+        assert_eq!(
+            organizations.find_ownership_transfer(id).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            sorted(stored_event_ids().await),
+            sorted([before, ids(&events)].concat())
+        );
+        (owner, recipient) = (new, previous);
+    }
+}
+
+/// A handover is saved whole or not at all: nothing is stored when the
+/// transfer is another one, when either member changed, or when the event
+/// cannot be stored.
+pub async fn a_handover_of_ownership_that_cannot_be_saved_changes_nothing<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let transfer = save_offer(organizations, &ana.owner, &luis.member).await;
+    let before = stored_event_ids().await;
+    let (previous, new, event) = accepted(&transfer, &ana.owner, &luis.member);
+
+    let later_owner = changed(&previous, OrganizationRole::Admin);
+    let later_recipient = changed(&new, OrganizationRole::Owner);
+    let another = OwnershipTransferId::new(new_id());
+    for (id, previous, new) in [
+        (another, &previous, &new),
+        (transfer.id(), &later_owner, &new),
+        (transfer.id(), &previous, &later_recipient),
+    ] {
+        let outcome = organizations
+            .save_ownership_handover(id, previous, new, std::slice::from_ref(&event))
+            .await
+            .unwrap();
+        assert_eq!(outcome, TransferOutcome::Stale);
+    }
+    // The first event of the organization is stored already.
+    let repeated = organizations
+        .save_ownership_handover(transfer.id(), &previous, &new, &ana.events[..1])
+        .await;
+    assert!(repeated.is_err(), "{repeated:?}");
+    // The account of who accepts is deactivated.
+    deactivate(accounts, &luis.account).await;
+    let outcome = organizations
+        .save_ownership_handover(transfer.id(), &previous, &new, &[event])
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Stale);
+
+    assert_eq!(stored_member(organizations, &ana.owner).await, ana.owner);
+    assert_eq!(
+        stored_member(organizations, &luis.member).await,
+        luis.member
+    );
+    assert_eq!(
+        organizations
+            .find_ownership_transfer(ana.organization.id())
+            .await
+            .unwrap(),
+        Some(transfer)
+    );
+    assert_eq!(sorted(stored_event_ids().await), sorted(before));
+}
+
+/// A password that changed after the offer ends it (E18-5): whoever set it
+/// may not be whom the Owner chose.
+pub async fn a_password_change_ends_an_offer_of_ownership<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let transfer = save_offer(organizations, &ana.owner, &luis.member).await;
+    let (reset, _) = password_reset(&luis.account);
+    let outcome = accounts.save_password_reset(&reset, &[]).await.unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+    let before = stored_event_ids().await;
+
+    let (previous, new, event) = accepted(&transfer, &ana.owner, &luis.member);
+    let outcome = organizations
+        .save_ownership_handover(transfer.id(), &previous, &new, &[event])
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Stale);
+    // Nor an offer prepared before the change; the stored one stays.
+    let (late, event) = offering(&ana.owner, &luis.member);
+    let outcome = organizations
+        .save_ownership_offer(
+            &late,
+            Some(transfer.id()),
+            &ana.owner,
+            &luis.member,
+            &[event],
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Stale);
+    assert_eq!(
+        organizations
+            .find_ownership_transfer(ana.organization.id())
+            .await
+            .unwrap(),
+        Some(transfer.clone())
+    );
+    assert_eq!(stored_member(organizations, &ana.owner).await, ana.owner);
+    assert_eq!(sorted(stored_event_ids().await), sorted(before));
+
+    // One offered with the new password takes its place and is accepted.
+    let id = OwnershipTransferId::new(new_id());
+    let version = reset.credential_version();
+    let (again, _) =
+        OwnershipTransfer::offer(id, new_id(), &ana.owner, &luis.member, version, now()).unwrap();
+    let outcome = organizations
+        .save_ownership_offer(&again, Some(transfer.id()), &ana.owner, &luis.member, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Saved);
+    let (previous, new, _) = accepted(&again, &ana.owner, &luis.member);
+    let outcome = organizations
+        .save_ownership_handover(id, &previous, &new, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, TransferOutcome::Saved);
+}
+
+/// A one-time code never changes the password of an Owner (D22).
+pub async fn the_password_of_an_owner_is_not_reset<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let marta = joined_admin(organizations, &ana, "marta").await;
+    let before = stored_event_ids().await;
+
+    let (reset, event) = password_reset(&ana.account);
+    let outcome = accounts
+        .save_password_reset(&reset, &[event])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOutcome::Stale);
+    assert_eq!(
+        stored_password(accounts, ana.account.id()).await,
+        password_of(&ana.account)
+    );
+    assert_eq!(sorted(stored_event_ids().await), sorted(before.clone()));
+
+    let account = accounts.find_by_id(marta.account_id()).await.unwrap();
+    let (reset, event) = password_reset(&account.unwrap());
+    let outcome = accounts
+        .save_password_reset(&reset, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOutcome::Saved);
+    assert_eq!(
+        stored_password(accounts, marta.account_id()).await,
+        password_of(&reset)
+    );
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
+}
+
+/// Of accepting the ownership and setting the password of the same person
+/// with a code at the same time, exactly one is saved: nobody becomes an
+/// Owner with a password somebody else may have chosen.
+pub async fn accepting_while_the_password_is_reset_saves_exactly_one<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let mut owner = ana.owner.clone();
+    let mut replaced = None;
+    for round in 0..ROUNDS {
+        let luis = joined(organizations, &ana, &format!("luis{round}")).await;
+        let (transfer, _) = offering(&owner, &luis.member);
+        let outcome = organizations
+            .save_ownership_offer(&transfer, replaced, &owner, &luis.member, &[])
+            .await
+            .unwrap();
+        assert_eq!(outcome, TransferOutcome::Saved);
+        let (previous, new, _) = accepted(&transfer, &owner, &luis.member);
+        let (reset, _) = password_reset(&luis.account);
+        let accept = organizations.save_ownership_handover(transfer.id(), &previous, &new, &[]);
+        let set = accounts.save_password_reset(&reset, &[]);
+        // Each one starts first in half of the rounds.
+        let (accept, set) = if round % 2 == 0 {
+            futures::join!(accept, set)
+        } else {
+            let (set, accept) = futures::join!(set, accept);
+            (accept, set)
+        };
+        let stored = stored_password(accounts, luis.account.id()).await;
+        match (accept.unwrap(), set.unwrap()) {
+            (TransferOutcome::Saved, SaveOutcome::Stale) => {
+                assert_eq!(stored_member(organizations, &new).await, new);
+                assert_eq!(stored, password_of(&luis.account));
+                (owner, replaced) = (new, None);
+            }
+            (TransferOutcome::Stale, SaveOutcome::Saved) => {
+                assert_eq!(stored_member(organizations, &owner).await, owner);
+                assert_eq!(stored, password_of(&reset));
+                replaced = Some(transfer.id());
+            }
+            other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+        }
+    }
+}
+
+/// A transfer that is not between the members it is saved with, or a
+/// handover that does not leave an Admin and an Owner, is an error.
+pub async fn a_transfer_of_ownership_with_the_wrong_members_is_an_error<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await.member;
+    let marta = joined(organizations, &ana, "marta").await.member;
+    let (transfer, _) = offering(&ana.owner, &luis);
+    for (owner, recipient) in [(&ana.owner, &marta), (&marta, &luis)] {
+        let result = organizations
+            .save_ownership_offer(&transfer, None, owner, recipient, &[])
+            .await;
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    let transfer = save_offer(organizations, &ana.owner, &luis).await;
+    let (previous, new, _) = accepted(&transfer, &ana.owner, &luis);
+    let demoted = changed(&ana.owner, OrganizationRole::Member);
+    for (previous, new) in [(&demoted, &new), (&new, &previous), (&previous, &previous)] {
+        let result = organizations
+            .save_ownership_handover(transfer.id(), previous, new, &[])
+            .await;
+        assert!(result.is_err(), "{result:?}");
+    }
+    assert_eq!(stored_member(organizations, &ana.owner).await, ana.owner);
+}
+
+/// Checks that exactly one of two steps at the same time was saved.
+fn exactly_one_saved(outcomes: [TransferOutcome; 2], round: usize) -> usize {
+    match outcomes {
+        [TransferOutcome::Saved, TransferOutcome::Stale] => 0,
+        [TransferOutcome::Stale, TransferOutcome::Saved] => 1,
+        other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+    }
+}
+
+/// Of two offers at the same time one is saved, with its event only.
+pub async fn simultaneous_offers_of_ownership_save_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await.member;
+    let marta = joined(organizations, &ana, "marta").await.member;
+    for round in 0..ROUNDS {
+        let before = stored_event_ids().await;
+        let (to_luis, luis_event) = offering(&ana.owner, &luis);
+        let (to_marta, marta_event) = offering(&ana.owner, &marta);
+        let (first, second) = futures::join!(
+            organizations.save_ownership_offer(
+                &to_luis,
+                None,
+                &ana.owner,
+                &luis,
+                std::slice::from_ref(&luis_event)
+            ),
+            organizations.save_ownership_offer(
+                &to_marta,
+                None,
+                &ana.owner,
+                &marta,
+                std::slice::from_ref(&marta_event)
+            ),
+        );
+        let saved = exactly_one_saved([first.unwrap(), second.unwrap()], round);
+        let (transfer, event) = [(to_luis, luis_event), (to_marta, marta_event)][saved].clone();
+        let stored = organizations
+            .find_ownership_transfer(ana.organization.id())
+            .await
+            .unwrap();
+        assert_eq!(stored.as_ref(), Some(&transfer));
+        assert_eq!(
+            sorted(stored_event_ids().await),
+            sorted([before, vec![event.id()]].concat())
+        );
+        let outcome = organizations
+            .end_ownership_transfer(transfer.id(), &ana.owner, &[])
+            .await
+            .unwrap();
+        assert_eq!(outcome, TransferOutcome::Saved);
+    }
+}
+
+/// The recipient accepts while the Owner cancels: exactly one is saved, and
+/// there is always exactly one Owner.
+pub async fn accepting_and_cancelling_a_transfer_at_once_save_exactly_one<
+    O: OrganizationRepository,
+>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let mut recipient = joined(organizations, &ana, "luis").await.member;
+    let mut owner = ana.owner.clone();
+    for round in 0..ROUNDS {
+        let transfer = save_offer(organizations, &owner, &recipient).await;
+        let before = stored_event_ids().await;
+        let (previous, new, handed) = accepted(&transfer, &owner, &recipient);
+        let cancelled = transfer.cancel(new_id(), owner.account_id(), later());
+        let (accept, cancel) = futures::join!(
+            organizations.save_ownership_handover(
+                transfer.id(),
+                &previous,
+                &new,
+                std::slice::from_ref(&handed)
+            ),
+            organizations.end_ownership_transfer(
+                transfer.id(),
+                &owner,
+                std::slice::from_ref(&cancelled)
+            ),
+        );
+        let saved = exactly_one_saved([accept.unwrap(), cancel.unwrap()], round);
+        let event = [&handed, &cancelled][saved].id();
+        if saved == 0 {
+            (owner, recipient) = (new, previous);
+        }
+        assert_eq!(stored_member(organizations, &owner).await, owner);
+        assert_eq!(stored_member(organizations, &recipient).await, recipient);
+        assert_eq!(
+            sorted(stored_event_ids().await),
+            sorted([before, vec![event]].concat())
+        );
+    }
+}
+
+/// The recipient accepts while an Admin expels them: exactly one is saved,
+/// so an expelled member is never the Owner.
+pub async fn accepting_while_being_expelled_saves_exactly_one<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let marta = joined_admin(organizations, &ana, "marta").await;
+    let mut owner = ana.owner.clone();
+    let mut replaced = None;
+    for round in 0..ROUNDS {
+        let luis = joined(organizations, &ana, &format!("luis{round}"))
+            .await
+            .member;
+        let (transfer, offered) = offering(&owner, &luis);
+        let outcome = organizations
+            .save_ownership_offer(&transfer, replaced, &owner, &luis, &[offered])
+            .await
+            .unwrap();
+        assert_eq!(outcome, TransferOutcome::Saved);
+        let before = stored_event_ids().await;
+        let (previous, new, handed) = accepted(&transfer, &owner, &luis);
+        let (expelled, expulsion) = expelled_by(&luis, marta.account_id());
+        let (accept, expel) = futures::join!(
+            organizations.save_ownership_handover(
+                transfer.id(),
+                &previous,
+                &new,
+                std::slice::from_ref(&handed)
+            ),
+            organizations.save_member(&expelled, Some(&marta), std::slice::from_ref(&expulsion)),
+        );
+        let event = match (accept.unwrap(), expel.unwrap()) {
+            (TransferOutcome::Saved, SaveMemberOutcome::Stale) => {
+                assert_eq!(stored_member(organizations, &new).await, new);
+                assert_eq!(stored_member(organizations, &previous).await, previous);
+                (owner, replaced) = (new, None);
+                handed.id()
+            }
+            (TransferOutcome::Stale, SaveMemberOutcome::Saved) => {
+                assert_eq!(stored_member(organizations, &expelled).await, expelled);
+                assert_eq!(stored_member(organizations, &owner).await, owner);
+                // It does not count any more, but it is still stored.
+                replaced = Some(transfer.id());
+                expulsion.id()
+            }
+            other => panic!("round {round}: expected one saved and one stale, got {other:?}"),
+        };
+        assert_eq!(
+            sorted(stored_event_ids().await),
+            sorted([before, vec![event]].concat())
+        );
     }
 }

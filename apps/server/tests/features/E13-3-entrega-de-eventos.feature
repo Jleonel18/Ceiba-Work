@@ -225,3 +225,32 @@ Característica: Entregar los eventos de un módulo a otro sin perderlos
     Y se entregan los eventos pendientes
     Entonces "luis" no es miembro del proyecto "APP"
     Y la copia de projects dice que "luis" no puede trabajar en "Acme"
+
+  # --- Transferir la propiedad tampoco cambia quién puede trabajar (E18-5, D102) ---
+
+  @E18-5
+  Escenario: Transferir la propiedad no toca los proyectos ni sus papeles
+    Cuando "ana" transfiere la propiedad de "Acme" a "luis", que la acepta
+    Entonces no queda ningún evento pendiente para "projects.organization-standing"
+    Cuando se entregan los eventos pendientes
+    Entonces "marta" es admin del proyecto "APP"
+    Y "luis" sigue siendo miembro del proyecto "APP", no admin
+
+  @E18-5
+  Escenario: Un proyecto que se queda sin admin pasa al nuevo owner
+    Cuando "ana" transfiere la propiedad de "Acme" a "luis", que la acepta
+    Y "luis" expulsa a "marta" de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces "luis" es admin del proyecto "APP"
+
+  @E18-5
+  Escenario: Quien era el único admin y vuelve como owner sigue administrando el proyecto
+    # Expulsada y readmitida antes de que se entreguen los eventos, su
+    # membresía antigua ya no vale, y ahora es quien hereda el proyecto.
+    Dado que "ana" expulsó a "marta" de "Acme"
+    Cuando "ana" readmite a "marta" en "Acme"
+    Y "ana" transfiere la propiedad de "Acme" a "marta", que la acepta
+    Y se entregan los eventos pendientes
+    Entonces no queda ningún evento pendiente para "projects.organization-standing"
+    Y "marta" es admin del proyecto "APP"
+    Y el proyecto "APP" tiene 2 miembros

@@ -3,11 +3,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::in_memory::{State, Taken, yield_now};
 use crate::application::ports::{
     FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
-    SaveOrganizationOutcome, StorageError,
+    SaveOrganizationOutcome, StorageError, TransferOutcome,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
-    OrganizationRole, TeamCode,
+    OrganizationRole, OwnershipTransfer, OwnershipTransferId, TeamCode,
 };
 
 /// Keeps organizations and their members in memory instead of a database,
@@ -63,6 +63,60 @@ fn check_belongs(
         });
     }
     Ok(())
+}
+
+/// Whether the transfer is stored for the organization of `member`.
+fn has_transfer(state: &State, transfer: OwnershipTransferId, member: &OrganizationMember) -> bool {
+    state
+        .transfers
+        .iter()
+        .any(|t| t.id() == transfer && t.organization_id() == member.organization_id())
+}
+
+/// Whether the account of the recipient still has the credential version it
+/// was offered the ownership with.
+fn same_credentials(state: &State, transfer: &OwnershipTransfer) -> bool {
+    state.accounts.iter().any(|account| {
+        account.id() == transfer.recipient()
+            && account.credential_version() == transfer.recipient_credentials()
+    })
+}
+
+/// An offer is saved with the two memberships it is between: anything else
+/// is a mistake of the caller.
+fn check_offer_is_between(
+    transfer: &OwnershipTransfer,
+    owner: &OrganizationMember,
+    recipient: &OrganizationMember,
+) -> Result<(), StorageError> {
+    let between = owner.organization_id() == transfer.organization_id()
+        && recipient.organization_id() == transfer.organization_id()
+        && owner.account_id() == transfer.offered_by()
+        && recipient.account_id() == transfer.recipient();
+    if between {
+        return Ok(());
+    }
+    Err(StorageError {
+        message: "the transfer is not between these members".to_owned(),
+    })
+}
+
+/// A handover leaves an Admin and an Owner of one organization: anything
+/// else is a mistake of the caller.
+fn check_handover(
+    previous_owner: &OrganizationMember,
+    new_owner: &OrganizationMember,
+) -> Result<(), StorageError> {
+    let valid = previous_owner.organization_id() == new_owner.organization_id()
+        && previous_owner.account_id() != new_owner.account_id()
+        && previous_owner.role() == OrganizationRole::Admin
+        && new_owner.role() == OrganizationRole::Owner;
+    if valid {
+        return Ok(());
+    }
+    Err(StorageError {
+        message: "a handover leaves an admin and an owner of one organization".to_owned(),
+    })
 }
 
 /// As the keys of a database would: an identifier is stored once.
@@ -292,5 +346,108 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         state.members.retain(|m| !same(m));
         state.members.push(member.clone());
         Ok(SaveMemberOutcome::Saved)
+    }
+
+    async fn find_ownership_transfer(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<Option<OwnershipTransfer>, StorageError> {
+        let state = self.state();
+        Ok(state
+            .transfers
+            .iter()
+            .find(|t| t.organization_id() == organization_id)
+            .cloned())
+    }
+
+    async fn save_ownership_offer(
+        &self,
+        transfer: &OwnershipTransfer,
+        replaced: Option<OwnershipTransferId>,
+        owner: &OrganizationMember,
+        recipient: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        check_offer_is_between(transfer, owner, recipient)?;
+        yield_now().await;
+        // Check and save under the same lock, with no await in between.
+        let mut state = self.state();
+        if !state.actor_unchanged(owner)
+            || !state.actor_unchanged(recipient)
+            || !same_credentials(&state, transfer)
+        {
+            return Ok(TransferOutcome::Stale);
+        }
+        let another = state
+            .transfers
+            .iter()
+            .any(|t| t.organization_id() == transfer.organization_id() && Some(t.id()) != replaced);
+        if another {
+            return Ok(TransferOutcome::Stale);
+        }
+        state.append(events)?;
+        state
+            .transfers
+            .retain(|t| t.organization_id() != transfer.organization_id());
+        state.transfers.push(transfer.clone());
+        Ok(TransferOutcome::Saved)
+    }
+
+    async fn end_ownership_transfer(
+        &self,
+        transfer: OwnershipTransferId,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        yield_now().await;
+        let mut state = self.state();
+        if !state.actor_unchanged(actor) || !has_transfer(&state, transfer, actor) {
+            return Ok(TransferOutcome::Stale);
+        }
+        state.append(events)?;
+        state.transfers.retain(|t| t.id() != transfer);
+        Ok(TransferOutcome::Saved)
+    }
+
+    async fn save_ownership_handover(
+        &self,
+        transfer: OwnershipTransferId,
+        previous_owner: &OrganizationMember,
+        new_owner: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> Result<TransferOutcome, StorageError> {
+        check_handover(previous_owner, new_owner)?;
+        yield_now().await;
+        let mut state = self.state();
+        let same = |a: &OrganizationMember, b: &OrganizationMember| {
+            a.organization_id() == b.organization_id() && a.account_id() == b.account_id()
+        };
+        let one_behind = |member: &OrganizationMember| {
+            state.members.iter().find(|stored| {
+                same(stored, member) && stored.revision().checked_add(1) == Some(member.revision())
+            })
+        };
+        let from_the_owner = one_behind(previous_owner)
+            .is_some_and(|stored| stored.role() == OrganizationRole::Owner);
+        let accepted = one_behind(new_owner).is_some_and(|stored| state.actor_unchanged(stored));
+        let still_theirs = state
+            .transfers
+            .iter()
+            .any(|t| t.id() == transfer && same_credentials(&state, t));
+        if !from_the_owner
+            || !accepted
+            || !still_theirs
+            || !has_transfer(&state, transfer, new_owner)
+        {
+            return Ok(TransferOutcome::Stale);
+        }
+        state.append(events)?;
+        state.transfers.retain(|t| t.id() != transfer);
+        state
+            .members
+            .retain(|m| !same(m, previous_owner) && !same(m, new_owner));
+        state.members.push(previous_owner.clone());
+        state.members.push(new_owner.clone());
+        Ok(TransferOutcome::Saved)
     }
 }

@@ -153,7 +153,7 @@ async function checkNotManaging(page, tag, who, others) {
     await more(owner, first).focus();
     await owner.keyboard.press('Enter');
     await owner.waitForSelector('.menu.row [role=menuitem]:focus');
-    check(same(await items(owner), ['Código de un solo uso', 'Nombrar admin', 'Expulsar de Taller Norte']),
+    check(same(await items(owner), ['Código de un solo uso', 'Nombrar admin', 'Transferir la propiedad', 'Expulsar de Taller Norte']),
       `${tag}: the menu of a member offers to appoint them (${await items(owner)})`);
     await owner.screenshot({ path: `${OUT}/${tag}-admins-menu.png` });
     await owner.keyboard.press('Escape');
@@ -172,7 +172,9 @@ async function checkNotManaging(page, tag, who, others) {
     await choose(owner, first, 'Nombrar admin');
     await confirm(owner);
     await says(owner, `${first} ya es admin.`);
-    check((await row(owner, first).innerText()).includes('Admin'), `${tag}: ${first} is listed as admin`);
+    // The notice comes first; the list, once it is loaded again.
+    const listed = await row(owner, first).filter({ hasText: 'Admin' }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+    check(listed, `${tag}: ${first} is listed as admin`);
     await owner.screenshot({ path: `${OUT}/${tag}-admins-appointed.png`, fullPage: true });
 
     // The new admin sees the team code and appoints the second one.

@@ -11,11 +11,11 @@ use ceiba_ui::gateway::{
     GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
     IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
     NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
-    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole, PluginChoice,
-    PluginInfo, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
-    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullState, SavedFilter,
-    SavedPlugins, SearchResult, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint,
-    SprintEdit, SprintState, Version, VersionDraft, VersionState,
+    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationRole, OwnershipTransfer,
+    OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub, ProjectId,
+    ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate,
+    PullState, SavedFilter, SavedPlugins, SearchResult, ServerInfo, SessionId, SessionInfo,
+    SessionStatus, Sprint, SprintEdit, SprintState, Version, VersionDraft, VersionState,
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, BoardMode, Burndown, Reports};
 use ceiba_ui::gateway::{
@@ -65,6 +65,9 @@ pub enum Call {
     IssueResetCode,
     Expel,
     ChangeOrganizationRole,
+    OwnershipTransfer,
+    OfferOwnership,
+    AcceptOwnership,
     Readmit,
     ListProjects,
     OpenProject,
@@ -336,6 +339,11 @@ pub struct FakeServer {
     /// Calls the server carries out but whose answer never reaches the
     /// browser: it sees them fail as unreachable.
     pub lost: RefCell<Vec<Call>>,
+    /// The pending transfer of each organization (E18-5): who offers it and
+    /// to whom.
+    pub transfers: RefCell<BTreeMap<String, OwnershipTransfer>>,
+    /// How many were offered: each one has its own identifier.
+    pub offers: Cell<u32>,
     /// The language the last request to create a project carried (D37).
     pub created_in: RefCell<Option<Language>>,
     /// The template of the last project created (E2-7).
@@ -723,6 +731,42 @@ impl FakeServer {
         }
         let _ = username;
         Ok(name)
+    }
+
+    /// Takes the pending transfer to the person of the session, or says
+    /// there is none for them.
+    fn answered(
+        &self,
+        organization: &OrganizationId,
+        id: &OwnershipTransferId,
+    ) -> Result<OwnershipTransfer, GatewayError> {
+        let (username, name, _) = self.acting(organization)?;
+        let mut transfers = self.transfers.borrow_mut();
+        match transfers.get(&name) {
+            Some(pending) if pending.recipient == username && pending.id == *id => {}
+            _ => return Err(Self::code("ownership_transfer_not_found")),
+        }
+        transfers
+            .remove(&name)
+            .ok_or_else(|| Self::code("ownership_transfer_not_found"))
+    }
+
+    /// Stores a new transfer, in the place of any other.
+    pub fn offer(&self, organization: String, offered_by: String, recipient: String) {
+        self.offers.set(self.offers.get() + 1);
+        let transfer = OwnershipTransfer {
+            id: OwnershipTransferId(format!("transfer-{}", self.offers.get())),
+            offered_by,
+            recipient,
+            expires_at: "2027-01-06T10:00:00Z".to_owned(),
+        };
+        self.transfers.borrow_mut().insert(organization, transfer);
+    }
+
+    /// The recipient of the pending transfer becomes the owner.
+    pub fn hand_over(&self, offered_by: &str, recipient: &str) {
+        self.with_account(offered_by, |account| account.role = OrganizationRole::Admin);
+        self.with_account(recipient, |account| account.role = OrganizationRole::Owner);
     }
 
     fn opened(project: &FakeProject, role: ProjectRole, template: bool) -> OpenedProject {
@@ -1337,6 +1381,9 @@ impl Gateway for FakeServer {
         self.with_account(username, |account| {
             account.organizations.insert(name.clone(), true)
         });
+        self.transfers
+            .borrow_mut()
+            .retain(|_, transfer| transfer.recipient != username);
         // Out of every project of the organization too (D25). No admin
         // removed them from a project, so they are not marked `removed`:
         // readmitted, the project code lets them in again (D33).
@@ -1392,6 +1439,73 @@ impl Gateway for FakeServer {
         }
         self.with_account(username, |account| account.role = role);
         self.answer(Call::ChangeOrganizationRole)
+    }
+
+    async fn ownership_transfer(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<OwnershipTransfer>, GatewayError> {
+        self.enter(Call::OwnershipTransfer)?;
+        let (username, name, _) = self.acting(organization)?;
+        Ok(self
+            .transfers
+            .borrow()
+            .get(&name)
+            .filter(|transfer| [&transfer.offered_by, &transfer.recipient].contains(&&username))
+            .cloned())
+    }
+
+    async fn offer_ownership(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::OfferOwnership)?;
+        let (me, name, role) = self.acting(organization)?;
+        if role != OrganizationRole::Owner {
+            return Err(Self::code("not_allowed"));
+        }
+        if self.transfers.borrow().contains_key(&name) {
+            return Err(Self::code("ownership_transfer_pending"));
+        }
+        self.offer(name, me, username.to_owned());
+        self.answer(Call::OfferOwnership)
+    }
+
+    async fn cancel_ownership_transfer(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError> {
+        let (_, name, role) = self.acting(organization)?;
+        if role != OrganizationRole::Owner {
+            return Err(Self::code("not_allowed"));
+        }
+        let mut transfers = self.transfers.borrow_mut();
+        if transfers.get(&name).is_none_or(|one| one.id != *transfer) {
+            return Err(Self::code("ownership_transfer_not_found"));
+        }
+        transfers.remove(&name);
+        Ok(())
+    }
+
+    async fn accept_ownership(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError> {
+        self.enter(Call::AcceptOwnership)?;
+        let transfer = self.answered(organization, transfer)?;
+        self.hand_over(&transfer.offered_by, &transfer.recipient);
+        self.answer(Call::AcceptOwnership)
+    }
+
+    async fn reject_ownership(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError> {
+        self.answered(organization, transfer).map(|_| ())
     }
 
     async fn list_projects(
@@ -3787,6 +3901,7 @@ pub fn refusal(code: impl Into<String>) -> GatewayError {
         "changed_meanwhile"
         | "already_expelled"
         | "member_expelled"
+        | "ownership_transfer_pending"
         | "owner_deactivated"
         | "not_expelled"
         | "last_project_admin"

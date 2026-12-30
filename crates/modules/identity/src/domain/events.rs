@@ -4,6 +4,7 @@ use super::access_token::{AccessLevel, AccessTokenId};
 use super::account::{AccountId, Username};
 use super::known_device::KnownDeviceId;
 use super::organization::{OrganizationId, OrganizationName, OrganizationRole};
+use super::ownership_transfer::OwnershipTransferId;
 use super::password_reset::PasswordResetId;
 use super::session::SessionId;
 
@@ -69,6 +70,48 @@ pub enum IdentityEvent {
         /// The role the member has from then on.
         role: OrganizationRole,
         changed_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// The Owner offered the ownership to another member (E18-5). Nothing
+    /// changes until they accept.
+    OwnershipTransferOffered {
+        event_id: Id,
+        transfer_id: OwnershipTransferId,
+        organization_id: OrganizationId,
+        /// Whom it was offered to.
+        account_id: AccountId,
+        offered_by: AccountId,
+        expires_at: Timestamp,
+        occurred_at: Timestamp,
+    },
+    /// The Owner took back the offer before it was answered (E18-5).
+    OwnershipTransferCancelled {
+        event_id: Id,
+        transfer_id: OwnershipTransferId,
+        organization_id: OrganizationId,
+        /// Whom it had been offered to.
+        account_id: AccountId,
+        cancelled_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// Whom the ownership was offered to rejected it (E18-5).
+    OwnershipTransferRejected {
+        event_id: Id,
+        transfer_id: OwnershipTransferId,
+        organization_id: OrganizationId,
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// Whom the ownership was offered to accepted it: they are the Owner and
+    /// the previous one is an Admin (E18-5). It says both changes of role, so
+    /// no `OrganizationRoleChanged` goes with it.
+    OwnershipTransferred {
+        event_id: Id,
+        transfer_id: OwnershipTransferId,
+        organization_id: OrganizationId,
+        /// The new Owner.
+        account_id: AccountId,
+        previous_owner: AccountId,
         occurred_at: Timestamp,
     },
     /// Carries neither the password nor its hash: an event is kept forever
@@ -172,6 +215,10 @@ impl IdentityEvent {
             Self::MemberExpelled { .. } => "MemberExpelled",
             Self::MemberReadmitted { .. } => "MemberReadmitted",
             Self::OrganizationRoleChanged { .. } => "OrganizationRoleChanged",
+            Self::OwnershipTransferOffered { .. } => "OwnershipTransferOffered",
+            Self::OwnershipTransferCancelled { .. } => "OwnershipTransferCancelled",
+            Self::OwnershipTransferRejected { .. } => "OwnershipTransferRejected",
+            Self::OwnershipTransferred { .. } => "OwnershipTransferred",
             Self::PasswordChanged { .. } => "PasswordChanged",
             Self::PasswordResetIssued { .. } => "PasswordResetIssued",
             Self::PasswordResetCompleted { .. } => "PasswordResetCompleted",
@@ -195,6 +242,10 @@ impl IdentityEvent {
             | Self::MemberExpelled { event_id, .. }
             | Self::MemberReadmitted { event_id, .. }
             | Self::OrganizationRoleChanged { event_id, .. }
+            | Self::OwnershipTransferOffered { event_id, .. }
+            | Self::OwnershipTransferCancelled { event_id, .. }
+            | Self::OwnershipTransferRejected { event_id, .. }
+            | Self::OwnershipTransferred { event_id, .. }
             | Self::PasswordChanged { event_id, .. }
             | Self::PasswordResetIssued { event_id, .. }
             | Self::PasswordResetCompleted { event_id, .. }
@@ -218,6 +269,10 @@ impl IdentityEvent {
             | Self::MemberExpelled { account_id, .. }
             | Self::MemberReadmitted { account_id, .. }
             | Self::OrganizationRoleChanged { account_id, .. }
+            | Self::OwnershipTransferOffered { account_id, .. }
+            | Self::OwnershipTransferCancelled { account_id, .. }
+            | Self::OwnershipTransferRejected { account_id, .. }
+            | Self::OwnershipTransferred { account_id, .. }
             | Self::PasswordChanged { account_id, .. }
             | Self::PasswordResetIssued { account_id, .. }
             | Self::PasswordResetCompleted { account_id, .. }
@@ -240,6 +295,10 @@ impl IdentityEvent {
             | Self::MemberExpelled { occurred_at, .. }
             | Self::MemberReadmitted { occurred_at, .. }
             | Self::OrganizationRoleChanged { occurred_at, .. }
+            | Self::OwnershipTransferOffered { occurred_at, .. }
+            | Self::OwnershipTransferCancelled { occurred_at, .. }
+            | Self::OwnershipTransferRejected { occurred_at, .. }
+            | Self::OwnershipTransferred { occurred_at, .. }
             | Self::PasswordChanged { occurred_at, .. }
             | Self::PasswordResetIssued { occurred_at, .. }
             | Self::PasswordResetCompleted { occurred_at, .. }
@@ -272,6 +331,18 @@ impl IdentityEvent {
                 organization_id, ..
             }
             | Self::OrganizationRoleChanged {
+                organization_id, ..
+            }
+            | Self::OwnershipTransferOffered {
+                organization_id, ..
+            }
+            | Self::OwnershipTransferCancelled {
+                organization_id, ..
+            }
+            | Self::OwnershipTransferRejected {
+                organization_id, ..
+            }
+            | Self::OwnershipTransferred {
                 organization_id, ..
             }
             | Self::PasswordResetIssued {

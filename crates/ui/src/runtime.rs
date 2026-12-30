@@ -145,6 +145,27 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
                     .await,
             )
         }
+        Command::LoadOwnershipTransfer(ticket, organization) => {
+            Msg::OwnershipTransferLoaded(ticket, gateway.ownership_transfer(&organization).await)
+        }
+        Command::OfferOwnership(ticket, organization, username) => Msg::OwnershipAnswered(
+            ticket,
+            gateway.offer_ownership(&organization, &username).await,
+        ),
+        Command::CancelOwnershipTransfer(ticket, organization, transfer) => Msg::OwnershipAnswered(
+            ticket,
+            gateway
+                .cancel_ownership_transfer(&organization, &transfer)
+                .await,
+        ),
+        Command::AcceptOwnership(ticket, organization, transfer) => Msg::OwnershipAnswered(
+            ticket,
+            gateway.accept_ownership(&organization, &transfer).await,
+        ),
+        Command::RejectOwnership(ticket, organization, transfer) => Msg::OwnershipAnswered(
+            ticket,
+            gateway.reject_ownership(&organization, &transfer).await,
+        ),
         Command::Copy(target, text) => {
             let copied = clipboard.copy(&text).await;
             Msg::Copied(target, text, copied)

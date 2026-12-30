@@ -24,6 +24,7 @@ mod mcp;
 mod metrics;
 mod mvp;
 mod notifications;
+mod ownership;
 mod plugins;
 mod reports;
 mod request_id;
@@ -129,6 +130,8 @@ pub struct HttpWorld {
     /// The answers to the requests a step sent at the same time, or one
     /// after another in a batch.
     pub simultaneous: Vec<Answer>,
+    /// The path of the transfer a window that was not refreshed still shows.
+    pub seen_transfer: Option<String>,
     /// Requests still waiting for their answer, held inside a password
     /// check.
     pub in_flight: Vec<tokio::task::JoinHandle<Answer>>,
@@ -197,6 +200,7 @@ impl HttpWorld {
             browsers: HashMap::new(),
             last: None,
             simultaneous: Vec::new(),
+            seen_transfer: None,
             in_flight: Vec::new(),
             organization: None,
             reset_code: None,

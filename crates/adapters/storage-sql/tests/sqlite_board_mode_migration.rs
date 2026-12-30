@@ -13,6 +13,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 
 const BEFORE_MODE: i64 = 51;
 const BOARD_MODE: i64 = 52;
+const OWNERSHIP_TRANSFER: i64 = 53;
 const AT: &str = "2026-12-29T10:00:00.000Z";
 
 fn new_id() -> Id {
@@ -108,6 +109,9 @@ async fn the_workflows_survive_the_new_board_mode_and_its_undo() {
     assert!(orphan.is_err());
     admitting.close().await;
 
+    SqliteStorage::undo_migration(&path, OWNERSHIP_TRANSFER)
+        .await
+        .unwrap();
     SqliteStorage::undo_migration(&path, BOARD_MODE)
         .await
         .unwrap();

@@ -82,6 +82,12 @@ pub enum OrganizationAction {
     ExpelMembers,
     /// Appoint and remove admins (E18-4).
     ManageAdmins,
+    /// Offer the ownership to another member and cancel the offer (E18-5).
+    TransferOwnership,
+    /// See the transfer of ownership one takes part in, and accept or reject
+    /// the one offered to oneself (E18-5). Whether it was offered to the
+    /// actor is the use case's to check.
+    AnswerOwnershipTransfer,
     /// Replace the team code with a new one, so the previous one no longer
     /// admits anybody (E1-8).
     RegenerateTeamCode,
@@ -107,9 +113,9 @@ impl OrganizationRole {
     /// every role but the Owner until its row says otherwise.
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
-            ConfigureAi, CreateProjects, ExpelMembers, IssuePasswordReset, ManageAdmins,
-            ManagePlugins, RegenerateTeamCode, UseProjects, ViewMemberEmails, ViewMembers,
-            ViewTeamCode,
+            AnswerOwnershipTransfer, ConfigureAi, CreateProjects, ExpelMembers, IssuePasswordReset,
+            ManageAdmins, ManagePlugins, RegenerateTeamCode, UseProjects, ViewMemberEmails,
+            ViewMembers, ViewTeamCode,
         };
         match self {
             Self::Owner => true,
@@ -122,12 +128,16 @@ impl OrganizationRole {
                     | IssuePasswordReset
                     | ExpelMembers
                     | ManageAdmins
+                    | AnswerOwnershipTransfer
                     | CreateProjects
                     | UseProjects
                     | ManagePlugins
                     | ConfigureAi
             ),
-            Self::Member => matches!(action, ViewMembers | CreateProjects | UseProjects),
+            Self::Member => matches!(
+                action,
+                ViewMembers | AnswerOwnershipTransfer | CreateProjects | UseProjects
+            ),
         }
     }
 
@@ -514,6 +524,18 @@ impl OrganizationMember {
             changed_by,
             occurred_at: now,
         })
+    }
+
+    /// The Owner hands the ownership over to another member and becomes an
+    /// Admin (E18-5). Both change together or neither does. Only an accepted
+    /// [`OwnershipTransfer`](super::OwnershipTransfer) calls it, which has
+    /// checked who they are. Their admissions do not change: what was
+    /// granted to them elsewhere still counts (D25).
+    pub(super) fn hand_over_ownership(owner: &mut Self, recipient: &mut Self, now: Timestamp) {
+        owner.role = OrganizationRole::Admin;
+        owner.changed(now);
+        recipient.role = OrganizationRole::Owner;
+        recipient.changed(now);
     }
 
     /// The account of this member was deactivated or reactivated (E1-10).

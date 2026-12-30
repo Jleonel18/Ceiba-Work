@@ -1,5 +1,5 @@
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome, StorageError};
-use ceiba_identity::domain::{Account, AccountId, IdentityEvent, Username};
+use ceiba_identity::domain::{Account, AccountId, IdentityEvent, OrganizationRole, Username};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::OffsetDateTime;
@@ -8,6 +8,7 @@ use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::account_row::account_from_columns;
 use crate::error::storage_error;
 use crate::event_row::{EventRow, event_row};
+use crate::organization_row::role_to_text;
 
 type Query<'q> = sqlx::query::Query<'q, Postgres, PgArguments>;
 
@@ -111,6 +112,50 @@ pub(super) async fn insert_event_row(
     Ok(())
 }
 
+/// Saves the changes of a stored account with its events, as
+/// [`AccountRepository::save`], and commits. Returning before that rolls
+/// everything back.
+async fn update_account(
+    mut transaction: Transaction<'_, Postgres>,
+    account: &Account,
+    events: &[IdentityEvent],
+) -> Result<SaveOutcome, StorageError> {
+    // One statement, so check and save are atomic: only the stored
+    // account with the same password, or one version behind, is
+    // updated. An account that is not stored is never created here. The
+    // only other unique column it writes is the email.
+    let result = sqlx::query(
+        "UPDATE account
+         SET email = $2, password_hash = $3, credential_version = $4, active = $5,
+             updated_at = $6
+         WHERE id = $1::uuid
+           AND ((credential_version = $4 AND password_hash IS NOT DISTINCT FROM $3)
+                OR credential_version = $4 - 1)",
+    )
+    .bind(account.id().as_id().to_string())
+    .bind(account.email().map(|email| email.as_str()))
+    .bind(account.password_hash().map(|hash| hash.as_str()))
+    .bind(i64::from(account.credential_version()))
+    .bind(account.is_active())
+    .bind(timestamp_to_sql(account.updated_at()))
+    .execute(&mut *transaction)
+    .await;
+    match result {
+        // The account changed its password after this copy was read, or
+        // it is not stored: nothing was updated.
+        Ok(result) if result.rows_affected() == 0 => return Ok(SaveOutcome::Stale),
+        Ok(_) => {}
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            return Ok(SaveOutcome::EmailTaken);
+        }
+        Err(error) => return Err(storage_error(error)),
+    }
+
+    insert_events(&mut transaction, events).await?;
+    transaction.commit().await.map_err(storage_error)?;
+    Ok(SaveOutcome::Saved)
+}
+
 impl AccountRepository for PostgresAccountRepository {
     async fn find_by_id(&self, id: AccountId) -> Result<Option<Account>, StorageError> {
         let row = sqlx::query(
@@ -145,43 +190,36 @@ impl AccountRepository for PostgresAccountRepository {
         account: &Account,
         events: &[IdentityEvent],
     ) -> Result<SaveOutcome, StorageError> {
+        let transaction = self.pool.begin().await.map_err(storage_error)?;
+        update_account(transaction, account, events).await
+    }
+
+    async fn save_password_reset(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> Result<SaveOutcome, StorageError> {
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
-
-        // One statement, so check and save are atomic: only the stored
-        // account with the same password, or one version behind, is
-        // updated. An account that is not stored is never created here. The
-        // only other unique column it writes is the email.
-        let result = sqlx::query(
-            "UPDATE account
-             SET email = $2, password_hash = $3, credential_version = $4, active = $5,
-                 updated_at = $6
-             WHERE id = $1::uuid
-               AND ((credential_version = $4 AND password_hash IS NOT DISTINCT FROM $3)
-                    OR credential_version = $4 - 1)",
+        // The member rows of the account first and its account row after: the
+        // lock order of `actor_unchanged`. A handover of the ownership to
+        // this person (E18-5) locks the same member row, so it waits for this
+        // transaction, or this one waits for it and reads the new role.
+        let roles: Vec<String> = sqlx::query_scalar(
+            "SELECT role FROM organization_member
+             WHERE account_id = $1::uuid
+             ORDER BY organization_id
+             FOR SHARE",
         )
         .bind(account.id().as_id().to_string())
-        .bind(account.email().map(|email| email.as_str()))
-        .bind(account.password_hash().map(|hash| hash.as_str()))
-        .bind(i64::from(account.credential_version()))
-        .bind(account.is_active())
-        .bind(timestamp_to_sql(account.updated_at()))
-        .execute(&mut *transaction)
-        .await;
-        match result {
-            // The account changed its password after this copy was read, or
-            // it is not stored: nothing was updated.
-            Ok(result) if result.rows_affected() == 0 => return Ok(SaveOutcome::Stale),
-            Ok(_) => {}
-            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-                return Ok(SaveOutcome::EmailTaken);
-            }
-            Err(error) => return Err(storage_error(error)),
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        let owner = role_to_text(OrganizationRole::Owner);
+        if roles.iter().any(|role| role == owner) {
+            return Ok(SaveOutcome::Stale);
         }
-
-        insert_events(&mut transaction, events).await?;
-        transaction.commit().await.map_err(storage_error)?;
-        Ok(SaveOutcome::Saved)
+        update_account(transaction, account, events).await
     }
 
     async fn find_by_ids(&self, ids: &[AccountId]) -> Result<Vec<Account>, StorageError> {
