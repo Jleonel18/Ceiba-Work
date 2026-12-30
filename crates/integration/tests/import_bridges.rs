@@ -109,6 +109,14 @@ impl OrganizationAccess for Works {
         Ok(true)
     }
 
+    async fn may_administer_projects(
+        &self,
+        _actor: ProjectsAccountId,
+        _organization: OrganizationId,
+    ) -> Result<bool, StorageError> {
+        Ok(false)
+    }
+
     async fn standing(
         &self,
         account: ProjectsAccountId,

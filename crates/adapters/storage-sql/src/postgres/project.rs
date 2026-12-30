@@ -378,20 +378,47 @@ impl ProjectRepository for PostgresProjectRepository {
         .await
         .map_err(project_storage_error)?;
         rows.iter()
-            .map(|row| {
-                let membership = membership_from_columns(
-                    &text(row, "project_id")?,
-                    &text(row, "account_id")?,
-                    &text(row, "role")?,
-                    integer(row, "membership_admission")?,
-                    integer(row, "membership_revision")?,
-                    instant(row, "membership_created_at")?,
-                    instant(row, "membership_updated_at")?,
-                )?;
-                Ok((project_from_row(row)?, membership))
-            })
+            .map(|row| Ok((project_from_row(row)?, joined_membership(row)?)))
             .collect()
     }
+
+    async fn find_projects_of_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Vec<(Project, Vec<Membership>)>, StorageError> {
+        // One statement, so a project never comes without the members it had;
+        // the outer join keeps the ones that have none.
+        let rows = sqlx::query(
+            "SELECT project.id::text AS id, project.organization_id::text AS organization_id, project.key, project.name, project.description, project.template, project.parallel_sprints, project.delete_with_subtasks, project.release_with_open_issues, project.code, project.revision, project.members_revision, project.created_at, project.updated_at, membership.project_id::text AS project_id, membership.account_id::text AS account_id, membership.role, membership.admission AS membership_admission, membership.revision AS membership_revision, membership.created_at AS membership_created_at, membership.updated_at AS membership_updated_at
+             FROM project
+             LEFT JOIN membership ON membership.project_id = project.id
+             WHERE project.organization_id = $1::uuid
+             ORDER BY project.id",
+        )
+        .bind(organization.as_id().to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(project_storage_error)?;
+        let mut found: Vec<(Project, Vec<Membership>)> = Vec::new();
+        for row in &rows {
+            let project = project_from_row(row)?;
+            if found
+                .last()
+                .is_none_or(|(last, _)| last.id() != project.id())
+            {
+                found.push((project, Vec::new()));
+            }
+            let member: Option<String> =
+                row.try_get("account_id").map_err(project_storage_error)?;
+            if let Some((_, members)) = found.last_mut()
+                && member.is_some()
+            {
+                members.push(joined_membership(row)?);
+            }
+        }
+        Ok(found)
+    }
+
     async fn save_members(
         &self,
         project: &Project,
@@ -825,6 +852,19 @@ fn membership_from_row(row: &PgRow) -> Result<Membership, StorageError> {
         integer(row, "revision")?,
         instant(row, "created_at")?,
         instant(row, "updated_at")?,
+    )
+}
+
+/// The membership of a row that has it next to its project.
+fn joined_membership(row: &PgRow) -> Result<Membership, StorageError> {
+    membership_from_columns(
+        &text(row, "project_id")?,
+        &text(row, "account_id")?,
+        &text(row, "role")?,
+        integer(row, "membership_admission")?,
+        integer(row, "membership_revision")?,
+        instant(row, "membership_created_at")?,
+        instant(row, "membership_updated_at")?,
     )
 }
 

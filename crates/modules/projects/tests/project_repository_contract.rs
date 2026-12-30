@@ -104,6 +104,18 @@ fn the_projects_of_a_member_are_found_with_its_membership() {
 }
 
 #[test]
+fn the_projects_of_an_organization_are_found_with_their_members() {
+    let repository = InMemoryProjectRepository::default();
+    block_on(
+        contract::the_projects_of_an_organization_are_found_with_their_members(
+            &repository,
+            organization_with_member,
+            member_of,
+        ),
+    );
+}
+
+#[test]
 fn a_change_of_the_members_is_read_back() {
     let repository = InMemoryProjectRepository::default();
     block_on(contract::a_change_of_the_members_is_read_back(

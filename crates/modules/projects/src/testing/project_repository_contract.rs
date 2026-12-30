@@ -422,6 +422,56 @@ pub async fn the_projects_of_a_member_are_found_with_its_membership<R: ProjectRe
     assert_eq!(projects_of(repository, globex, luis).await, vec![]);
 }
 
+/// Every project of an organization is found with all its memberships
+/// (E3-4), those that no longer count too: the use case decides.
+pub async fn the_projects_of_an_organization_are_found_with_their_members<R: ProjectRepository>(
+    repository: &R,
+    organization_with_member: impl AsyncFn() -> (OrganizationId, AccountId),
+    another_member: impl AsyncFn(OrganizationId) -> AccountId,
+) {
+    let (acme, ana) = organization_with_member().await;
+    let (globex, pedro) = organization_with_member().await;
+    let luis = another_member(acme).await;
+    let web = creation(acme, ana, "WEB", "Web corporativa");
+    let api = creation(acme, luis, "API", "API pública");
+    let in_globex = creation(globex, pedro, "GLX", "Proyecto de Globex");
+    for created in [&web, &api, &in_globex] {
+        assert_eq!(save(repository, created).await, CreateProjectOutcome::Saved);
+    }
+    let member = standing(repository, acme, luis, true, 2, 2).await;
+    let (web_later, update) = adding(&web.project, &[web.admin.clone()], &member, Role::ReadOnly);
+    assert_eq!(
+        repository
+            .save_members(&web_later, &update.changes, &update.events, None)
+            .await
+            .unwrap(),
+        SaveMembersOutcome::Saved
+    );
+    // Luis is expelled: his memberships are still there.
+    let expelled =
+        OrganizationStanding::new(acme, luis, false, member.version() + 1, member.admission());
+    repository.save_standing(&expelled).await.unwrap();
+
+    let mut found = repository
+        .find_projects_of_organization(acme)
+        .await
+        .unwrap();
+    found.sort_by(|(one, _), (other, _)| one.key().as_str().cmp(other.key().as_str()));
+    for (_, members) in &mut found {
+        members.sort_by_key(Membership::account_id);
+    }
+    let mut web_members = vec![web.admin, update.changes[0].membership().clone()];
+    web_members.sort_by_key(Membership::account_id);
+    assert_eq!(
+        found,
+        vec![(api.project, vec![api.admin]), (web_later, web_members)]
+    );
+
+    let nowhere = OrganizationId::new(new_id());
+    let none = repository.find_projects_of_organization(nowhere).await;
+    assert_eq!(none.unwrap(), vec![]);
+}
+
 /// The stored events, sorted: the storage need not keep their order.
 async fn sorted(stored_event_ids: &impl AsyncFn() -> Vec<Id>) -> Vec<Id> {
     let mut ids = stored_event_ids().await;

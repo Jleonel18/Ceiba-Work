@@ -1264,6 +1264,20 @@ async fn project_the_projects_of_a_member_are_found_with_its_membership() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn project_the_projects_of_an_organization_are_found_with_their_members() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    project_contract::the_projects_of_an_organization_are_found_with_their_members(
+        &database.storage.projects(),
+        database.organization_with_member(),
+        database.member_of(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn project_a_change_of_the_members_is_read_back() {
     let Some(database) = TestDatabase::create().await else {
         return;

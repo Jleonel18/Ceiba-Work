@@ -12,6 +12,7 @@
 //! authorizes through one function (`authorization::authorize`), and the
 //! other modules ask the same through [`CheckProjectPermission`] (D26).
 
+mod administer_projects;
 mod authorization;
 mod check_project_permission;
 mod create_project;
@@ -27,6 +28,10 @@ mod project_code;
 mod project_rules;
 mod standing;
 
+pub use administer_projects::{
+    BecomeProjectAdmin, BecomeProjectAdminError, ListOrganizationProjects,
+    ListOrganizationProjectsError, OrganizationProject,
+};
 pub use check_project_permission::{CheckProjectPermission, ProjectPermission};
 pub use create_project::{CreateProject, CreateProjectCommand, CreateProjectError};
 pub use delete_project::{DeleteProject, DeleteProjectError};

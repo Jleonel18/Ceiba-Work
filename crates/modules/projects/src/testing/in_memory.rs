@@ -256,6 +256,28 @@ impl ProjectRepository for InMemoryProjectRepository {
             .collect())
     }
 
+    async fn find_projects_of_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Vec<(Project, Vec<Membership>)>, StorageError> {
+        yield_now().await;
+        let state = self.state();
+        Ok(state
+            .projects
+            .iter()
+            .filter(|project| project.organization_id() == organization)
+            .map(|project| {
+                let members = state
+                    .memberships
+                    .iter()
+                    .filter(|membership| membership.project_id() == project.id())
+                    .cloned()
+                    .collect();
+                (project.clone(), members)
+            })
+            .collect())
+    }
+
     async fn save_members(
         &self,
         project: &Project,

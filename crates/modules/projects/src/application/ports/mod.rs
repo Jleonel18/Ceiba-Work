@@ -195,6 +195,14 @@ pub trait ProjectRepository {
         account: AccountId,
     ) -> impl Future<Output = Result<Vec<(Project, Membership)>, StorageError>> + Send;
 
+    /// Every project of the organization, each with all its memberships,
+    /// whether they count or not, in no particular order (E3-4). A project
+    /// with no membership at all is there too, with none.
+    fn find_projects_of_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Vec<(Project, Vec<Membership>)>, StorageError>> + Send;
+
     /// Saves a change of the members of a project that is already stored
     /// (E3-1, E3-2, D25): the memberships to add, change or delete, the project's
     /// new members revision and update instant, and the events, in one
@@ -342,6 +350,15 @@ pub trait OrganizationAccess {
     /// Whether `actor` may create projects in `organization` (E2-1):
     /// `OrganizationAction::CreateProjects` in the identity module.
     fn may_create_projects(
+        &self,
+        actor: AccountId,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// Whether `actor` may see every project of `organization` and become an
+    /// admin of any of them (E3-4): `OrganizationAction::AdministerProjects`
+    /// in the identity module.
+    fn may_administer_projects(
         &self,
         actor: AccountId,
         organization: OrganizationId,

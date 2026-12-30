@@ -313,7 +313,7 @@ impl Project {
             let current = self
                 .membership_in(members, owner.account_id())
                 .filter(|_| owner.account_id() != account);
-            let succession = self.owner_takes_over(current, owner, revoked_by, next_event_id, now);
+            let succession = self.takes_over(current, owner, revoked_by, next_event_id, now);
             changes.extend(succession.changes);
             events.extend(succession.events);
         }
@@ -349,7 +349,7 @@ impl Project {
         }
         self.touch_members(now);
         let current = self.membership_in(members, owner.account_id());
-        Ok(Some(self.owner_takes_over(
+        Ok(Some(self.takes_over(
             current,
             owner,
             account,
@@ -358,35 +358,64 @@ impl Project {
         )))
     }
 
-    /// The Owner of the organization becomes an admin of the project, which
-    /// has none left who counts. `current` is the membership it has, if any.
-    fn owner_takes_over(
+    /// The account of `standing`, who administers the organization, becomes
+    /// an admin of the project (E3-4, D104): given the role if it is already
+    /// a member whose membership counts, otherwise added within its current
+    /// admission, replacing the one that no longer counts. Everyone else
+    /// keeps their role, and it does not matter whether an admin removed the
+    /// account before: that only closes the code of the project (D33). The
+    /// events carry the account itself as their actor. Whether it
+    /// administers the organization is checked by the use case.
+    pub fn become_admin(
+        &mut self,
+        members: &[Membership],
+        standing: &OrganizationStanding,
+        next_event_id: impl FnMut() -> Id,
+        now: Timestamp,
+    ) -> Result<MembersUpdate, MembersViolation> {
+        if !standing.may_work() {
+            return Err(MembersViolation::NotInOrganization);
+        }
+        let account = standing.account_id();
+        let current = self.membership_in(members, account);
+        if current.is_some_and(|current| {
+            current.role() == Role::Admin && current.is_valid_under(standing)
+        }) {
+            return Err(MembersViolation::SameRole);
+        }
+        self.touch_members(now);
+        Ok(self.takes_over(current, standing, account, next_event_id, now))
+    }
+
+    /// The account of `standing` becomes an admin of the project, because of
+    /// what `actor` did. `current` is the membership it has, if any.
+    fn takes_over(
         &self,
         current: Option<&Membership>,
-        owner: &OrganizationStanding,
+        standing: &OrganizationStanding,
         actor: AccountId,
         mut next_event_id: impl FnMut() -> Id,
         now: Timestamp,
     ) -> MembersUpdate {
-        let owner_account = owner.account_id();
+        let account = standing.account_id();
         let mut changes = Vec::new();
         let mut events = Vec::new();
         match current {
-            Some(current) if current.is_valid_under(owner) => {
+            Some(current) if current.is_valid_under(standing) => {
                 changes.push(MembershipChange::RoleChanged(
                     current.with_role(Role::Admin, now),
                 ));
                 events.push(ProjectEvent::MemberRoleChanged {
                     event_id: next_event_id(),
                     project_id: self.id(),
-                    account_id: owner_account,
+                    account_id: account,
                     role: Role::Admin,
                     changed_by: actor,
                     occurred_at: now,
                 });
             }
             stale => {
-                // A membership of the Owner that no longer counts is
+                // A membership that no longer counts is
                 // replaced, as adding someone readmitted does.
                 if let Some(stale) = stale {
                     changes.push(MembershipChange::Removed(stale.clone()));
@@ -394,15 +423,15 @@ impl Project {
                 }
                 changes.push(MembershipChange::Added(Membership::new(
                     self.id(),
-                    owner_account,
+                    account,
                     Role::Admin,
-                    owner.admission(),
+                    standing.admission(),
                     now,
                 )));
                 events.push(ProjectEvent::MemberAdded {
                     event_id: next_event_id(),
                     project_id: self.id(),
-                    account_id: owner_account,
+                    account_id: account,
                     role: Role::Admin,
                     added_by: actor,
                     occurred_at: now,
