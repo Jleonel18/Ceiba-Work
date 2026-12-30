@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod access_tokens;
+mod ownership;
 mod steps;
 mod support;
 
@@ -84,6 +85,13 @@ pub struct IdentityWorld {
     /// Results of two changes of role attempted at the same time.
     pub simultaneous_role_changes:
         Vec<Result<(), ceiba_identity::application::ChangeOrganizationRoleError>>,
+    /// Result of the last attempt to take a step of a transfer of ownership
+    /// (E18-5).
+    pub transfer: Option<Result<(), ownership::Refusal>>,
+    /// Results of two of those steps attempted at the same time.
+    pub simultaneous_transfers: Vec<Result<(), ownership::Refusal>>,
+    /// The transfer a window that was not refreshed still shows.
+    pub seen_transfer: Option<ceiba_identity::domain::OwnershipTransferId>,
     /// Results of two expulsions attempted at the same time.
     pub simultaneous_expulsions: Vec<Result<(), ceiba_identity::application::ExpelMemberError>>,
     /// Results of the password changes attempted at the same time.

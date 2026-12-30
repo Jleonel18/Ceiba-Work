@@ -349,3 +349,135 @@ fn stepping_down_while_being_expelled_saves_exactly_one() {
         ),
     );
 }
+
+#[test]
+fn an_offer_of_ownership_is_stored_with_its_event() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::an_offer_of_ownership_is_stored_with_its_event(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn an_offer_of_ownership_only_replaces_the_one_it_names() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_offer_of_ownership_only_replaces_the_one_it_names(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn an_offer_of_ownership_with_a_member_that_changed_is_refused() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::an_offer_of_ownership_with_a_member_that_changed_is_refused(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn a_transfer_of_ownership_ends_once() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_transfer_of_ownership_ends_once(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn a_handover_of_ownership_changes_both_members() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_handover_of_ownership_changes_both_members(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn a_handover_of_ownership_that_cannot_be_saved_changes_nothing() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_handover_of_ownership_that_cannot_be_saved_changes_nothing(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn a_password_change_ends_an_offer_of_ownership() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_password_change_ends_an_offer_of_ownership(
+        &accounts.organizations(),
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn the_password_of_an_owner_is_not_reset() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::the_password_of_an_owner_is_not_reset(
+        &accounts.organizations(),
+        &accounts,
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn accepting_while_the_password_is_reset_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::accepting_while_the_password_is_reset_saves_exactly_one(
+            &accounts.organizations(),
+            &accounts,
+        ),
+    );
+}
+
+#[test]
+fn a_transfer_of_ownership_with_the_wrong_members_is_an_error() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::a_transfer_of_ownership_with_the_wrong_members_is_an_error(
+            &accounts.organizations(),
+        ),
+    );
+}
+
+#[test]
+fn simultaneous_offers_of_ownership_save_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::simultaneous_offers_of_ownership_save_exactly_one(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn accepting_and_cancelling_a_transfer_at_once_save_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::accepting_and_cancelling_a_transfer_at_once_save_exactly_one(
+            &accounts.organizations(),
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn accepting_while_being_expelled_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::accepting_while_being_expelled_saves_exactly_one(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}

@@ -17,8 +17,8 @@ use ceiba_kernel::{IdGenerator, Timestamp};
 use crate::domain::{
     AccessToken, AccessTokenId, Account, AccountId, AttemptDecision, IdentityEvent, KnownDevice,
     KnownDeviceId, LoginAttempts, LoginThrottlePolicy, Organization, OrganizationId,
-    OrganizationMember, Password, PasswordHash, PasswordReset, Session, SessionId, SessionToken,
-    SessionTokenHash, TeamCode, Username,
+    OrganizationMember, OwnershipTransfer, OwnershipTransferId, Password, PasswordHash,
+    PasswordReset, Session, SessionId, SessionToken, SessionTokenHash, TeamCode, Username,
 };
 
 /// Failure of the storage behind a port (database down, disk full...).
@@ -73,6 +73,21 @@ pub trait AccountRepository {
     /// password changes of one account are saved at the same time, exactly
     /// one gets [`SaveOutcome::Saved`].
     fn save(
+        &self,
+        account: &Account,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
+
+    /// Saves a password set with a one-time code (E1-6), as [`Self::save`],
+    /// unless the account is the Owner of an organization, whose password
+    /// nobody else may reset (D22): then the answer is
+    /// [`SaveOutcome::Stale`] and nothing is saved.
+    ///
+    /// That check is part of the same atomic operation: of a reset and an
+    /// accepted transfer of the ownership to the same person at the same
+    /// time ([`OrganizationRepository::save_ownership_handover`]), exactly
+    /// one is saved.
+    fn save_password_reset(
         &self,
         account: &Account,
         events: &[IdentityEvent],
@@ -278,6 +293,75 @@ pub trait OrganizationRepository {
         actor: Option<&OrganizationMember>,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveMemberOutcome, StorageError>> + Send;
+
+    /// The transfer of ownership stored for the organization, if there is
+    /// one, whether or not it still counts (E18-5). An organization has one
+    /// at most.
+    fn find_ownership_transfer(
+        &self,
+        organization_id: OrganizationId,
+    ) -> impl Future<Output = Result<Option<OwnershipTransfer>, StorageError>> + Send;
+
+    /// Saves a new transfer of ownership, with its events, in one atomic
+    /// operation, in the place of the one with the identifier `replaced`, if
+    /// one is given.
+    ///
+    /// Nothing is stored, and the answer is [`TransferOutcome::Stale`], when
+    /// the organization has any other transfer, or when `owner` or
+    /// `recipient` are not the stored memberships any more: at the same
+    /// revision, not expelled and with their accounts active, as the actor
+    /// of [`Self::save_member`], and the recipient with the credential
+    /// version the transfer carries. Of two offers at the same time exactly one
+    /// gets [`TransferOutcome::Saved`]. A transfer that is not between these
+    /// two members is an error.
+    fn save_ownership_offer(
+        &self,
+        transfer: &OwnershipTransfer,
+        replaced: Option<OwnershipTransferId>,
+        owner: &OrganizationMember,
+        recipient: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<TransferOutcome, StorageError>> + Send;
+
+    /// Deletes a transfer that ends without a new Owner (cancelled or
+    /// rejected), with its events, in one atomic operation. It answers
+    /// [`TransferOutcome::Stale`], and stores nothing, when the transfer is
+    /// not stored any more or `actor`, who ends it, changed, as in
+    /// [`Self::save_member`].
+    fn end_ownership_transfer(
+        &self,
+        transfer: OwnershipTransferId,
+        actor: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<TransferOutcome, StorageError>> + Send;
+
+    /// Saves an accepted transfer: both members with their new roles, the
+    /// events, and the transfer deleted, all in one atomic operation. It is
+    /// the only way the Owner of an organization changes.
+    ///
+    /// It answers [`TransferOutcome::Stale`], and stores nothing, unless the
+    /// transfer is still stored, each stored member is exactly one revision
+    /// behind the given one, `previous_owner` is stored as the Owner, and
+    /// `new_owner`, who accepts, is stored not expelled and with an active
+    /// account that still has the credential version the stored transfer
+    /// carries. Members of different organizations, or with roles other than
+    /// Admin and Owner, are an error.
+    fn save_ownership_handover(
+        &self,
+        transfer: OwnershipTransferId,
+        previous_owner: &OrganizationMember,
+        new_owner: &OrganizationMember,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<TransferOutcome, StorageError>> + Send;
+}
+
+/// What happened when trying to save a step of a transfer of ownership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferOutcome {
+    Saved,
+    /// The transfer, or a member it depends on, changed after it was read,
+    /// so nothing was saved.
+    Stale,
 }
 
 /// Failure of a security adapter: the random source of the system failed,

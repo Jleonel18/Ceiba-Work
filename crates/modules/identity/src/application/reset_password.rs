@@ -335,11 +335,12 @@ where
         let event = account.reset_password(self.ids.generate(), new_hash, reset.id(), now);
         let outcome = self
             .accounts
-            .save(&account, std::slice::from_ref(&event))
+            .save_password_reset(&account, std::slice::from_ref(&event))
             .await?;
         match outcome {
             SaveOutcome::Saved => {}
-            // The password changed since the code was read: the code no
+            // The password changed since the code was read, or the person
+            // accepted the ownership of an organization (E18-5): the code no
             // longer works, and this use of it did not happen.
             SaveOutcome::Stale => return Err(CompletePasswordResetError::InvalidCode),
             // The email does not change here, so its own save cannot find
