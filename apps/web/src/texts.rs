@@ -242,6 +242,45 @@ pub struct GitHubTexts {
     pub too_many: Notice,
 }
 
+/// Transferring the ownership (E18-5, D102).
+#[derive(Debug)]
+pub struct OwnershipTexts {
+    /// The option of a row's menu, and the main button of its dialog.
+    pub transfer: &'static str,
+    /// Before the person.
+    pub offer_title: &'static str,
+    /// Around the person and then the organization.
+    pub offer_lead: (&'static str, &'static str, &'static str),
+    /// Around the person.
+    pub offered: Around,
+    /// Around when it expires.
+    pub offered_detail: Around,
+    /// Under a pending transfer that could not be loaded.
+    pub unseen_detail: &'static str,
+    /// What «Cancelar» says out loud on the pending transfer.
+    pub cancel_label: &'static str,
+    /// Around the person and then the organization.
+    pub received: (&'static str, &'static str, &'static str),
+    /// Around the person and then when it expires.
+    pub received_detail: (&'static str, &'static str, &'static str),
+    pub accept: &'static str,
+    pub reject: &'static str,
+    /// Before the organization.
+    pub accept_title: &'static str,
+    /// Around the organization and then the person.
+    pub accept_lead: (&'static str, &'static str, &'static str),
+    pub accept_button: &'static str,
+    /// Around the organization.
+    pub accepted: Around,
+    pub accepted_detail: &'static str,
+    pub rejected: Notice,
+    pub cancelled: Notice,
+    pub not_pending: Notice,
+    pub already_pending: Notice,
+    pub account_deactivated: &'static str,
+    pub member_expelled: &'static str,
+}
+
 /// The AI in a project (E14, D76).
 #[derive(Debug)]
 pub struct AiTexts {
@@ -618,6 +657,7 @@ pub struct Texts {
     pub member_expelled: (Around, &'static str),
     pub target_is_owner: (Around, &'static str),
     pub account_not_found: (Around, &'static str),
+    pub ownership: OwnershipTexts,
     /// Around the person and then the organization.
     pub readmitted: (&'static str, &'static str, &'static str),
     pub readmitted_detail: &'static str,
@@ -2393,6 +2433,54 @@ static SPANISH: Texts = Texts {
         "El papel del owner solo cambia al transferir la propiedad.",
     ),
     account_not_found: (("No encontramos a ", "."), "Volvimos a cargar la lista."),
+    ownership: OwnershipTexts {
+        transfer: "Transferir la propiedad",
+        offer_title: "Transferir la propiedad a ",
+        offer_lead: (
+            "Cuando acepte, ",
+            " será owner de ",
+            " y tú quedarás como admin. Podrá quitarte como admin o expulsarte, y solo esa persona podrá devolverte la propiedad. Tiene 7 días para aceptar; mientras tanto sigues siendo owner y puedes cancelar la transferencia.",
+        ),
+        offered: ("Ofreciste la propiedad a ", "."),
+        offered_detail: ("Sigues siendo owner hasta que la acepte. Vence: ", "."),
+        unseen_detail: "No se pudo cargar la transferencia. Reintenta para ver cuándo vence o cancelarla.",
+        cancel_label: "Cancelar la transferencia",
+        received: ("", " te ofrece la propiedad de ", "."),
+        received_detail: (
+            "Si la aceptas, serás owner y ",
+            " quedará como admin. Vence: ",
+            ".",
+        ),
+        accept: "Aceptar",
+        reject: "Rechazar",
+        accept_title: "Aceptar la propiedad de ",
+        accept_lead: (
+            "Serás owner de ",
+            " y ",
+            " quedará como admin. Solo dejarás de ser owner cuando transfieras la propiedad y otra persona la acepte.",
+        ),
+        accept_button: "Aceptar la propiedad",
+        accepted: ("Ahora eres owner de ", "."),
+        accepted_detail: "Quien te la ofreció quedó como admin.",
+        rejected: Notice {
+            title: "Rechazaste la propiedad.",
+            detail: "Nada cambió en la organización.",
+        },
+        cancelled: Notice {
+            title: "Cancelaste la transferencia.",
+            detail: "Sigues siendo owner.",
+        },
+        not_pending: Notice {
+            title: "Esta transferencia ya no está pendiente.",
+            detail: "Pudo aceptarse, rechazarse, cancelarse o vencer. En «Organización» puedes ver quién es owner ahora.",
+        },
+        already_pending: Notice {
+            title: "Ya hay una transferencia pendiente.",
+            detail: "Cancélala antes de ofrecer la propiedad a otra persona.",
+        },
+        account_deactivated: "No se puede ofrecer la propiedad a una cuenta desactivada.",
+        member_expelled: "Para ofrecerle la propiedad, primero hay que readmitir a esta persona.",
+    },
     readmitted: ("", " vuelve a ser miembro de ", "."),
     readmitted_detail: "Entra con su cuenta de siempre. Los admins de cada proyecto deciden si vuelve a sus proyectos.",
     reset_code_title: "Código de un solo uso para ",
@@ -4147,6 +4235,54 @@ static ENGLISH: Texts = Texts {
         "The owner's role only changes by transferring the ownership.",
     ),
     account_not_found: (("We couldn't find ", "."), "We reloaded the list."),
+    ownership: OwnershipTexts {
+        transfer: "Transfer ownership",
+        offer_title: "Transfer ownership to ",
+        offer_lead: (
+            "Once they accept, ",
+            " will be the owner of ",
+            " and you'll be an admin. They'll be able to remove you as admin or expel you, and only they can give the ownership back. They have 7 days to accept; until then you're still the owner and can cancel the transfer.",
+        ),
+        offered: ("You offered the ownership to ", "."),
+        offered_detail: ("You're still the owner until they accept. Expires: ", "."),
+        unseen_detail: "The transfer couldn't be loaded. Retry to see when it expires or to cancel it.",
+        cancel_label: "Cancel the transfer",
+        received: ("", " offers you the ownership of ", "."),
+        received_detail: (
+            "If you accept, you'll be the owner and ",
+            " will be an admin. Expires: ",
+            ".",
+        ),
+        accept: "Accept",
+        reject: "Reject",
+        accept_title: "Accept the ownership of ",
+        accept_lead: (
+            "You'll be the owner of ",
+            " and ",
+            " will be an admin. You'll only stop being the owner when you transfer the ownership and someone else accepts it.",
+        ),
+        accept_button: "Accept ownership",
+        accepted: ("You're now the owner of ", "."),
+        accepted_detail: "Whoever offered it to you is now an admin.",
+        rejected: Notice {
+            title: "You rejected the ownership.",
+            detail: "Nothing changed in the organization.",
+        },
+        cancelled: Notice {
+            title: "You cancelled the transfer.",
+            detail: "You're still the owner.",
+        },
+        not_pending: Notice {
+            title: "This transfer is no longer pending.",
+            detail: "It may have been accepted, rejected or cancelled, or it expired. «Organization» shows who the owner is now.",
+        },
+        already_pending: Notice {
+            title: "There's already a pending transfer.",
+            detail: "Cancel it before offering the ownership to someone else.",
+        },
+        account_deactivated: "The ownership can't be offered to a deactivated account.",
+        member_expelled: "Readmit them before offering them the ownership.",
+    },
     readmitted: ("", " is a member of ", " again."),
     readmitted_detail: "They sign in with their usual account. Each project's admins decide whether they rejoin their projects.",
     reset_code_title: "One-time code for ",

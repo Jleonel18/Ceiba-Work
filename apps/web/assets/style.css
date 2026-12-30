@@ -252,6 +252,20 @@ a {
   overflow-wrap: anywhere;
   user-select: all;
 }
+/* what can be done with a pending transfer of the ownership (E18-5) */
+.notice .notice-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.status.ownership {
+  display: grid;
+  gap: 12px;
+}
+.status.ownership:empty {
+  display: none;
+}
 .err {
   font-size: 13px;
   color: var(--signal);
@@ -4919,5 +4933,8 @@ dialog.issue-panel .dlg-body {
     width: 44px;
     height: 44px;
     margin: -8px -10px 0 0;
+  }
+  .notice-acts .btn.small {
+    min-height: 44px;
   }
 }

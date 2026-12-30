@@ -28,6 +28,7 @@ mod issues;
 mod list;
 mod local;
 mod notifications;
+mod ownership;
 mod plugins;
 mod project_plugins;
 mod release_notes;
@@ -224,6 +225,10 @@ impl UiWorld {
                     | Command::JoinProject(..)
                     | Command::LogOut(..)
                     | Command::ChangeOrganizationRole(..)
+                    | Command::OfferOwnership(..)
+                    | Command::CancelOwnershipTransfer(..)
+                    | Command::AcceptOwnership(..)
+                    | Command::RejectOwnership(..)
                     | Command::CloseSession(..)
                     | Command::ChangePassword { .. }
                     | Command::SaveEmails { .. }

@@ -595,6 +595,24 @@ pub struct OrganizationMember {
     pub email: Option<String>,
 }
 
+/// Identifier of a transfer of the ownership, as the API gives it. Opaque
+/// here.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OwnershipTransferId(pub String);
+
+/// The pending transfer of the ownership (E18-5), as its owner and its
+/// recipient see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnershipTransfer {
+    /// Cancelling or answering it names it, so another that took its place
+    /// is never the one that ends.
+    pub id: OwnershipTransferId,
+    pub offered_by: String,
+    pub recipient: String,
+    /// RFC 3339, in UTC.
+    pub expires_at: String,
+}
+
 /// A one-time code just issued for a member (E1-6): shown once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuedResetCode {
@@ -1731,6 +1749,41 @@ pub trait Gateway {
         organization: &OrganizationId,
         username: &str,
         role: OrganizationRole,
+    ) -> Result<(), GatewayError>;
+
+    /// `GET /organizations/{org}/ownership-transfer` (E18-5, D102): the
+    /// pending one, only for its owner and its recipient.
+    async fn ownership_transfer(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Option<OwnershipTransfer>, GatewayError>;
+
+    /// `POST /organizations/{org}/ownership-transfer`.
+    async fn offer_ownership(
+        &self,
+        organization: &OrganizationId,
+        username: &str,
+    ) -> Result<(), GatewayError>;
+
+    /// `DELETE /organizations/{org}/ownership-transfer/{transfer}`.
+    async fn cancel_ownership_transfer(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError>;
+
+    /// `POST /organizations/{org}/ownership-transfer/{transfer}/acceptance`.
+    async fn accept_ownership(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
+    ) -> Result<(), GatewayError>;
+
+    /// `POST /organizations/{org}/ownership-transfer/{transfer}/rejection`.
+    async fn reject_ownership(
+        &self,
+        organization: &OrganizationId,
+        transfer: &OwnershipTransferId,
     ) -> Result<(), GatewayError>;
 
     /// `GET /me`: who the session belongs to; `invalid_session` without one.

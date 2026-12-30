@@ -7,6 +7,7 @@ use ceiba_ui::screens::projects::{ListStatus, RoleFilter};
 use leptos::prelude::*;
 
 use super::dialogs::{CreateProjectDialog, JoinDialog};
+use super::ownership::OwnershipStatus;
 use super::{NoticeBox, PlusIcon, TopBar, store};
 use crate::address;
 use crate::texts::{self, Texts};
@@ -98,6 +99,7 @@ pub fn ProjectsScreen() -> impl IntoView {
                     </div>
                     {move || (content.get() != Content::Empty).then(actions)}
                 </div>
+                <OwnershipStatus offered=false/>
                 {move || match content.get() {
                     Content::Loading => view! {
                         <div class="tray loading" aria-busy="true">{move || t().loading_projects}</div>

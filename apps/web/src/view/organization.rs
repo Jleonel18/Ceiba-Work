@@ -12,6 +12,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::dialogs::{CloseButton, Modal};
+use super::ownership::OwnershipStatus;
 use super::{
     FailureNotice, NoticeBox, Spinner, TextNotice, TopBar, focus, focus_first_item, menu_keys,
     store,
@@ -224,6 +225,7 @@ pub fn OrganizationScreen() -> impl IntoView {
                 <div class="head">
                     <div><h1>{name}</h1><p>{lead}</p></div>
                 </div>
+                <OwnershipStatus offered=true/>
                 <div class="status" role="status">{notice}</div>
                 {table}
             </main>
@@ -372,8 +374,8 @@ fn RoleRefusedNotice(username: String, refusal: RoleRefusal) -> impl IntoView {
     view! { <TextNotice title=title detail=detail dot="dot signal"/> }.into_any()
 }
 
-/// The menu of a row: a one-time code, the admin role (E18-4) or expelling
-/// the person. One's own row offers only to stop being admin.
+/// The menu of a row: a one-time code, the admin role (E18-4), the
+/// ownership (E18-5) or expelling the person. One's own row offers only to stop being admin.
 #[component]
 fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
     let store = store();
@@ -388,11 +390,26 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                 .map(|member| (page.has_actions(member), page.role_offer(member)))
         })
     });
+    let transfers = Memo::new(move |_| {
+        menu.with(|menu| menu.as_ref().map(|(who, _, _)| who.clone()))
+            .is_some_and(|who| store.with(|app| app.offers_ownership(&who)))
+    });
     move || {
         menu.get().zip(options.get()).map(|((username, top, right), (others, offer))| {
             let code_for = username.clone();
             let expel = username.clone();
             let role_for = username.clone();
+            let owner_to_be = username.clone();
+            let transfer_item = transfers.get().then(|| view! {
+                <button role="menuitem" type="button" on:click=move |_| {
+                    focus(OPENER);
+                    menu.set(None);
+                    store.send(Msg::TransferOwnershipPressed(owner_to_be.clone()));
+                }>
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 5.5h11M10 2.5l3 3-3 3M14 10.5H3M6 7.5l-3 3 3 3"/></svg>
+                    {move || t().ownership.transfer}
+                </button>
+            });
             let role_item = offer.map(|role| {
                 let mine = !others;
                 view! {
@@ -446,6 +463,7 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                         {move || t().one_time_code}
                     </button>
                     {role_item}
+                    {transfer_item}
                     <hr/>
                     <button role="menuitem" type="button" on:click=move |_| {
                         // The dialog gives the focus back to what had it:

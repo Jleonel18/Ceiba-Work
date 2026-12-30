@@ -17,6 +17,7 @@ mod issues;
 mod list;
 mod members;
 mod organization;
+mod ownership;
 mod plugins;
 mod project_plugins;
 mod reports;
@@ -33,11 +34,12 @@ use crate::gateway::{
     IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
     Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
     NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationPlugins, OrganizationRole, Placement, PluginChoice, PluginInfo, Priority,
-    ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
-    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter,
-    SavedPlugins, SearchResult, Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
-    StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
+    OrganizationPlugins, OrganizationRole, OwnershipTransfer, OwnershipTransferId, Placement,
+    PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId,
+    ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate,
+    Reports, RequestId, SavedFilter, SavedPlugins, SearchResult, Separator, ServerInfo, SessionId,
+    SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId, Version, VersionDraft, Workflow,
+    WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -50,6 +52,7 @@ use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
+use crate::screens::ownership::OwnershipPanel;
 use crate::screens::plugins::{Download, PluginsPage, Questions};
 use crate::screens::project::{ProjectDialog, ProjectPage, ProjectRule, ProjectView};
 use crate::screens::projects::{Dialog, ListStatus, ProjectList, RoleFilter};
@@ -221,6 +224,14 @@ pub enum Msg {
     ReadmitPressed(String),
     /// Appoint or remove an admin, or step down: the role asked for (E18-4).
     OrganizationRolePressed(String, OrganizationRole),
+    /// «Transferir la propiedad» on a person's row (E18-5).
+    TransferOwnershipPressed(String),
+    /// «Cancelar» on the pending transfer.
+    CancelOwnershipPressed,
+    AcceptOwnershipPressed,
+    RejectOwnershipPressed,
+    /// «Reintentar» on an offer that could not be read.
+    RetryOwnershipPressed,
     ResetCodePressed(String),
     RegenerateTeamCodePressed,
     CopyPressed(CopyTarget),
@@ -511,6 +522,9 @@ pub enum Msg {
     Expelled(Ticket, Result<(), GatewayError>),
     Readmitted(Ticket, Result<(), GatewayError>),
     OrganizationRoleChanged(Ticket, Result<(), GatewayError>),
+    OwnershipTransferLoaded(Ticket, Result<Option<OwnershipTransfer>, GatewayError>),
+    /// Offered, cancelled, accepted or rejected.
+    OwnershipAnswered(Ticket, Result<(), GatewayError>),
     /// What was copied, and whether it reached the clipboard.
     Copied(CopyTarget, String, bool),
     ProjectMembersLoaded(
@@ -769,6 +783,11 @@ pub enum Command {
     Expel(Ticket, OrganizationId, String),
     Readmit(Ticket, OrganizationId, String),
     ChangeOrganizationRole(Ticket, OrganizationId, String, OrganizationRole),
+    LoadOwnershipTransfer(Ticket, OrganizationId),
+    OfferOwnership(Ticket, OrganizationId, String),
+    CancelOwnershipTransfer(Ticket, OrganizationId, OwnershipTransferId),
+    AcceptOwnership(Ticket, OrganizationId, OwnershipTransferId),
+    RejectOwnership(Ticket, OrganizationId, OwnershipTransferId),
     Copy(CopyTarget, String),
     LoadProjectMembers(Ticket, OrganizationId, ProjectId),
     LoadProjectCode(Ticket, OrganizationId, ProjectId),
@@ -1037,6 +1056,8 @@ pub struct App {
     /// The closes of a sprint on their way, and their project (E6-3).
     sent_sprint_closes: Vec<(Ticket, ProjectId)>,
     bell: Bell,
+    /// The transfer of the ownership (E18-5), of the screen on view.
+    ownership: OwnershipPanel,
     /// The issue of the notification pressed, until its board has it (E9-2).
     issue_to_open: Option<IssueId>,
 }
@@ -1086,6 +1107,7 @@ impl App {
             sent_sprint_closes: Vec::new(),
             sent_versions: Vec::new(),
             bell: Bell::default(),
+            ownership: OwnershipPanel::default(),
             issue_to_open: None,
         };
         (app, vec![Command::LoadServer])
@@ -1317,6 +1339,13 @@ impl App {
             Msg::OrganizationRoleChanged(ticket, answer) => {
                 self.organization_role_changed(ticket, answer)
             }
+            Msg::TransferOwnershipPressed(username) => self.open_ownership_offer(username),
+            Msg::CancelOwnershipPressed => self.cancel_ownership(),
+            Msg::AcceptOwnershipPressed => self.open_ownership_acceptance(),
+            Msg::RejectOwnershipPressed => self.reject_ownership(),
+            Msg::RetryOwnershipPressed => self.retry_ownership(),
+            Msg::OwnershipTransferLoaded(ticket, answer) => self.ownership_loaded(ticket, answer),
+            Msg::OwnershipAnswered(ticket, answer) => self.ownership_answered(ticket, answer),
             Msg::ResetCodePressed(username) => self.open_reset_code(username),
             Msg::RegenerateTeamCodePressed => self.open_regenerate_team_code(),
             Msg::Expelled(ticket, answer) => self.expelled(ticket, answer),
@@ -1914,6 +1943,10 @@ impl App {
     /// Shows the screen of the current route, as far as the session allows.
     fn enter(&mut self) -> Vec<Command> {
         self.opening = None;
+        // Each screen asks for the transfer again (E18-5). An answer on its
+        // way still belongs to the person, whatever the screen.
+        let shown = self.shows_ownership();
+        self.ownership = std::mem::take(&mut self.ownership).into_next_screen(shown);
         // Local mode without its workspace: only the first launch (D63).
         if self.is_local() && !self.workspace_open {
             self.route = Route::Setup;
@@ -1970,7 +2003,9 @@ impl App {
                     loading: Some(ticket),
                     ..ProjectList::default()
                 });
-                vec![Command::ListProjects(ticket, organization)]
+                let mut commands = vec![Command::ListProjects(ticket, organization)];
+                commands.extend(self.load_ownership());
+                commands
             }
             Route::Project(project)
             | Route::ProjectMembers(project)
@@ -2254,6 +2289,8 @@ impl App {
             organization: organization.id.clone(),
         };
         self.session_began = self.next_ticket;
+        // What was asked about the ownership was asked by the session before.
+        self.ownership = OwnershipPanel::default();
         // A failed sign-out was about the session this one replaces.
         self.sign_out_failed = false;
         self.session = Some(Session {
@@ -2294,6 +2331,7 @@ impl App {
         self.last_opened = None;
         self.opening = None;
         self.signing_out = None;
+        self.ownership = OwnershipPanel::default();
         // The screen it was sent from is replaced: nothing waits for it.
         self.held_sign_in = None;
         // A question asked before the attempt that found the session gone
