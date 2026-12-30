@@ -84,6 +84,13 @@ pub struct MyOrganization {
     pub expelled: bool,
 }
 
+/// The organization one has just joined (E18-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedOrganization {
+    pub id: OrganizationId,
+    pub name: String,
+}
+
 /// A project in the list of one's projects (E2-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSummary {
@@ -1611,6 +1618,9 @@ pub trait Gateway {
 
     /// `POST /organizations` (E1-1). It creates no session.
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError>;
+
+    /// `POST /organizations/join` (E18-2): one more, with its team code.
+    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError>;
 
     /// `GET /plugins` (E11-4): the catalogue. No session needed.
     async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError>;

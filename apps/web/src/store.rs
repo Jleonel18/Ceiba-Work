@@ -5,6 +5,7 @@ use ceiba_ui::screens::account::AccountPage;
 use ceiba_ui::screens::create::CreateDialog;
 use ceiba_ui::screens::entry::EntryForm;
 use ceiba_ui::screens::join::JoinDialog;
+use ceiba_ui::screens::join_organization::JoinOrganizationDialog;
 use ceiba_ui::screens::login::LoginForm;
 use ceiba_ui::screens::organization::OrganizationPage;
 use ceiba_ui::screens::plugins::{PluginPicker, PluginsPage, Questions};
@@ -132,6 +133,13 @@ impl Store {
 
     pub fn join<R: Default>(self, read: impl FnOnce(&JoinDialog) -> R) -> R {
         self.with(|app| app.join_dialog().map(read).unwrap_or_default())
+    }
+
+    pub fn join_organization<R: Default>(
+        self,
+        read: impl FnOnce(&JoinOrganizationDialog) -> R,
+    ) -> R {
+        self.with(|app| app.join_organization().map(read).unwrap_or_default())
     }
 
     pub fn create<R: Default>(self, read: impl FnOnce(&CreateDialog) -> R) -> R {

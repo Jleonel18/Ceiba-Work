@@ -10,6 +10,7 @@ use ceiba_ui::Language;
 use ceiba_ui::gateway::{Failure, OrganizationRole, ProjectRole, ProjectTemplate, SessionStatus};
 use ceiba_ui::screens::create::{KeyError, NAME_MAX_LENGTH, NameError};
 use ceiba_ui::screens::join::JoinNotice;
+use ceiba_ui::screens::join_organization::JoinOrganizationNotice;
 use ceiba_ui::screens::login::LoginNotice;
 
 /// A notice: the sentence in bold and its explanation.
@@ -21,6 +22,20 @@ pub struct Notice {
 
 /// The words before and after a value.
 pub type Around = (&'static str, &'static str);
+
+/// Joining another organization with its team code (E18-2, D105).
+#[derive(Debug)]
+pub struct JoinOrganizationTexts {
+    pub title: &'static str,
+    pub help: &'static str,
+    pub code: &'static str,
+    pub who_sees: &'static str,
+    /// Only when one already works in another.
+    pub no_reset: &'static str,
+    pub wrong_code: Notice,
+    pub already_member: Notice,
+    pub expelled: Notice,
+}
 
 /// The notice of each kind of failure (E19-3, D64): whether the person can
 /// fix it, or the system failed.
@@ -478,6 +493,7 @@ pub struct Texts {
     /// Expelled from the only organization: around its name, and the rest.
     pub expelled: Around,
     pub expelled_detail: &'static str,
+    pub join_organization: JoinOrganizationTexts,
 
     // The bar.
     pub sections: &'static str,
@@ -1630,6 +1646,15 @@ impl Texts {
         }
     }
 
+    pub fn join_organization_notice(&self, notice: JoinOrganizationNotice) -> Notice {
+        match notice {
+            JoinOrganizationNotice::WrongCode => self.join_organization.wrong_code,
+            JoinOrganizationNotice::AlreadyMember => self.join_organization.already_member,
+            JoinOrganizationNotice::Expelled => self.join_organization.expelled,
+            JoinOrganizationNotice::Failed(failure) => self.failure(failure),
+        }
+    }
+
     pub fn name_error(&self, error: NameError) -> String {
         match error {
             NameError::Missing => self.name_missing.to_owned(),
@@ -2216,6 +2241,25 @@ static SPANISH: Texts = Texts {
 
     expelled: ("Ya no perteneces a ", "."),
     expelled_detail: "Si crees que es un error, habla con un admin de la organización.",
+    join_organization: JoinOrganizationTexts {
+        title: "Unirse a otra organización",
+        help: "Escribe su código del equipo. Te lo da su owner o uno de sus admins, y entrarás como miembro.",
+        code: "Código del equipo",
+        who_sees: "El owner y los admins de esa organización verán tu correo.",
+        no_reset: "Mientras pertenezcas a dos organizaciones, ningún admin podrá darte un código si olvidas tu contraseña.",
+        wrong_code: Notice {
+            title: "El código no es correcto.",
+            detail: "Revísalo o pide el código actual a un admin de la organización: puede haberlo cambiado.",
+        },
+        already_member: Notice {
+            title: "Ya eres miembro de esa organización.",
+            detail: "No hace falta que uses su código.",
+        },
+        expelled: Notice {
+            title: "Te expulsaron de esa organización.",
+            detail: "El código no te deja volver; pide a su owner o a un admin que te readmita.",
+        },
+    },
 
     sections: "Secciones",
     projects: "Proyectos",
@@ -4065,6 +4109,25 @@ static ENGLISH: Texts = Texts {
 
     expelled: ("You no longer belong to ", "."),
     expelled_detail: "If you think this is a mistake, talk to an admin of the organization.",
+    join_organization: JoinOrganizationTexts {
+        title: "Join another organization",
+        help: "Enter its team code. Its owner or one of its admins gives it to you, and you'll join as a member.",
+        code: "Team code",
+        who_sees: "The owner and the admins of that organization will see your email.",
+        no_reset: "While you belong to two organizations, no admin can give you a code if you forget your password.",
+        wrong_code: Notice {
+            title: "That code isn't right.",
+            detail: "Check it, or ask an admin of the organization for the current code: they may have changed it.",
+        },
+        already_member: Notice {
+            title: "You're already a member of that organization.",
+            detail: "You don't need its code.",
+        },
+        expelled: Notice {
+            title: "You were expelled from that organization.",
+            detail: "The code won't let you back in; ask its owner or an admin to readmit you.",
+        },
+    },
 
     sections: "Sections",
     projects: "Projects",

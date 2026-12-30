@@ -15,6 +15,7 @@ mod email;
 mod entry;
 mod github;
 mod issues;
+mod joining;
 mod list;
 mod members;
 mod organization;
@@ -33,14 +34,14 @@ use crate::gateway::{
     Column, DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
     GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
     IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
-    Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
-    NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationPlugins, OrganizationProject, OrganizationRole, OwnershipTransfer,
-    OwnershipTransferId, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter, SavedPlugins, SearchResult,
-    Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
-    Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
+    JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
+    OwnershipTransfer, OwnershipTransferId, Placement, PluginChoice, PluginInfo, Priority,
+    ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
+    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter,
+    SavedPlugins, SearchResult, Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
+    StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -51,6 +52,7 @@ use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, su
 use crate::screens::csv::ImportError;
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
+use crate::screens::join_organization::JoinOrganizationDialog;
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
 use crate::screens::ownership::OwnershipPanel;
@@ -478,6 +480,12 @@ pub enum Msg {
     OpenPressed(ProjectId),
     BackToLastOpenedPressed,
 
+    // Join another organization (E18-2).
+    JoinOrganizationPressed,
+    JoinOrganizationCodeChanged(String),
+    JoinOrganizationSubmitted,
+    JoinOrganizationClosed,
+
     // Join with a code (E3-5).
     JoinPressed,
     JoinCodeChanged(String),
@@ -558,6 +566,7 @@ pub enum Msg {
     ProjectsLoaded(Ticket, Result<Vec<ProjectSummary>, GatewayError>),
     ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
     Joined(Ticket, Result<OpenedProject, GatewayError>),
+    JoinedOrganization(Ticket, Result<JoinedOrganization, GatewayError>),
     Created(Ticket, Result<ProjectId, GatewayError>),
     WorkflowLoaded(Ticket, Result<Workflow, GatewayError>),
     WorkflowChanged(Ticket, Result<Workflow, GatewayError>),
@@ -836,6 +845,7 @@ pub enum Command {
     OpenProject(Ticket, OrganizationId, ProjectId),
     CreateProject(Ticket, OrganizationId, NewProject),
     JoinProject(Ticket, OrganizationId, String),
+    JoinOrganization(Ticket, String),
     LoadWorkflow(Ticket, OrganizationId, ProjectId),
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
     LoadIssues(Ticket, OrganizationId, ProjectId),
@@ -1080,6 +1090,8 @@ pub struct App {
     bell: Bell,
     /// The transfer of the ownership (E18-5), of the screen on view.
     ownership: OwnershipPanel,
+    /// The window to join another organization (E18-2), if open.
+    joining: Option<JoinOrganizationDialog>,
     /// The issue of the notification pressed, until its board has it (E9-2).
     issue_to_open: Option<IssueId>,
 }
@@ -1113,6 +1125,7 @@ impl App {
             route,
             session: None,
             screen: Screen::Starting,
+            joining: None,
             last_opened: None,
             opening: None,
             next_ticket: 0,
@@ -1902,6 +1915,11 @@ impl App {
                 }
             }
             Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
+            Msg::JoinOrganizationPressed => self.open_joining(),
+            Msg::JoinOrganizationCodeChanged(code) => self.joining_code_typed(code),
+            Msg::JoinOrganizationSubmitted => self.submit_joining(),
+            Msg::JoinOrganizationClosed => self.close_joining(),
+            Msg::JoinedOrganization(ticket, answer) => self.joined_organization(ticket, answer),
             Msg::JoinPressed => {
                 self.open_dialog(Dialog::Join(JoinDialog::default()));
                 Vec::new()
@@ -2285,6 +2303,7 @@ impl App {
             return Vec::new();
         }
         self.loading_me = None;
+        self.joining = None;
         let me = match answer {
             Ok(me) => me,
             Err(error) => {
@@ -2345,21 +2364,29 @@ impl App {
             };
             return Vec::new();
         };
+        self.open_session(Session {
+            account_id: me.account_id,
+            username: me.username,
+            email: me.email,
+            organization,
+        })
+    }
+
+    /// The person works in the organization of `session` from now on.
+    fn open_session(&mut self, session: Session) -> Vec<Command> {
         let load_last = Command::LoadLastOpened {
-            username: me.username.clone(),
-            organization: organization.id.clone(),
+            username: session.username.clone(),
+            organization: session.organization.id.clone(),
         };
         self.session_began = self.next_ticket;
         // What was asked about the ownership was asked by the session before.
         self.ownership = OwnershipPanel::default();
         // A failed sign-out was about the session this one replaces.
         self.sign_out_failed = false;
-        self.session = Some(Session {
-            account_id: me.account_id,
-            username: me.username,
-            email: me.email,
-            organization,
-        });
+        self.session = Some(session);
+        self.joining = None;
+        // The one remembered belongs to another organization.
+        self.last_opened = None;
         let mut commands = vec![load_last];
         // The downloads of the session before are of nobody here.
         self.downloads.clear();
@@ -2389,6 +2416,7 @@ impl App {
             return false;
         }
         self.session = None;
+        self.joining = None;
         self.last_opened = None;
         self.opening = None;
         self.signing_out = None;

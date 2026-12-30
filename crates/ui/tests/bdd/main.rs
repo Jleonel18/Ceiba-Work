@@ -27,6 +27,7 @@ mod email;
 mod errors;
 mod github;
 mod issues;
+mod joining;
 mod list;
 mod local;
 mod notifications;
@@ -225,6 +226,7 @@ impl UiWorld {
                     | Command::Register(..)
                     | Command::CreateProject(..)
                     | Command::JoinProject(..)
+                    | Command::JoinOrganization(..)
                     | Command::LogOut(..)
                     | Command::ChangeOrganizationRole(..)
                     | Command::AdministerProject(..)

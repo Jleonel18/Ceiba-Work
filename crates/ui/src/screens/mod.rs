@@ -14,6 +14,7 @@ pub mod email;
 pub mod entry;
 pub mod github;
 pub mod join;
+pub mod join_organization;
 pub mod list;
 pub mod login;
 pub mod organization;

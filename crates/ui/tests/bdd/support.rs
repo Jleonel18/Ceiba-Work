@@ -9,8 +9,8 @@ use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
     FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
     GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
-    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    IssueWatcher, IssuedResetCode, JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken,
+    NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
     OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
     OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
     ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary,
@@ -81,6 +81,7 @@ pub enum Call {
     DeleteProject,
     CreateProject,
     JoinProject,
+    JoinOrganization,
     ListProjectMembers,
     AddProjectMember,
     ChangeProjectRole,
@@ -1758,6 +1759,31 @@ impl Gateway for FakeServer {
             }
         });
         Ok(id)
+    }
+
+    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError> {
+        self.enter(Call::JoinOrganization)?;
+        let username = self.signed_in()?;
+        let wanted = normalized_code(code);
+        let name = self
+            .team_codes
+            .borrow()
+            .iter()
+            .find(|(_, code)| normalized_code(code) == wanted)
+            .map(|(name, _)| name.clone())
+            .ok_or_else(|| Self::code("invalid_team_code"))?;
+        let mine = self.with_account(&username, |account| account.organizations.clone());
+        match mine.get(&name) {
+            Some(true) => return Err(Self::code("expelled_from_organization")),
+            Some(false) => return Err(Self::code("already_organization_member")),
+            None => {}
+        }
+        self.with_account(&username, |account| {
+            account.organizations.insert(name.clone(), false)
+        });
+        let id = self.organizations.borrow()[&name].clone();
+        self.answer(Call::JoinOrganization)?;
+        Ok(JoinedOrganization { id, name })
     }
 
     async fn join_project(

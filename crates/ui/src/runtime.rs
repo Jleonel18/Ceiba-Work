@@ -274,6 +274,9 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::JoinProject(ticket, organization, code) => {
             Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
         }
+        Command::JoinOrganization(ticket, code) => {
+            Msg::JoinedOrganization(ticket, gateway.join_organization(&code).await)
+        }
         Command::Search(ticket, organization, project, query, language) => Msg::Searched(
             ticket,
             gateway

@@ -87,7 +87,7 @@ pub fn Root() -> impl IntoView {
             Screen::NotInOrganization { .. } => Kind::NotInOrganization,
         })
     });
-    move || match kind.get() {
+    let screen = move || match kind.get() {
         Kind::Starting => view! { <div class="starting" aria-busy="true"></div> }.into_any(),
         Kind::Login => view! { <login::LoginScreen/> }.into_any(),
         Kind::Entry(_) => view! { <entry::EntryScreen/> }.into_any(),
@@ -98,6 +98,11 @@ pub fn Root() -> impl IntoView {
         Kind::Projects => view! { <projects::ProjectsScreen/> }.into_any(),
         Kind::Project => view! { <project::ProjectScreen/> }.into_any(),
         Kind::NotInOrganization => view! { <NotInOrganization/> }.into_any(),
+    };
+    let joining = Memo::new(move |_| store.with(|app| app.join_organization().is_some()));
+    view! {
+        {screen}
+        {move || joining.get().then(|| view! { <dialogs::JoinOrganizationDialog/> })}
     }
 }
 
@@ -239,6 +244,18 @@ pub fn TopBar() -> impl IntoView {
                             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14c1-2.6 3-3.9 5.5-3.9s4.5 1.3 5.5 3.9"/></svg>
                             {move || t().my_account}
                         </a>
+                    })}
+                    {move || (!local()).then(|| view! {
+                        <button role="menuitem" type="button" on:click=move |_| {
+                            open.set(false);
+                            // The option goes with the menu: the window gives
+                            // the focus back to the button that opened it.
+                            focus(".who");
+                            store.send(Msg::JoinOrganizationPressed);
+                        }>
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 13.5v-11h6v11M8.5 6.5h5v7M1.5 13.5h13M5 5.5h1M5 8.5h1"/></svg>
+                            {move || t().join_organization.title}
+                        </button>
                     })}
                     <div class="lang-row"><span>{move || t().language}</span><LanguageSwitch/></div>
                     {move || (!local()).then(|| view! { <hr/> })}
@@ -480,6 +497,11 @@ fn NotInOrganization() -> impl IntoView {
             <section>
                 <h1>{move || t().expelled.0} {organization} {move || t().expelled.1}</h1>
                 <p>{move || t().expelled_detail}</p>
+                <div>
+                    <button class="btn go" type="button" on:click=move |_| store.send(Msg::JoinOrganizationPressed)>
+                        {move || t().join_organization.title}
+                    </button>
+                </div>
             </section>
             <LanguageSwitch/>
         </main>
