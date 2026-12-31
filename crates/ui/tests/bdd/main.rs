@@ -113,6 +113,9 @@ pub struct UiWorld {
     pub slow_team_code: bool,
     /// Holds the successful answer of the next watch or unwatch (E4-7).
     pub slow_watch_answers: bool,
+    /// The answer of looking for a project in other organizations waits in
+    /// `held_answers` (E18-3).
+    pub slow_finds: bool,
     pub held_answers: VecDeque<Msg>,
     /// The column whose removal the person finished (D42).
     pub finishing: Option<ceiba_ui::gateway::StatusId>,
@@ -160,6 +163,7 @@ impl Default for UiWorld {
             slow_member_reads: false,
             slow_team_code: false,
             slow_watch_answers: false,
+            slow_finds: false,
             held_answers: VecDeque::new(),
             finishing: None,
             waits: VecDeque::new(),
@@ -281,6 +285,7 @@ impl UiWorld {
             let issue_move = matches!(command, Command::MoveIssue(..) | Command::RankIssue(..));
             let history_read = matches!(command, Command::LoadIssueHistory(..));
             let search = matches!(command, Command::Search(..));
+            let find = matches!(command, Command::FindProject(..));
             let download = matches!(command, Command::DownloadPlugin(..));
             let bulk = matches!(
                 command,
@@ -305,6 +310,7 @@ impl UiWorld {
                     || (self.slow_looks && look)
                     || (self.slow_imports && import)
                     || (self.slow_downloads && download)
+                    || (self.slow_finds && find)
                 {
                     self.held_answers.push_back(msg);
                     continue;
@@ -346,6 +352,7 @@ impl UiWorld {
         self.slow_looks = false;
         self.slow_imports = false;
         self.slow_downloads = false;
+        self.slow_finds = false;
         let answers: Vec<Msg> = self.held_answers.drain(..).collect();
         for msg in answers {
             let app = self.app.as_mut().expect("no page was opened");

@@ -1,8 +1,9 @@
 //! Step definitions of switching between organizations (E18-3, D106).
 
-use ceiba_ui::Msg;
 use ceiba_ui::app::Session;
-use ceiba_ui::gateway::{OrganizationId, OrganizationRole};
+use ceiba_ui::gateway::{OrganizationId, OrganizationRole, ProjectId};
+use ceiba_ui::screens::project::ProjectView;
+use ceiba_ui::{Msg, Route, Screen};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
@@ -38,6 +39,59 @@ fn expelled(world: &UiWorld, username: &str, organization: String, expelled: boo
     world.server.with_account(username, |account| {
         account.organizations.insert(organization, expelled)
     });
+}
+
+#[given(expr = "que el servidor falla una vez al buscar el proyecto en {string}")]
+fn fails_in(world: &mut UiWorld, organization: String) {
+    *world.server.fails_in.borrow_mut() = Some(organization);
+}
+
+#[given(expr = "que la búsqueda del proyecto en otras organizaciones tarda")]
+fn slow_finds(world: &mut UiWorld) {
+    world.slow_finds = true;
+}
+
+fn project(world: &UiWorld, key: &str) -> ProjectId {
+    world.server.with_project(key, |project| project.id.clone())
+}
+
+#[when(expr = "abre la dirección del proyecto {string}")]
+async fn opens_project(world: &mut UiWorld, key: String) {
+    let id = project(world, &key);
+    world.go(Route::Project(id)).await;
+}
+
+#[when(expr = "abre la dirección con la clave {string}")]
+async fn opens_key(world: &mut UiWorld, key: String) {
+    world.go(Route::Project(ProjectId(key))).await;
+}
+
+#[when(expr = "abre el enlace a los miembros del proyecto {string}")]
+async fn opens_members(world: &mut UiWorld, key: String) {
+    let id = project(world, &key);
+    world.go(Route::ProjectMembers(id)).await;
+}
+
+#[then(expr = "ve los miembros del proyecto {string}")]
+fn sees_members(world: &mut UiWorld, key: String) {
+    let id = project(world, &key);
+    assert_eq!(world.app().route(), &Route::ProjectMembers(id.clone()));
+    match world.app().screen() {
+        Screen::Project(ProjectView::Loaded(page)) => assert_eq!(page.project().id, id),
+        other => panic!("expected the project, got {other:?}"),
+    }
+}
+
+#[then(expr = "ve que el proyecto no existe")]
+fn sees_no_project(world: &mut UiWorld) {
+    let screen = world.app().screen();
+    assert!(matches!(screen, Screen::Project(ProjectView::NotFound)));
+}
+
+#[then(expr = "ve que el proyecto no se pudo abrir")]
+fn sees_failure(world: &mut UiWorld) {
+    let screen = world.app().screen();
+    assert!(matches!(screen, Screen::Project(ProjectView::Failed(_))));
 }
 
 #[when(expr = "en el servidor expulsan a {string} de {string}")]

@@ -1,7 +1,8 @@
 //! Switching from one organization to another (E18-3, D106).
 
-use super::{App, Command, Route, Session};
-use crate::gateway::{MyOrganization, OrganizationId};
+use super::{App, Command, Route, Screen, Session, Ticket};
+use crate::gateway::{GatewayError, MyOrganization, OrganizationId, ProjectId};
+use crate::screens::project::ProjectView;
 
 impl Session {
     /// Those the person may work in, by name as the server gives them; the
@@ -41,15 +42,67 @@ impl App {
     /// Opens another organization of the person, on «Mis proyectos». The one
     /// open already, or one that is not theirs, changes nothing.
     pub(super) fn switch_organization(&mut self, id: &OrganizationId) -> Vec<Command> {
-        let Some(mut session) = self.session.clone() else {
+        let Some(session) = self.session_in(id) else {
             return Vec::new();
         };
-        let Some(chosen) = session.others.iter().find(|other| other.id == *id) else {
-            return Vec::new();
-        };
-        let chosen = chosen.clone();
-        session.move_to(chosen);
         self.route = Route::Projects;
         self.open_session(session)
+    }
+
+    /// Looks for the project of the address in the person's other
+    /// organizations; it keeps loading meanwhile. `None` without others.
+    pub(super) fn find_elsewhere(&mut self, project: &ProjectId) -> Option<Command> {
+        let others = &self.session.as_ref()?.others;
+        if others.is_empty() {
+            return None;
+        }
+        let others = others.iter().map(|other| other.id.clone()).collect();
+        let ticket = self.ticket();
+        self.opening = Some(ticket);
+        Some(Command::FindProject(ticket, others, project.clone()))
+    }
+
+    /// Opens the organization that has the project, on the same page of it
+    /// and with the issue of the address, if it had one.
+    pub(super) fn project_found(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Option<OrganizationId>, GatewayError>,
+    ) -> Vec<Command> {
+        if self.opening != Some(ticket) {
+            return Vec::new();
+        }
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        let Screen::Project(ProjectView::Loading(project)) = &self.screen else {
+            return Vec::new();
+        };
+        let project = project.clone();
+        self.opening = None;
+        let view = match answer {
+            Ok(found) => {
+                if let Some(session) = found.and_then(|id| self.session_in(&id)) {
+                    let issue = self.issue_to_open.take();
+                    let commands = self.open_session(session);
+                    self.issue_to_open = issue;
+                    return commands;
+                }
+                ProjectView::NotFound
+            }
+            Err(_) => ProjectView::Failed(project),
+        };
+        self.screen = Screen::Project(view);
+        Vec::new()
+    }
+
+    /// The session, working in another of the person's organizations.
+    fn session_in(&self, id: &OrganizationId) -> Option<Session> {
+        let mut session = self.session.clone()?;
+        let chosen = session.others.iter().find(|other| other.id == *id)?.clone();
+        session.move_to(chosen);
+        Some(session)
     }
 }

@@ -485,6 +485,8 @@ pub enum Msg {
     BackToLastOpenedPressed,
 
     // Join another organization (E18-2).
+    /// The organization that has the project of the address, if any (E18-3).
+    ProjectFound(Ticket, Result<Option<OrganizationId>, GatewayError>),
     /// An organization of the person's menu (E18-3).
     OrganizationChosen(OrganizationId),
     JoinOrganizationPressed,
@@ -843,6 +845,9 @@ pub enum Command {
         username: String,
         organization: OrganizationId,
     },
+    /// Which of these organizations has the project (E18-3): an address does
+    /// not say it.
+    FindProject(Ticket, Vec<OrganizationId>, ProjectId),
     /// The organization open from now on (E18-3).
     RememberOrganization {
         account: AccountId,
@@ -1928,6 +1933,7 @@ impl App {
                 }
             }
             Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
+            Msg::ProjectFound(ticket, answer) => self.project_found(ticket, answer),
             Msg::OrganizationChosen(id) => self.switch_organization(&id),
             Msg::JoinOrganizationPressed => self.open_joining(),
             Msg::JoinOrganizationCodeChanged(code) => self.joining_code_typed(code),
@@ -2505,7 +2511,11 @@ impl App {
             return self.reload_list();
         }
         if matches!(self.screen, Screen::Project(ProjectView::Failed(_))) {
-            return self.update(Msg::Navigate(self.route.clone()));
+            // The issue of the address is still to be opened (E15-2).
+            let issue = self.issue_to_open.take();
+            let commands = self.update(Msg::Navigate(self.route.clone()));
+            self.issue_to_open = issue;
+            return commands;
         }
         if let Some(commands) = self.retry_board() {
             return commands;
@@ -2559,6 +2569,11 @@ impl App {
                 commands
             }
             Err(error) => {
+                if error.code() == Some("project_not_found")
+                    && let Some(find) = self.find_elsewhere(&project)
+                {
+                    return vec![find];
+                }
                 self.screen = Screen::Project(match error.code() {
                     Some("project_not_found") => ProjectView::NotFound,
                     _ => ProjectView::Failed(project),

@@ -135,7 +135,6 @@ Característica: Cambiar de una organización a otra
       Cuando vuelve a abrir la interfaz en este navegador
       Entonces trabaja en "Taller Norte" como miembro
 
-  @pendiente
   Regla: Un enlace lleva a la organización de su proyecto
 
     Escenario: El enlace de una tarea de otra organización la abre

@@ -2,7 +2,7 @@
 
 use crate::app::{Command, Msg};
 use crate::clipboard::Clipboard;
-use crate::gateway::Gateway;
+use crate::gateway::{Gateway, GatewayError, OrganizationId, ProjectId};
 use crate::storage::Storage;
 
 /// Runs one command and answers the message that reports its outcome, if
@@ -91,6 +91,9 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             let last = answer.as_ref().ok();
             let last = last.and_then(|me| storage.last_organization(&me.account_id));
             Msg::MeLoaded(ticket, answer, last)
+        }
+        Command::FindProject(ticket, organizations, project) => {
+            Msg::ProjectFound(ticket, find_project(gateway, organizations, &project).await)
         }
         Command::RememberOrganization {
             account,
@@ -628,4 +631,26 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::Wait(..) => return None,
     };
     Some(msg)
+}
+
+/// The first of `organizations` where the person can open `project`. If none
+/// has it but one could not be asked, that is the answer: it may be there.
+async fn find_project<G: Gateway>(
+    gateway: &G,
+    organizations: Vec<OrganizationId>,
+    project: &ProjectId,
+) -> Result<Option<OrganizationId>, GatewayError> {
+    let mut failure = None;
+    for organization in organizations {
+        match gateway.open_project(&organization, project).await {
+            Ok(_) => return Ok(Some(organization)),
+            Err(error) => match error.code() {
+                // Not there, or no longer theirs to look into.
+                Some("project_not_found" | "not_allowed") => {}
+                Some("invalid_session") => return Err(error),
+                _ => failure = Some(error),
+            },
+        }
+    }
+    failure.map_or(Ok(None), Err)
 }

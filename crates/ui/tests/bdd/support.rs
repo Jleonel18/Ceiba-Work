@@ -331,6 +331,8 @@ pub struct FakeServer {
     /// The role of an account in one organization, by username and name,
     /// where it is not the one of the account (E18-3).
     pub roles: RefCell<HashMap<(String, String), OrganizationRole>>,
+    /// The organization whose next answer about a project fails (E18-3).
+    pub fails_in: RefCell<Option<String>>,
     /// The only organization the notifications are of; any, by default.
     pub notified_in: RefCell<Option<String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
@@ -1662,10 +1664,15 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<OpenedProject, GatewayError> {
         self.enter(Call::OpenProject)?;
+        let (_, name, _) = self.acting(organization)?;
+        if self.fails_in.borrow().as_ref() == Some(&name) {
+            *self.fails_in.borrow_mut() = None;
+            return Err(GatewayError::refused(500, "internal"));
+        }
         // By its key too, the current one or one it had.
         let by_key = self.projects.borrow().iter().find_map(|found| {
             let known = found.key == project.0 || found.aliases.contains(&project.0);
-            known.then(|| found.id.clone())
+            (known && found.organization == name).then(|| found.id.clone())
         });
         let project = by_key.as_ref().unwrap_or(project);
         let (_, role) = self.project_role(organization, project)?;
