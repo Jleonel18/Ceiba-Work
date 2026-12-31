@@ -27,6 +27,7 @@ mod find_organization_owner;
 mod forget_ended_credentials;
 mod forget_idle_login_attempts;
 mod forget_unused_known_devices;
+mod found_another_organization;
 mod found_organization;
 mod join_organization;
 mod list_members;
@@ -67,6 +68,10 @@ pub use forget_ended_credentials::{
 };
 pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;
 pub use forget_unused_known_devices::ForgetUnusedKnownDevices;
+pub use found_another_organization::{
+    AnotherOrganization, DEFAULT_MAX_OWNED_ORGANIZATIONS, FoundAnotherOrganization,
+    FoundAnotherOrganizationError,
+};
 pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
 };

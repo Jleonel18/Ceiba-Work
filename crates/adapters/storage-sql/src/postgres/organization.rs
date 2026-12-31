@@ -1,6 +1,7 @@
 use ceiba_identity::application::ports::{
-    FoundingOutcome, JoinOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
-    SaveOrganizationOutcome, StorageError, TransferOutcome,
+    FoundAnotherOutcome, FoundingOutcome, JoinOutcome, OrganizationRepository,
+    RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome, StorageError,
+    TransferOutcome,
 };
 use ceiba_identity::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -338,6 +339,64 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         insert_events(&mut transaction, events).await?;
         transaction.commit().await.map_err(storage_error)?;
         Ok(RegisterMemberOutcome::Saved)
+    }
+
+    async fn save_another_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        max_owned: u32,
+        events: &[IdentityEvent],
+    ) -> Result<FoundAnotherOutcome, StorageError> {
+        check_belongs(account, owner, Some(organization.id()))?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        // The account first, locked against itself: another founding of the
+        // same person waits for this one and then counts what it saved. A
+        // change of password, a deactivation or a handover of an ownership to
+        // this person waits too, or this one waits for it.
+        let same_account: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM account
+             WHERE id = $1::uuid AND active AND credential_version = $2
+             FOR NO KEY UPDATE",
+        )
+        .bind(account.id().as_id().to_string())
+        .bind(i64::from(account.credential_version()))
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if same_account.is_none() {
+            return Ok(FoundAnotherOutcome::Stale);
+        }
+        let owned: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM organization_member
+             WHERE account_id = $1::uuid AND role = 'owner'",
+        )
+        .bind(account.id().as_id().to_string())
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if owned >= i64::from(max_owned) {
+            return Ok(FoundAnotherOutcome::TooMany);
+        }
+        sqlx::query(
+            "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6)",
+        )
+        .bind(organization.id().as_id().to_string())
+        .bind(organization.name().as_str())
+        .bind(organization.team_code().to_string())
+        .bind(i64::from(organization.revision()))
+        .bind(timestamp_to_sql(organization.created_at()))
+        .bind(timestamp_to_sql(organization.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        insert_member(&mut transaction, owner).await?;
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(FoundAnotherOutcome::Saved)
     }
 
     async fn save_joined_member(

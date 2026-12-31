@@ -2,8 +2,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::in_memory::{State, Taken, yield_now};
 use crate::application::ports::{
-    FoundingOutcome, JoinOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
-    SaveOrganizationOutcome, StorageError, TransferOutcome,
+    FoundAnotherOutcome, FoundingOutcome, JoinOutcome, OrganizationRepository,
+    RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome, StorageError,
+    TransferOutcome,
 };
 use crate::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -35,7 +36,7 @@ impl InMemoryOrganizationRepository {
 
     /// Stores an organization and its members as they are, with no event
     /// and none of the rules of the port: a shortcut for tests that need
-    /// another organization, which nothing can found yet (E18).
+    /// another organization, whoever its owner is.
     pub fn insert_directly(&self, organization: &Organization, members: &[OrganizationMember]) {
         let mut state = self.state();
         state.organizations.push(organization.clone());
@@ -192,6 +193,47 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         Ok(RegisterMemberOutcome::Saved)
     }
 
+    async fn save_another_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        max_owned: u32,
+        events: &[IdentityEvent],
+    ) -> Result<FoundAnotherOutcome, StorageError> {
+        check_belongs(account, owner, Some(organization.id()))?;
+        yield_now().await;
+        // Check and save under the same lock, with no await in between.
+        let mut state = self.state();
+        if !state.account_unchanged(account) {
+            return Ok(FoundAnotherOutcome::Stale);
+        }
+        let owned = state
+            .members
+            .iter()
+            .filter(|stored| {
+                stored.account_id() == account.id() && stored.role() == OrganizationRole::Owner
+            })
+            .count();
+        if owned >= usize::try_from(max_owned).unwrap_or(usize::MAX) {
+            return Ok(FoundAnotherOutcome::TooMany);
+        }
+        // As the keys of a database would.
+        let taken = state.organizations.iter().any(|stored| {
+            stored.id() == organization.id() || stored.team_code().matches(organization.team_code())
+        });
+        if taken {
+            return Err(StorageError {
+                message: "the organization or its team code is already stored".to_owned(),
+            });
+        }
+        // Events first: if they cannot be stored, nothing else is either.
+        state.append(events)?;
+        state.organizations.push(organization.clone());
+        state.members.push(owner.clone());
+        Ok(FoundAnotherOutcome::Saved)
+    }
+
     async fn save_joined_member(
         &self,
         account: &Account,
@@ -203,12 +245,7 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         yield_now().await;
         // Check and save under the same lock, with no await in between.
         let mut state = self.state();
-        let same_account = state.accounts.iter().any(|stored| {
-            stored.id() == account.id()
-                && stored.is_active()
-                && stored.credential_version() == account.credential_version()
-        });
-        if !same_account {
+        if !state.account_unchanged(account) {
             return Ok(JoinOutcome::Stale);
         }
         let Some(organization) = state

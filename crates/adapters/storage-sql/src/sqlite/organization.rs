@@ -1,6 +1,7 @@
 use ceiba_identity::application::ports::{
-    FoundingOutcome, JoinOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
-    SaveOrganizationOutcome, StorageError, TransferOutcome,
+    FoundAnotherOutcome, FoundingOutcome, JoinOutcome, OrganizationRepository,
+    RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome, StorageError,
+    TransferOutcome,
 };
 use ceiba_identity::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -222,6 +223,31 @@ async fn hand_over(
     Ok(result.rows_affected() == 1)
 }
 
+/// Whether the stored account is active and has the credential version of
+/// this copy, with SQLite's single write lock taken: nothing changes until
+/// the transaction ends.
+async fn lock_unchanged_account(
+    transaction: &mut Transaction<'_, Sqlite>,
+    account: &Account,
+) -> Result<bool, StorageError> {
+    // A write goes first, because it is what takes the lock. It changes
+    // nothing.
+    sqlx::query("UPDATE account SET active = active WHERE id = ?1")
+        .bind(account.id().as_id().to_string())
+        .execute(&mut **transaction)
+        .await
+        .map_err(storage_error)?;
+    let same_account: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM account WHERE id = ?1 AND active = 1 AND credential_version = ?2",
+    )
+    .bind(account.id().as_id().to_string())
+    .bind(i64::from(account.credential_version()))
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(same_account.is_some())
+}
+
 impl OrganizationRepository for SqliteOrganizationRepository {
     async fn save_founding(
         &self,
@@ -296,6 +322,50 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         Ok(RegisterMemberOutcome::Saved)
     }
 
+    async fn save_another_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        max_owned: u32,
+        events: &[IdentityEvent],
+    ) -> Result<FoundAnotherOutcome, StorageError> {
+        check_belongs(account, owner, Some(organization.id()))?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        if !lock_unchanged_account(&mut transaction, account).await? {
+            return Ok(FoundAnotherOutcome::Stale);
+        }
+        let owned: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM organization_member
+             WHERE account_id = ?1 AND role = 'owner'",
+        )
+        .bind(account.id().as_id().to_string())
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if owned >= i64::from(max_owned) {
+            return Ok(FoundAnotherOutcome::TooMany);
+        }
+        sqlx::query(
+            "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(organization.id().as_id().to_string())
+        .bind(organization.name().as_str())
+        .bind(organization.team_code().to_string())
+        .bind(i64::from(organization.revision()))
+        .bind(timestamp_to_text(organization.created_at()))
+        .bind(timestamp_to_text(organization.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        insert_member(&mut transaction, owner).await?;
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(FoundAnotherOutcome::Saved)
+    }
+
     async fn save_joined_member(
         &self,
         account: &Account,
@@ -306,22 +376,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         check_belongs(account, member, None)?;
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
-        // A write goes first: it takes SQLite's single write lock, so nothing
-        // changes between the checks and the save. It changes nothing.
-        sqlx::query("UPDATE account SET active = active WHERE id = ?1")
-            .bind(account.id().as_id().to_string())
-            .execute(&mut *transaction)
-            .await
-            .map_err(storage_error)?;
-        let same_account: Option<bool> = sqlx::query_scalar(
-            "SELECT true FROM account WHERE id = ?1 AND active = 1 AND credential_version = ?2",
-        )
-        .bind(account.id().as_id().to_string())
-        .bind(i64::from(account.credential_version()))
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(storage_error)?;
-        if same_account.is_none() {
+        if !lock_unchanged_account(&mut transaction, account).await? {
             return Ok(JoinOutcome::Stale);
         }
         if !still_has_team_code(&mut transaction, member.organization_id(), team_code).await? {

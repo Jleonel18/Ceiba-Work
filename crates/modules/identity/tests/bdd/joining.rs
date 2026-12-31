@@ -66,7 +66,10 @@ pub(crate) async fn regenerate_other_code(world: &IdentityWorld) {
 }
 
 /// The organizations of the person: name, role and whether expelled.
-async fn mine(world: &IdentityWorld, username: &str) -> Vec<(String, OrganizationRole, bool)> {
+pub(crate) async fn mine(
+    world: &IdentityWorld,
+    username: &str,
+) -> Vec<(String, OrganizationRole, bool)> {
     let actor = account_named(world, username).await.id();
     ListMyOrganizations::new(&organizations(world))
         .execute(actor)

@@ -122,8 +122,8 @@ impl TestDatabase {
     }
 
     /// Stores an organization with one member with a connection of its own,
-    /// behind the adapter's back: projects refer to both, and no port founds
-    /// a second organization yet (E18). Returns their identifiers.
+    /// behind the adapter's back: projects refer to both.
+    /// Returns their identifiers.
     fn organization_with_member(
         &self,
     ) -> impl AsyncFn() -> (projects::OrganizationId, projects::AccountId) {
@@ -208,7 +208,7 @@ impl TestDatabase {
     }
 
     /// Makes a stored account a member of another organization, behind the
-    /// adapter's back: no port founds a second organization yet (E18).
+    /// adapter's back.
     fn join_another_organization(
         &self,
     ) -> impl AsyncFn(identity::AccountId) -> identity::OrganizationId {
@@ -5372,6 +5372,42 @@ async fn organization_joining_while_the_account_changes_saves_exactly_one() {
         &database.storage.organizations(),
         &database.storage.accounts(),
         database.join_another_organization(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_founding_another_organization_is_saved_whole_or_not_at_all() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::founding_another_organization_is_saved_whole_or_not_at_all(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.stored_event_ids(),
+    )
+    .await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_founding_never_passes_the_limit() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::founding_never_passes_the_limit(&database.storage.organizations()).await;
+    database.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_founding_another_while_the_account_changes_saves_exactly_one() {
+    let Some(database) = TestDatabase::create().await else {
+        return;
+    };
+    organization_contract::founding_another_while_the_account_changes_saves_exactly_one(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
     )
     .await;
     database.drop().await;

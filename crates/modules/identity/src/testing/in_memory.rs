@@ -99,6 +99,16 @@ impl State {
             .then_some(Taken::Email)
     }
 
+    /// Whether the stored account is active and has the credential version of
+    /// this copy. Called under the lock, together with the write it guards.
+    pub(super) fn account_unchanged(&self, account: &Account) -> bool {
+        self.accounts.iter().any(|stored| {
+            stored.id() == account.id()
+                && stored.is_active()
+                && stored.credential_version() == account.credential_version()
+        })
+    }
+
     /// Whether `actor`, the membership a change was authorized with, is
     /// still the stored one: at the same revision, not expelled, and with
     /// its account active. Called under the lock, together with the write

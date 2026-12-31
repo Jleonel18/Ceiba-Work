@@ -509,8 +509,7 @@ fn accepting_while_the_account_is_deactivated_saves_exactly_one() {
     );
 }
 
-/// Another organization, with `account` in it, stored behind the ports
-/// (E18-1).
+/// Another organization, with `account` in it, stored behind the ports.
 fn join_another(accounts: &InMemoryAccountRepository) -> impl AsyncFn(AccountId) -> OrganizationId {
     async |account| {
         let now = Timestamp::UNIX_EPOCH;
@@ -573,6 +572,37 @@ fn joining_while_the_account_changes_saves_exactly_one() {
             &accounts.organizations(),
             &accounts,
             join_another(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn founding_another_organization_is_saved_whole_or_not_at_all() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::founding_another_organization_is_saved_whole_or_not_at_all(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn founding_never_passes_the_limit() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::founding_never_passes_the_limit(
+        &accounts.organizations(),
+    ));
+}
+
+#[test]
+fn founding_another_while_the_account_changes_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::founding_another_while_the_account_changes_saves_exactly_one(
+            &accounts.organizations(),
+            &accounts,
         ),
     );
 }

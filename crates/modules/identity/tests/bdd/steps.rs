@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use ceiba_identity::application::ports::{
-    AccountRepository, FoundingOutcome, JoinOutcome, KnownDeviceRepository, OrganizationRepository,
-    RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome, SaveOutcome,
-    SessionRepository, SessionTokens, StorageError, TransferOutcome,
+    AccountRepository, FoundAnotherOutcome, FoundingOutcome, JoinOutcome, KnownDeviceRepository,
+    OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome,
+    SaveOutcome, SessionRepository, SessionTokens, StorageError, TransferOutcome,
 };
 use ceiba_identity::application::{
     Authenticate, AuthenticateError, Authenticated, ChangePassword, ChangePasswordCommand,
@@ -386,9 +386,8 @@ async fn is_admin(world: &mut IdentityWorld, username: String) {
     assert_eq!(outcome, SaveMemberOutcome::Saved);
 }
 
-/// An organization other than the scenario's, founded by `owner`. Nothing
-/// founds a second organization yet (E18-1), so the scenario stores it
-/// directly, with the members it is given.
+/// An organization other than the scenario's, founded by `owner`. The
+/// scenario stores it directly, with the members it is given.
 pub(crate) fn other_organization(
     world: &IdentityWorld,
     owner: AccountId,
@@ -414,8 +413,7 @@ async fn only_in_another_organization(world: &mut IdentityWorld, username: Strin
         PasswordHash::new("hash"),
         world.clock.now(),
     );
-    // An account is born in its first organization: here, the other one,
-    // which nothing can found yet (E18).
+    // An account is born in its first organization: here, the other one.
     world.accounts.insert_account_directly(&account);
     let (other, owner) = other_organization(world, account.id());
     organizations(world).insert_directly(&other, &[owner]);
@@ -2206,6 +2204,21 @@ impl OrganizationRepository for InterruptedOrganizations<'_> {
     ) -> Result<RegisterMemberOutcome, StorageError> {
         self.inner
             .register_member(account, member, team_code, events)
+            .await
+    }
+
+    async fn save_another_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        max_owned: u32,
+        events: &[IdentityEvent],
+    ) -> Result<FoundAnotherOutcome, StorageError> {
+        // Founding reads no membership: the change comes right before.
+        self.interrupt_if_due(account.id()).await;
+        self.inner
+            .save_another_founding(account, organization, owner, max_owned, events)
             .await
     }
 

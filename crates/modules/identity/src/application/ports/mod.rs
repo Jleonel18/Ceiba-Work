@@ -167,6 +167,19 @@ pub enum RegisterMemberOutcome {
     TeamCodeReplaced,
 }
 
+/// What happened when an account that exists tried to found one more
+/// organization (E18-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundAnotherOutcome {
+    Saved,
+    /// The account changed after this copy was read: its password, or it
+    /// was deactivated. Nothing was saved.
+    Stale,
+    /// The account already owns as many organizations as it may. Nothing was
+    /// saved.
+    TooMany,
+}
+
 /// What happened when an account that exists tried to join an organization
 /// (E18-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,9 +220,11 @@ pub enum SaveOrganizationOutcome {
 
 /// Persistence of organizations and their members (D22).
 ///
-/// An account and its first membership are born together, so the two
-/// operations that create a member also store its new account, in the same
-/// transaction: [`Self::save_founding`] and [`Self::register_member`].
+/// An account and its first membership are born together, so
+/// [`Self::save_founding`] and [`Self::register_member`] also store the new
+/// account, in the same transaction. An account that exists gets one more
+/// membership with [`Self::save_another_founding`] or
+/// [`Self::save_joined_member`].
 pub trait OrganizationRepository {
     /// Saves the first organization of the server: the new account of its
     /// founder, the organization with its team code, its Owner and the
@@ -245,6 +260,26 @@ pub trait OrganizationRepository {
         team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<RegisterMemberOutcome, StorageError>> + Send;
+
+    /// Saves one more organization, founded by an account that is already
+    /// stored, with its team code, its Owner and the events, in one
+    /// transaction (E18-1).
+    ///
+    /// Everything is checked in that same atomic operation: the stored
+    /// account is active and has the credential version of `account`, and
+    /// owns fewer organizations than `max_owned`. When both fail, the answer
+    /// is [`FoundAnotherOutcome::Stale`]. Of several foundings of one
+    /// account at the same time, no more than the ones that fit are saved.
+    /// An Owner of another account or of another organization is an error,
+    /// and so is a team code that another organization has.
+    fn save_another_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        max_owned: u32,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<FoundAnotherOutcome, StorageError>> + Send;
 
     /// Saves the membership of an account that is already stored in one more
     /// organization, and the events, in one transaction (E18-2).
