@@ -23,6 +23,7 @@ mod organization;
 mod ownership;
 mod plugins;
 mod project_plugins;
+mod renaming;
 mod reports;
 mod sprints;
 mod switching;
@@ -33,12 +34,12 @@ use std::collections::BTreeMap;
 
 use crate::gateway::{
     AccessLevel, AccessTokens, AccountId, ActivityPage, AiReply, AiTurn, BoardIssue, ChangedIssues,
-    Column, DeletedIssues, EmailSettings, EnteredOrganization, Failure, FileContent, FilterDraft,
-    GatewayError, GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment,
-    IssueEdit, IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode,
-    IssuesChange, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization,
-    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
-    OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
+    Column, DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
+    GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
+    IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
+    Me, Mode, MyOrganization, NamedOrganization, NewAccessToken, NewAccount, NewIssue,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
     OwnershipTransfer, OwnershipTransferId, Placement, PluginChoice, PluginInfo, Priority,
     ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
     ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter,
@@ -251,6 +252,9 @@ pub enum Msg {
     RetryOwnershipPressed,
     ResetCodePressed(String),
     RegenerateTeamCodePressed,
+    /// «Cambiar nombre» of the organization (E18-8).
+    RenameOrganizationPressed,
+    OrganizationNameChanged(String),
     CopyPressed(CopyTarget),
 
     // The members of a project (E3-1, E3-2, E3-5).
@@ -504,7 +508,7 @@ pub enum Msg {
     FoundOrganizationNameChanged(String),
     FoundOrganizationSubmitted,
     FoundOrganizationClosed,
-    FoundedAnother(Ticket, Result<EnteredOrganization, GatewayError>),
+    FoundedAnother(Ticket, Result<NamedOrganization, GatewayError>),
 
     // Join with a code (E3-5).
     JoinPressed,
@@ -557,6 +561,7 @@ pub enum Msg {
     AccessTokenRevoked(Ticket, Result<(), GatewayError>),
     MembersLoaded(Ticket, Result<Vec<OrganizationMember>, GatewayError>),
     TeamCodeLoaded(Ticket, Result<String, GatewayError>),
+    OrganizationRenamed(Ticket, Result<NamedOrganization, GatewayError>),
     TeamCodeRegenerated(Ticket, Result<String, GatewayError>),
     ResetCodeIssued(Ticket, Result<IssuedResetCode, GatewayError>),
     Expelled(Ticket, Result<(), GatewayError>),
@@ -587,7 +592,7 @@ pub enum Msg {
     ProjectsLoaded(Ticket, Result<Vec<ProjectSummary>, GatewayError>),
     ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
     Joined(Ticket, Result<OpenedProject, GatewayError>),
-    JoinedOrganization(Ticket, Result<EnteredOrganization, GatewayError>),
+    JoinedOrganization(Ticket, Result<NamedOrganization, GatewayError>),
     Created(Ticket, Result<ProjectId, GatewayError>),
     WorkflowLoaded(Ticket, Result<Workflow, GatewayError>),
     WorkflowChanged(Ticket, Result<Workflow, GatewayError>),
@@ -829,6 +834,13 @@ pub enum Command {
     },
     LoadMembers(Ticket, OrganizationId),
     LoadTeamCode(Ticket, OrganizationId),
+    /// `seen` is the name on screen when the window opened (E18-8, D108).
+    RenameOrganization {
+        ticket: Ticket,
+        organization: OrganizationId,
+        name: String,
+        seen: String,
+    },
     RegenerateTeamCode(Ticket, OrganizationId),
     IssueResetCode(Ticket, OrganizationId, String),
     Expel(Ticket, OrganizationId, String),
@@ -1444,6 +1456,9 @@ impl App {
             Msg::OwnershipAnswered(ticket, answer) => self.ownership_answered(ticket, answer),
             Msg::ResetCodePressed(username) => self.open_reset_code(username),
             Msg::RegenerateTeamCodePressed => self.open_regenerate_team_code(),
+            Msg::RenameOrganizationPressed => self.open_rename_organization(),
+            Msg::OrganizationNameChanged(name) => self.organization_name_typed(name),
+            Msg::OrganizationRenamed(ticket, answer) => self.organization_renamed(ticket, answer),
             Msg::Expelled(ticket, answer) => self.expelled(ticket, answer),
             Msg::Readmitted(ticket, answer) => self.readmitted(ticket, answer),
             Msg::ResetCodeIssued(ticket, answer) => self.reset_code_issued(ticket, answer),

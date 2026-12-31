@@ -1,7 +1,7 @@
 //! Founding one's own organization (E18-1, D107).
 
 use super::{App, Command, Route, Screen, Ticket};
-use crate::gateway::{EnteredOrganization, GatewayError, MyOrganization, OrganizationRole};
+use crate::gateway::{GatewayError, MyOrganization, NamedOrganization, OrganizationRole};
 use crate::screens::create::NameError;
 use crate::screens::found_organization::{FoundOrganizationDialog, FoundOrganizationNotice};
 
@@ -74,7 +74,7 @@ impl App {
     pub(super) fn founded_another(
         &mut self,
         ticket: Ticket,
-        answer: Result<EnteredOrganization, GatewayError>,
+        answer: Result<NamedOrganization, GatewayError>,
     ) -> Vec<Command> {
         if let Err(error) = &answer
             && self.ended(ticket, error)

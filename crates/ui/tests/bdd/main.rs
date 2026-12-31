@@ -36,6 +36,7 @@ mod ownership;
 mod plugins;
 mod project_plugins;
 mod release_notes;
+mod renaming;
 mod reports;
 mod rules;
 mod screens;
@@ -235,6 +236,7 @@ impl UiWorld {
                     | Command::JoinOrganization(..)
                     | Command::FoundAnother(..)
                     | Command::LogOut(..)
+                    | Command::RenameOrganization { .. }
                     | Command::ChangeOrganizationRole(..)
                     | Command::AdministerProject(..)
                     | Command::OfferOwnership(..)

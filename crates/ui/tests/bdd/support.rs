@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
-    EnteredOrganization, FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind,
-    GitHubProblem, GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind,
-    IssueHistoryPage, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken,
+    FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
+    GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
+    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NamedOrganization, NewAccessToken,
     NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
     OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
     OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
@@ -65,6 +65,7 @@ pub enum Call {
     ListMembers,
     TeamCode,
     RegenerateTeamCode,
+    RenameOrganization,
     IssueResetCode,
     Expel,
     ChangeOrganizationRole,
@@ -518,6 +519,23 @@ impl FakeServer {
         let id = self.next_id.get() + 1;
         self.next_id.set(id);
         format!("0190f000-0000-7000-8000-{id:012}")
+    }
+
+    /// The organization goes by another name: what is kept by its name moves.
+    pub fn rename(&self, before: &str, after: &str) {
+        fn moved<V>(kept: &RefCell<BTreeMap<String, V>>, before: &str, after: &str) {
+            let mut kept = kept.borrow_mut();
+            if let Some(value) = kept.remove(before) {
+                kept.insert(after.to_owned(), value);
+            }
+        }
+        moved(&self.organizations, before, after);
+        moved(&self.team_codes, before, after);
+        for account in self.accounts.borrow_mut().values_mut() {
+            if let Some(expelled) = account.organizations.remove(before) {
+                account.organizations.insert(after.to_owned(), expelled);
+            }
+        }
     }
 
     pub fn add_organization(&self, name: &str) {
@@ -1433,6 +1451,29 @@ impl Gateway for FakeServer {
         Ok(code)
     }
 
+    async fn rename_organization(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        seen: &str,
+    ) -> Result<NamedOrganization, GatewayError> {
+        self.enter(Call::RenameOrganization)?;
+        self.managing(organization)?;
+        let (_, before, role) = self.acting(organization)?;
+        if before != name {
+            // The owner's stays, whatever was seen (D108).
+            if before != seen && role != OrganizationRole::Owner {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            self.rename(&before, name);
+        }
+        self.answer(Call::RenameOrganization)?;
+        Ok(NamedOrganization {
+            id: organization.clone(),
+            name: name.to_owned(),
+        })
+    }
+
     async fn issue_reset_code(
         &self,
         organization: &OrganizationId,
@@ -1791,7 +1832,7 @@ impl Gateway for FakeServer {
         Ok(id)
     }
 
-    async fn found_another(&self, name: &str) -> Result<EnteredOrganization, GatewayError> {
+    async fn found_another(&self, name: &str) -> Result<NamedOrganization, GatewayError> {
         self.enter(Call::FoundAnother)?;
         let username = self.signed_in()?;
         self.add_organization(name);
@@ -1804,13 +1845,13 @@ impl Gateway for FakeServer {
             .insert(place, OrganizationRole::Owner);
         let id = self.organizations.borrow()[name].clone();
         self.answer(Call::FoundAnother)?;
-        Ok(EnteredOrganization {
+        Ok(NamedOrganization {
             id,
             name: name.to_owned(),
         })
     }
 
-    async fn join_organization(&self, code: &str) -> Result<EnteredOrganization, GatewayError> {
+    async fn join_organization(&self, code: &str) -> Result<NamedOrganization, GatewayError> {
         self.enter(Call::JoinOrganization)?;
         let username = self.signed_in()?;
         let wanted = normalized_code(code);
@@ -1832,7 +1873,7 @@ impl Gateway for FakeServer {
         });
         let id = self.organizations.borrow()[&name].clone();
         self.answer(Call::JoinOrganization)?;
-        Ok(EnteredOrganization { id, name })
+        Ok(NamedOrganization { id, name })
     }
 
     async fn join_project(

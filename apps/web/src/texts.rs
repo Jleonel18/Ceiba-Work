@@ -24,6 +24,23 @@ pub struct Notice {
 /// The words before and after a value.
 pub type Around = (&'static str, &'static str);
 
+/// Changing the name of the organization (E18-8, D108).
+#[derive(Debug)]
+pub struct RenameOrganizationTexts {
+    pub button: &'static str,
+    pub title: &'static str,
+    pub help: &'static str,
+    pub save: &'static str,
+    pub changed: &'static str,
+    /// Around the name it has now.
+    pub now_named: Around,
+    /// When the name it has now could not be read.
+    pub check_name: &'static str,
+    /// Around its new name.
+    pub renamed: Around,
+    pub renamed_detail: &'static str,
+}
+
 /// Joining another organization with its team code (E18-2, D105).
 #[derive(Debug)]
 pub struct JoinOrganizationTexts {
@@ -513,6 +530,7 @@ pub struct Texts {
     pub expelled_detail: &'static str,
     pub join_organization: JoinOrganizationTexts,
     pub found_organization: FoundOrganizationTexts,
+    pub rename_organization: RenameOrganizationTexts,
 
     // The bar.
     pub sections: &'static str,
@@ -2270,6 +2288,20 @@ static SPANISH: Texts = Texts {
 
     expelled: ("Ya no perteneces a ", "."),
     expelled_detail: "Si crees que es un error, habla con un admin de la organización.",
+    rename_organization: RenameOrganizationTexts {
+        button: "Cambiar nombre",
+        title: "Cambiar el nombre de la organización",
+        help: "Lo verán todos sus miembros. El código del equipo y los proyectos siguen igual.",
+        save: "Guardar nombre",
+        changed: "Alguien cambió el nombre mientras tanto.",
+        now_named: (
+            "Ahora se llama «",
+            "». Guarda otra vez si quieres cambiarlo por el tuyo.",
+        ),
+        check_name: "No pudimos leer cómo se llama ahora. Guarda otra vez para volver a comprobarlo.",
+        renamed: ("La organización ahora se llama ", "."),
+        renamed_detail: "Los demás lo verán al abrir su menú o al recargar la página.",
+    },
     found_organization: FoundOrganizationTexts {
         title: "Crear una organización",
         help: "Serás su owner y nadie más estará en ella hasta que des su código del equipo.",
@@ -4158,6 +4190,20 @@ static ENGLISH: Texts = Texts {
 
     expelled: ("You no longer belong to ", "."),
     expelled_detail: "If you think this is a mistake, talk to an admin of the organization.",
+    rename_organization: RenameOrganizationTexts {
+        button: "Change name",
+        title: "Change the organization's name",
+        help: "All its members will see it. The team code and the projects stay the same.",
+        save: "Save name",
+        changed: "Someone changed the name in the meantime.",
+        now_named: (
+            "It's now called “",
+            "”. Save again if you want to replace it with yours.",
+        ),
+        check_name: "We couldn't read its current name. Save again to check it once more.",
+        renamed: ("The organization is now called ", "."),
+        renamed_detail: "Everyone else will see it when they open their menu or reload the page.",
+    },
     found_organization: FoundOrganizationTexts {
         title: "Create an organization",
         help: "You'll be its owner, and nobody else will be in it until you share its team code.",

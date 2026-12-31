@@ -151,6 +151,15 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::LoadTeamCode(ticket, organization) => {
             Msg::TeamCodeLoaded(ticket, gateway.team_code(&organization).await)
         }
+        Command::RenameOrganization {
+            ticket,
+            organization,
+            name,
+            seen,
+        } => {
+            let answer = gateway.rename_organization(&organization, &name, &seen);
+            Msg::OrganizationRenamed(ticket, answer.await)
+        }
         Command::RegenerateTeamCode(ticket, organization) => {
             Msg::TeamCodeRegenerated(ticket, gateway.regenerate_team_code(&organization).await)
         }

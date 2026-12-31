@@ -152,8 +152,10 @@ impl App {
             && now.id == open
         {
             session.others = others;
-            session.organization.name = now.name;
-            return if session.organization.role == now.role {
+            session.organization.name.clone_from(&now.name);
+            let same_role = session.organization.role == now.role;
+            self.current_name_known(&now.name);
+            return if same_role {
                 Vec::new()
             } else {
                 self.follow_own_role(now.role)

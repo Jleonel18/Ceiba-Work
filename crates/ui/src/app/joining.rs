@@ -1,7 +1,7 @@
 //! Joining another organization with its team code (E18-2, D105).
 
 use super::{App, Command, Route, Screen, Ticket};
-use crate::gateway::{EnteredOrganization, GatewayError, MyOrganization, OrganizationRole};
+use crate::gateway::{GatewayError, MyOrganization, NamedOrganization, OrganizationRole};
 use crate::screens::join_organization::{JoinOrganizationDialog, JoinOrganizationNotice};
 
 impl App {
@@ -69,7 +69,7 @@ impl App {
     pub(super) fn joined_organization(
         &mut self,
         ticket: Ticket,
-        answer: Result<EnteredOrganization, GatewayError>,
+        answer: Result<NamedOrganization, GatewayError>,
     ) -> Vec<Command> {
         if let Err(error) = &answer
             && self.ended(ticket, error)

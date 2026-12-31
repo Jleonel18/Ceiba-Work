@@ -3,8 +3,10 @@
 
 use ceiba_ui::gateway::{OrganizationMember, OrganizationRole};
 use ceiba_ui::screens::account::Loadable;
+use ceiba_ui::screens::create::NameError;
 use ceiba_ui::screens::organization::{
-    CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, ResetCodeNotice, RoleRefusal,
+    CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, RenameForm, RenameNotice,
+    ResetCodeNotice, RoleRefusal,
 };
 use ceiba_ui::{Msg, Screen};
 use leptos::ev;
@@ -91,6 +93,8 @@ pub fn OrganizationScreen() -> impl IntoView {
     let t = move || store.texts();
     let manages = move || store.organization(|page| page.manages());
     let name = move || store.organization_name();
+    // Drawn once: the focus comes back to it when its window closes.
+    let renames = Memo::new(move |_| manages());
     // The row whose menu is open, and where to draw it.
     let menu = RwSignal::new(None::<(String, f64, f64)>);
     let escape = window_event_listener(ev::keydown, move |ev: ev::KeyboardEvent| {
@@ -135,6 +139,13 @@ pub fn OrganizationScreen() -> impl IntoView {
             }
             OrganizationNotice::RoleRefused { username, refusal } => {
                 view! { <RoleRefusedNotice username=username refusal=refusal/> }.into_any()
+            }
+            OrganizationNotice::Renamed => {
+                let title = move || {
+                    let (before, after) = t().rename_organization.renamed;
+                    format!("{before}{}{after}", store.organization_name())
+                };
+                view! { <TextNotice title=title detail=move || t().rename_organization.renamed_detail.to_owned() dot="dot member"/> }.into_any()
             }
             OrganizationNotice::ChangedMeanwhile => view! { <NoticeBox notice=move || t().changed_meanwhile dot="dot signal"/> }.into_any(),
             OrganizationNotice::NotAllowed => view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any(),
@@ -225,6 +236,11 @@ pub fn OrganizationScreen() -> impl IntoView {
             <main>
                 <div class="head">
                     <div><h1>{name}</h1><p>{lead}</p></div>
+                    {move || renames.get().then(|| view! {
+                        <button class="btn second" type="button" on:click=move |_| store.send(Msg::RenameOrganizationPressed)>
+                            {move || t().rename_organization.button}
+                        </button>
+                    })}
                 </div>
                 <OwnershipStatus offered=true/>
                 <div class="status" role="status">{notice}</div>
@@ -509,6 +525,7 @@ enum Open {
     /// By name.
     Administer(String),
     Regenerate,
+    Rename,
 }
 
 #[component]
@@ -527,6 +544,7 @@ fn Dialog() -> impl IntoView {
                 Open::Administer(project.name.clone())
             }
             Some(OrganizationDialog::RegenerateTeamCode { .. }) => Open::Regenerate,
+            Some(OrganizationDialog::Rename(_)) => Open::Rename,
             None => Open::None,
         })
     });
@@ -539,6 +557,7 @@ fn Dialog() -> impl IntoView {
         }
         Open::Administer(name) => view! { <AdministerDialog name=name/> }.into_any(),
         Open::Regenerate => view! { <RegenerateDialog/> }.into_any(),
+        Open::Rename => view! { <RenameDialog/> }.into_any(),
     }
 }
 
@@ -737,6 +756,82 @@ fn ResetCodeDialog(username: String) -> impl IntoView {
                 </div>
                 <div class="dlg-body">{body}</div>
                 {foot}
+            </form>
+        </Modal>
+    }
+}
+
+/// What the open window of the name says; nothing when it is not open.
+fn rename_form<T: Default>(store: crate::store::Store, read: impl FnOnce(&RenameForm) -> T) -> T {
+    store.organization(|page| match page.dialog() {
+        Some(OrganizationDialog::Rename(form)) => read(form),
+        _ => T::default(),
+    })
+}
+
+/// Write a new name for the organization (E18-8).
+#[component]
+fn RenameDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let error = Memo::new(move |_| rename_form(store, RenameForm::name_error));
+    let notice = Memo::new(move |_| rename_form(store, |form| form.notice().cloned()));
+    let notice = move || {
+        notice.get().map(|notice| match notice {
+            RenameNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
+            RenameNotice::ChangedMeanwhile(now) => {
+                let detail = move || match &now {
+                    Some(name) => {
+                        let (before, after) = t().rename_organization.now_named;
+                        format!("{before}{name}{after}")
+                    }
+                    None => t().rename_organization.check_name.to_owned(),
+                };
+                view! {
+                    <TextNotice title=move || t().rename_organization.changed.to_owned() detail=detail dot="dot signal"/>
+                }
+                .into_any()
+            }
+        })
+    };
+    view! {
+        <Modal title_id="org-title" help_id="org-help">
+            <form class="join" novalidate on:submit=confirm>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="org-title">{move || t().rename_organization.title}</h2>
+                        <p id="org-help">{move || t().rename_organization.help}</p>
+                    </div>
+                    <CloseButton/>
+                </div>
+                <div class="dlg-body">
+                    <div class="field">
+                        <label class="label" for="new-org-name">{move || t().organization_name}</label>
+                        <input
+                            id="new-org-name"
+                            class="input"
+                            autocomplete="organization"
+                            autocapitalize="words"
+                            autofocus
+                            aria-invalid=move || error.get().is_some().to_string()
+                            aria-describedby="new-org-name-msg"
+                            readonly=dialog_sending
+                            prop:value=move || rename_form(store, |form| form.name().to_owned())
+                            on:input=move |ev| store.send(Msg::OrganizationNameChanged(event_target_value(&ev)))
+                        />
+                        <div id="new-org-name-msg">
+                            {move || error.get().map(|error| {
+                                let message = match error {
+                                    NameError::Missing => t().organization_missing,
+                                    NameError::TooLong => t().organization_name_too_long,
+                                };
+                                view! { <p class="err"><i class="dot sm signal"></i>{message}</p> }
+                            })}
+                        </div>
+                    </div>
+                    {notice}
+                </div>
+                <ConfirmFoot label=move || t().rename_organization.save sending=dialog_sending/>
             </form>
         </Modal>
     }

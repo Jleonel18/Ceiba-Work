@@ -232,6 +232,7 @@ a {
   margin: 6px 0 0;
 }
 .notice b {
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-weight: 600;
   display: block;
@@ -663,6 +664,8 @@ a {
   flex-wrap: wrap;
 }
 h1 {
+  /* a name of one long word breaks instead of widening the page (E18-8) */
+  overflow-wrap: anywhere;
   font-size: 40px;
   font-weight: 600;
   letter-spacing: -0.03em;
@@ -1243,6 +1246,13 @@ dialog .field .help {
   background: var(--white);
   box-shadow: 0 0 0 1px var(--rule);
 }
+.who .org {
+  display: block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .who .chev {
   color: var(--ink-3);
 }
@@ -1456,6 +1466,7 @@ dialog .field .help {
   letter-spacing: 0.3em;
 }
 .codebox p {
+  overflow-wrap: anywhere;
   font-size: 13px;
   color: var(--ink-2);
   text-wrap: pretty;

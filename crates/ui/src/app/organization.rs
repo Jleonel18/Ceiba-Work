@@ -13,7 +13,7 @@ use crate::screens::ownership::OwnershipDialog;
 use crate::screens::project::{ProjectDialog, ProjectTab, ProjectView};
 
 impl App {
-    fn organization_page_mut(&mut self) -> Option<&mut OrganizationPage> {
+    pub(super) fn organization_page_mut(&mut self) -> Option<&mut OrganizationPage> {
         match &mut self.screen {
             Screen::Organization(page) => Some(page),
             _ => None,
@@ -331,6 +331,7 @@ impl App {
                     project.id.clone(),
                 )]
             }
+            OrganizationDialog::Rename(_) => self.submit_rename(ticket, organization),
             OrganizationDialog::RegenerateTeamCode { pending } => {
                 *pending = Some(ticket);
                 vec![Command::RegenerateTeamCode(ticket, organization)]
@@ -404,6 +405,7 @@ impl App {
                 | OrganizationDialog::AdministerProject { pending, .. }
                 | OrganizationDialog::RegenerateTeamCode { pending },
             ) => *pending == Some(ticket),
+            Some(OrganizationDialog::Rename(form)) => form.pending == Some(ticket),
             None => false,
         };
         if sent { page.dialog.clone() } else { None }

@@ -86,9 +86,10 @@ pub struct MyOrganization {
     pub expelled: bool,
 }
 
-/// The organization one has just joined (E18-2) or founded (E18-1).
+/// The organization one has just joined (E18-2), founded (E18-1) or renamed
+/// (E18-8), with its name as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnteredOrganization {
+pub struct NamedOrganization {
     pub id: OrganizationId,
     pub name: String,
 }
@@ -1623,10 +1624,10 @@ pub trait Gateway {
 
     /// `POST /account/organizations` (E18-1): one more, and one is its
     /// owner.
-    async fn found_another(&self, name: &str) -> Result<EnteredOrganization, GatewayError>;
+    async fn found_another(&self, name: &str) -> Result<NamedOrganization, GatewayError>;
 
     /// `POST /organizations/join` (E18-2): one more, with its team code.
-    async fn join_organization(&self, code: &str) -> Result<EnteredOrganization, GatewayError>;
+    async fn join_organization(&self, code: &str) -> Result<NamedOrganization, GatewayError>;
 
     /// `GET /plugins` (E11-4): the catalogue. No session needed.
     async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError>;
@@ -1756,6 +1757,15 @@ pub trait Gateway {
         &self,
         organization: &OrganizationId,
     ) -> Result<Vec<OrganizationMember>, GatewayError>;
+
+    /// `PUT /organizations/{org}/name` (E18-8, D108): `seen` is the name on
+    /// screen.
+    async fn rename_organization(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        seen: &str,
+    ) -> Result<NamedOrganization, GatewayError>;
 
     /// `GET /organizations/{org}/team-code` (E1-8).
     async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError>;

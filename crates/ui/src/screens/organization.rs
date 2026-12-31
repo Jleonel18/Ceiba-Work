@@ -6,6 +6,7 @@ use crate::app::Ticket;
 use crate::gateway::{Failure, IssuedResetCode, OrganizationMember, OrganizationRole, RequestId};
 use crate::screens::account::Loadable;
 use crate::screens::administration::{NamedProject, ProjectsSection};
+use crate::screens::create::NameError;
 
 /// Which people the table shows. Only those who may readmit see the
 /// expelled ones; the API leaves them out for everyone else.
@@ -46,6 +47,8 @@ pub enum OrganizationNotice {
         username: String,
         refusal: RoleRefusal,
     },
+    /// The organization has the name the person gave it (E18-8).
+    Renamed,
     /// `changed_meanwhile`: the list was loaded again.
     ChangedMeanwhile,
     /// `not_allowed`: the role changed meanwhile; the page was loaded again.
@@ -89,6 +92,55 @@ pub enum ResetCodeNotice {
     Failed(Failure),
 }
 
+/// Why the organization was not renamed, said inside its window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameNotice {
+    /// `changed_meanwhile`: with the name it has now, once it is known.
+    ChangedMeanwhile(Option<String>),
+    /// Anything else, explained by its kind (E19-3).
+    Failed(Failure),
+}
+
+/// The window to change the name of the organization (E18-8, D108).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameForm {
+    pub(crate) name: String,
+    /// The name the person knows it has.
+    pub(crate) seen: String,
+    pub(crate) pending: Option<Ticket>,
+    pub(crate) name_error: Option<NameError>,
+    pub(crate) notice: Option<RenameNotice>,
+}
+
+impl RenameForm {
+    pub(crate) fn of(name: String) -> Self {
+        Self {
+            seen: name.clone(),
+            name,
+            pending: None,
+            name_error: None,
+            notice: None,
+        }
+    }
+
+    /// As written, with the spaces around it.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn name_error(&self) -> Option<NameError> {
+        self.name_error
+    }
+
+    pub fn notice(&self) -> Option<&RenameNotice> {
+        self.notice.as_ref()
+    }
+}
+
 /// The dialog open on the page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrganizationDialog {
@@ -115,6 +167,8 @@ pub enum OrganizationDialog {
         project: NamedProject,
         pending: Option<Ticket>,
     },
+    /// Write a new name (E18-8).
+    Rename(RenameForm),
     /// Confirm a new team code (E1-8).
     RegenerateTeamCode { pending: Option<Ticket> },
 }
@@ -122,6 +176,7 @@ pub enum OrganizationDialog {
 impl OrganizationDialog {
     pub fn is_sending(&self) -> bool {
         match self {
+            Self::Rename(form) => form.is_sending(),
             Self::Expel { pending, .. }
             | Self::ResetCode { pending, .. }
             | Self::ChangeRole { pending, .. }
