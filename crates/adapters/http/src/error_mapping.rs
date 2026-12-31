@@ -28,11 +28,11 @@ use ceiba_identity::application::ports::{SecurityError, StorageError};
 use ceiba_identity::application::{
     AuthenticateAccessTokenError, AuthenticateError, ChangeOrganizationRoleError,
     ChangePasswordError, CompletePasswordResetError, CreateAccessTokenError,
-    DeactivateAccountError, ExpelMemberError, FoundOrganizationError, IssuePasswordResetError,
-    JoinOrganizationError, ListMembersError, LogInError, LogOutError, OfferOwnershipError,
-    OpenLocalWorkspaceError, OwnershipTransferError, ReadmitMemberError, RegenerateTeamCodeError,
-    RegisterWithTeamCodeError, RevokeAccessTokenError, ViewOwnershipTransferError,
-    ViewTeamCodeError,
+    DeactivateAccountError, ExpelMemberError, FoundAnotherOrganizationError,
+    FoundOrganizationError, IssuePasswordResetError, JoinOrganizationError, ListMembersError,
+    LogInError, LogOutError, OfferOwnershipError, OpenLocalWorkspaceError, OwnershipTransferError,
+    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError, RevokeAccessTokenError,
+    ViewOwnershipTransferError, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
@@ -216,6 +216,19 @@ impl From<RegisterWithTeamCodeError> for ApiError {
             RegisterWithTeamCodeError::EmailTaken => conflict("email_taken"),
             RegisterWithTeamCodeError::Storage(error) => error.into(),
             RegisterWithTeamCodeError::Security(error) => error.into(),
+        }
+    }
+}
+
+impl From<FoundAnotherOrganizationError> for ApiError {
+    fn from(error: FoundAnotherOrganizationError) -> Self {
+        match error {
+            FoundAnotherOrganizationError::NotAllowed => Self::not_allowed(),
+            FoundAnotherOrganizationError::OrganizationName(violation) => violation.into(),
+            FoundAnotherOrganizationError::TooMany => conflict("organization_limit_reached"),
+            FoundAnotherOrganizationError::Changed => changed_meanwhile(),
+            FoundAnotherOrganizationError::Storage(error) => error.into(),
+            FoundAnotherOrganizationError::Security(error) => error.into(),
         }
     }
 }

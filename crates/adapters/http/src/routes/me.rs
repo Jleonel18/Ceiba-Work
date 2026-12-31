@@ -19,6 +19,9 @@ pub(crate) struct MeResponse {
     username: String,
     email: Option<String>,
     organizations: Vec<OrganizationResponse>,
+    /// Whether this server lets people found organizations (E18-1), so the
+    /// client only offers it where it does.
+    may_found_organizations: bool,
 }
 
 #[derive(Serialize)]
@@ -61,6 +64,8 @@ pub(crate) async fn show<P: IdentityPorts>(
                 expelled: organization.expelled,
             })
             .collect(),
+        may_found_organizations: !state.config.local_mode
+            && state.config.max_owned_organizations > 0,
     };
     Ok(([session::no_store()], Json(body)))
 }

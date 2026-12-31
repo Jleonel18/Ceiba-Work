@@ -1,5 +1,6 @@
 use std::fmt;
 
+use ceiba_identity::application::DEFAULT_MAX_OWNED_ORGANIZATIONS;
 use ceiba_identity::domain::{LoginThrottlePolicy, SessionPolicy};
 
 /// The fewest characters an operator's metrics bearer token may contain.
@@ -108,6 +109,11 @@ pub struct HttpConfig {
     /// may weigh together (`CEIBA_ATTACHMENTS_MAX_MIB`, D82). `None` for no
     /// limit, as on the desktop, whose disk is of whoever uses it.
     pub attachment_bytes_per_organization: Option<u64>,
+    /// How many organizations a person may own to found one more
+    /// (`CEIBA_MAX_OWNED_ORGANIZATIONS`, D107). With zero nobody founds
+    /// any besides the first one of the server, and the interface does not
+    /// offer it.
+    pub max_owned_organizations: u32,
     /// Local mode, for the desktop (E13-1, D63). The adapter reads no
     /// cookie: every request acts as the workspace's local account, and
     /// answers as without a session while the workspace is not open. It
@@ -136,6 +142,7 @@ impl Default for HttpConfig {
                 .map(std::num::NonZeroUsize::get)
                 .unwrap_or(1),
             attachment_bytes_per_organization: Some(DEFAULT_ATTACHMENT_BYTES_PER_ORGANIZATION),
+            max_owned_organizations: DEFAULT_MAX_OWNED_ORGANIZATIONS,
             local_mode: false,
             metrics_token: None,
         }

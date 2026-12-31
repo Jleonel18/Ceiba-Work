@@ -16,8 +16,7 @@ fn join(code: &str) -> Call<'static> {
         .with_body(json!({ "team_code": code }))
 }
 
-/// Stored behind the ports: nothing founds a second organization yet
-/// (E18-1).
+/// Stored behind the ports, with an owner no scenario names.
 #[given(expr = "que en el servidor existe también la organización {string} con el código {string}")]
 async fn another_organization(world: &mut HttpWorld, name: String, code: String) {
     let now = world.ports.clock.now();

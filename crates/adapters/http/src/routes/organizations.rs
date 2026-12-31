@@ -1,10 +1,13 @@
 //! `/organizations`: founding the first organization (E1-1) and joining
-//! another one (E18-2).
+//! another one (E18-2); and `/account/organizations`: founding one more with
+//! the account of the session (E18-1).
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use ceiba_identity::application::{FoundOrganization, FoundOrganizationCommand, JoinOrganization};
+use ceiba_identity::application::{
+    FoundAnotherOrganization, FoundOrganization, FoundOrganizationCommand, JoinOrganization,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -61,14 +64,48 @@ pub(crate) async fn found<P: IdentityPorts>(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct JoinRequest {
-    team_code: String,
+pub(crate) struct FoundAnotherRequest {
+    organization_name: String,
 }
 
+/// An organization the person of the session has just entered.
 #[derive(Serialize)]
-pub(crate) struct JoinResponse {
+pub(crate) struct EnteredResponse {
     organization_id: String,
     name: String,
+}
+
+/// `POST /account/organizations`: the person of the session founds one more
+/// organization and becomes its Owner.
+pub(crate) async fn found_another<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    JsonBody(request): JsonBody<FoundAnotherRequest>,
+) -> Result<(StatusCode, Json<EnteredResponse>), ApiError> {
+    let ports = &*state.ports;
+    let founded = FoundAnotherOrganization::new(
+        ports.accounts(),
+        ports.organizations(),
+        ports.events(),
+        ports.clock(),
+        ports.ids(),
+        ports.team_codes(),
+        state.config.max_owned_organizations,
+    )
+    .execute(session.account_id, &request.organization_name)
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(EnteredResponse {
+            organization_id: wire::id(founded.id.as_id()),
+            name: founded.name,
+        }),
+    ))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct JoinRequest {
+    team_code: String,
 }
 
 /// `POST /organizations/join`: the person of the session joins one more
@@ -77,7 +114,7 @@ pub(crate) async fn join<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
     JsonBody(request): JsonBody<JoinRequest>,
-) -> Result<(StatusCode, Json<JoinResponse>), ApiError> {
+) -> Result<(StatusCode, Json<EnteredResponse>), ApiError> {
     let ports = &*state.ports;
     let joined = JoinOrganization::new(
         ports.accounts(),
@@ -90,7 +127,7 @@ pub(crate) async fn join<P: IdentityPorts>(
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(JoinResponse {
+        Json(EnteredResponse {
             organization_id: wire::id(joined.id.as_id()),
             name: joined.name,
         }),

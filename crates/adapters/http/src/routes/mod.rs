@@ -190,10 +190,11 @@ fn local_only<P: IdentityPorts>() -> Router<AppState<P>> {
 
 /// The routes of the server that act as the account of the session and
 /// make no sense with a single person (D63): sessions, the password,
-/// deactivating the account, joining another organization (E18-2), the
-/// team code, expelling, appointing admins,
-/// administering any project (E3-4), and the project's code and members. Also what is reached from outside: `/mcp`, with a personal
-/// token, and those tokens (D73).
+/// deactivating the account, founding one more organization (E18-1), joining
+/// another one (E18-2), the team code, expelling, appointing admins,
+/// administering any project (E3-4), and the project's code and members.
+/// Also what is reached from outside: `/mcp`, with a personal token, and
+/// those tokens (D73).
 fn server_only<P: McpPorts>() -> Router<AppState<P>> {
     Router::new()
         .route("/mcp", post(mcp::receive::<P>))
@@ -210,6 +211,10 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
         .route("/sessions/{id}", delete(sessions::log_out::<P>))
         .route("/account/password", put(account::change_password::<P>))
         .route("/account/deactivation", post(account::deactivate::<P>))
+        .route(
+            "/account/organizations",
+            post(organizations::found_another::<P>),
+        )
         .route("/organizations/join", post(organizations::join::<P>))
         .route("/organizations/{org}/members", get(members::list::<P>))
         .route(
