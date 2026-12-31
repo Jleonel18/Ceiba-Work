@@ -1800,7 +1800,7 @@ async fn cannot_expel(world: &mut IdentityWorld, actor: String, username: String
     );
 }
 
-async fn regenerate_team_code(
+pub(crate) async fn regenerate_team_code(
     world: &IdentityWorld,
     username: &str,
 ) -> Result<String, RegenerateTeamCodeError> {

@@ -41,6 +41,7 @@ pub mod ports;
 mod reactivate_account;
 mod regenerate_team_code;
 mod register_with_team_code;
+mod rename_organization;
 mod reset_password;
 mod transfer_ownership;
 mod view_my_account;
@@ -90,6 +91,7 @@ pub use regenerate_team_code::{RegenerateTeamCode, RegenerateTeamCodeError};
 pub use register_with_team_code::{
     RegisterWithTeamCode, RegisterWithTeamCodeCommand, RegisterWithTeamCodeError,
 };
+pub use rename_organization::{RenameOrganization, RenameOrganizationError, RenamedOrganization};
 pub use reset_password::{
     CompletePasswordReset, CompletePasswordResetCommand, CompletePasswordResetError,
     IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,

@@ -1248,6 +1248,58 @@ pub async fn simultaneous_saves_of_one_organization_save_exactly_one<O: Organiza
     );
 }
 
+/// A renaming and a new team code made on the same copy (E18-8, E1-8): the
+/// second would put back what the first replaced, so it is refused, and on
+/// the copy as it is now both stay.
+pub async fn a_renaming_never_undoes_another_change<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let before = stored_event_ids().await;
+    let renamed = |organization: &Organization| {
+        let mut renamed = organization.clone();
+        let name = OrganizationName::new("Ñandú & Cía. «Norte»").unwrap();
+        let event = renamed
+            .rename(name, "Ceiba", &ana.owner, new_id, later())
+            .unwrap()
+            .unwrap();
+        (renamed, event)
+    };
+
+    let (stale, stale_event) = renamed(&ana.organization);
+    let (regenerated, _) = regenerated(&ana.organization, another_team_code());
+    let outcome = organizations
+        .save_organization(&regenerated, &ana.owner, &[])
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Saved);
+    let outcome = organizations
+        .save_organization(&stale, &ana.owner, std::slice::from_ref(&stale_event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Stale);
+
+    let current = organizations.find_by_id(ana.organization.id()).await;
+    let (again, event) = renamed(&current.unwrap().unwrap());
+    let outcome = organizations
+        .save_organization(&again, &ana.owner, std::slice::from_ref(&event))
+        .await
+        .unwrap();
+    assert_eq!(outcome, SaveOrganizationOutcome::Saved);
+
+    let stored = organizations.find_by_id(ana.organization.id()).await;
+    let stored = stored.unwrap().unwrap();
+    assert_eq!(stored_fields(&stored), stored_fields(&again));
+    assert_eq!(stored.name().as_str(), "Ñandú & Cía. «Norte»");
+    assert!(stored.team_code().matches(&another_team_code()));
+    assert_eq!(
+        sorted(stored_event_ids().await),
+        sorted([before, vec![event.id()]].concat())
+    );
+}
+
 /// The membership the change was authorized with must still be the stored
 /// one, at the same revision and not expelled: whoever loses the authority
 /// while acting never gets the change saved.

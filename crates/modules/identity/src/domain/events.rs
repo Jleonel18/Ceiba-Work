@@ -57,6 +57,16 @@ pub enum IdentityEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
+    /// The Owner or an Admin changed the name of the organization (E18-8).
+    OrganizationRenamed {
+        event_id: Id,
+        organization_id: OrganizationId,
+        previous_name: OrganizationName,
+        name: OrganizationName,
+        /// The Owner or the Admin who changed it.
+        account_id: AccountId,
+        occurred_at: Timestamp,
+    },
     /// An account joined an organization with its team code, as a Member.
     MemberJoinedOrganization {
         event_id: Id,
@@ -233,6 +243,7 @@ impl IdentityEvent {
             Self::AccountReactivated { .. } => "AccountReactivated",
             Self::OrganizationFounded { .. } => "OrganizationFounded",
             Self::TeamCodeRegenerated { .. } => "TeamCodeRegenerated",
+            Self::OrganizationRenamed { .. } => "OrganizationRenamed",
             Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
             Self::MemberExpelled { .. } => "MemberExpelled",
             Self::MemberReadmitted { .. } => "MemberReadmitted",
@@ -262,6 +273,7 @@ impl IdentityEvent {
             | Self::AccountReactivated { event_id, .. }
             | Self::OrganizationFounded { event_id, .. }
             | Self::TeamCodeRegenerated { event_id, .. }
+            | Self::OrganizationRenamed { event_id, .. }
             | Self::MemberJoinedOrganization { event_id, .. }
             | Self::MemberExpelled { event_id, .. }
             | Self::MemberReadmitted { event_id, .. }
@@ -291,6 +303,7 @@ impl IdentityEvent {
             | Self::AccountReactivated { account_id, .. }
             | Self::OrganizationFounded { account_id, .. }
             | Self::TeamCodeRegenerated { account_id, .. }
+            | Self::OrganizationRenamed { account_id, .. }
             | Self::MemberJoinedOrganization { account_id, .. }
             | Self::MemberExpelled { account_id, .. }
             | Self::MemberReadmitted { account_id, .. }
@@ -319,6 +332,7 @@ impl IdentityEvent {
             | Self::AccountReactivated { occurred_at, .. }
             | Self::OrganizationFounded { occurred_at, .. }
             | Self::TeamCodeRegenerated { occurred_at, .. }
+            | Self::OrganizationRenamed { occurred_at, .. }
             | Self::MemberJoinedOrganization { occurred_at, .. }
             | Self::MemberExpelled { occurred_at, .. }
             | Self::MemberReadmitted { occurred_at, .. }
@@ -347,6 +361,9 @@ impl IdentityEvent {
                 organization_id, ..
             }
             | Self::TeamCodeRegenerated {
+                organization_id, ..
+            }
+            | Self::OrganizationRenamed {
                 organization_id, ..
             }
             | Self::MemberJoinedOrganization {

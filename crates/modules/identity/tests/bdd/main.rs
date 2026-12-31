@@ -10,6 +10,7 @@ mod activation;
 mod founding;
 mod joining;
 mod ownership;
+mod renaming;
 mod steps;
 mod support;
 
@@ -110,6 +111,11 @@ pub struct IdentityWorld {
     pub founding: Option<Result<(), ceiba_identity::application::FoundAnotherOrganizationError>>,
     pub simultaneous_foundings:
         Vec<Result<(), ceiba_identity::application::FoundAnotherOrganizationError>>,
+    /// Result of the last attempt to rename the organization, as its name,
+    /// and of two attempts at the same time (E18-8).
+    pub renaming: Option<Result<String, ceiba_identity::application::RenameOrganizationError>>,
+    pub simultaneous_renamings:
+        Vec<Result<String, ceiba_identity::application::RenameOrganizationError>>,
     /// Whether each of two things done at the same time was saved.
     pub saved_at_once: Vec<bool>,
     /// Results of two expulsions attempted at the same time.

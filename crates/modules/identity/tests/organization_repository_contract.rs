@@ -232,6 +232,15 @@ fn simultaneous_saves_of_one_organization_save_exactly_one() {
 }
 
 #[test]
+fn a_renaming_never_undoes_another_change() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_renaming_never_undoes_another_change(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
 fn an_organization_change_by_an_actor_that_changed_is_refused() {
     let accounts = InMemoryAccountRepository::default();
     block_on(

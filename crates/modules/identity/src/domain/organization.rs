@@ -91,6 +91,8 @@ pub enum OrganizationAction {
     /// Replace the team code with a new one, so the previous one no longer
     /// admits anybody (E1-8).
     RegenerateTeamCode,
+    /// Change the name of the organization (E18-8).
+    Rename,
     /// Create a project in the organization and become its admin (E2-1).
     /// The projects module asks through `CheckOrganizationPermission` (D24).
     CreateProjects,
@@ -118,8 +120,8 @@ impl OrganizationRole {
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
             AdministerProjects, AnswerOwnershipTransfer, ConfigureAi, CreateProjects, ExpelMembers,
-            IssuePasswordReset, ManageAdmins, ManagePlugins, RegenerateTeamCode, UseProjects,
-            ViewMemberEmails, ViewMembers, ViewTeamCode,
+            IssuePasswordReset, ManageAdmins, ManagePlugins, RegenerateTeamCode, Rename,
+            UseProjects, ViewMemberEmails, ViewMembers, ViewTeamCode,
         };
         match self {
             Self::Owner => true,
@@ -129,6 +131,7 @@ impl OrganizationRole {
                     | ViewMemberEmails
                     | ViewTeamCode
                     | RegenerateTeamCode
+                    | Rename
                     | IssuePasswordReset
                     | ExpelMembers
                     | ManageAdmins
@@ -155,6 +158,16 @@ impl OrganizationRole {
         match self {
             Self::Owner => false,
             Self::Admin | Self::Member => true,
+        }
+    }
+
+    /// Whether the name this role gives to the organization stays even if
+    /// someone else changed it meanwhile (E18-8, D108). The Owner has more
+    /// authority than the Admins, who are told and decide again.
+    pub fn rename_prevails(self) -> bool {
+        match self {
+            Self::Owner => true,
+            Self::Admin | Self::Member => false,
         }
     }
 
@@ -199,6 +212,11 @@ pub enum ReadmitViolation {
     OwnAccount,
     NotExpelled,
 }
+
+/// The organization was not renamed: its name is no longer the one the actor
+/// saw (E18-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NameChangedMeanwhile;
 
 /// The code given to join is not the team code of the organization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +313,39 @@ impl Organization {
             account_id: regenerated_by,
             occurred_at: now,
         }
+    }
+
+    /// Changes the name (E18-8). `seen` is the name `actor` was looking at:
+    /// when it is no longer this one, only the name of a role that prevails
+    /// is taken ([`OrganizationRole::rename_prevails`]). The name it already
+    /// has changes nothing and announces nothing, whatever was seen, so
+    /// repeating a change is safe. Whether `actor` may rename at all is the
+    /// use case's to check.
+    pub fn rename(
+        &mut self,
+        name: OrganizationName,
+        seen: &str,
+        actor: &OrganizationMember,
+        event_id: impl FnOnce() -> Id,
+        now: Timestamp,
+    ) -> Result<Option<IdentityEvent>, NameChangedMeanwhile> {
+        if name == self.name {
+            return Ok(None);
+        }
+        if seen != self.name.as_str() && !actor.role().rename_prevails() {
+            return Err(NameChangedMeanwhile);
+        }
+        let previous_name = std::mem::replace(&mut self.name, name);
+        self.revision = self.revision.saturating_add(1);
+        self.updated_at = now;
+        Ok(Some(IdentityEvent::OrganizationRenamed {
+            event_id: event_id(),
+            organization_id: self.id,
+            previous_name,
+            name: self.name.clone(),
+            account_id: actor.account_id(),
+            occurred_at: now,
+        }))
     }
 
     /// Rebuilds an organization from stored data. It emits no event.
@@ -844,6 +895,69 @@ mod tests {
         assert_eq!(event.name(), "TeamCodeRegenerated");
         assert_eq!(event.account_id(), owner.account_id());
         assert_eq!(event.organization_id(), Some(organization.id()));
+    }
+
+    fn name(text: &str) -> OrganizationName {
+        OrganizationName::new(text).unwrap()
+    }
+
+    #[test]
+    fn renaming_replaces_the_name_and_announces_both() {
+        let (mut organization, owner, _) = founded();
+        let event_id = new_id();
+        let now = at("2027-01-02T10:00:00Z");
+
+        let event = organization
+            .rename(name("Taller"), "Ceiba", &owner, || event_id, now)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(organization.name().as_str(), "Taller");
+        assert!(organization.team_code().matches(&code()));
+        assert_eq!(organization.revision(), Organization::FIRST_REVISION + 1);
+        assert_eq!(organization.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::OrganizationRenamed {
+                event_id,
+                organization_id: organization.id(),
+                previous_name: name("Ceiba"),
+                name: name("Taller"),
+                account_id: owner.account_id(),
+                occurred_at: now,
+            }
+        );
+        assert_eq!(event.name(), "OrganizationRenamed");
+        assert_eq!(event.id(), event_id);
+        assert_eq!(event.account_id(), owner.account_id());
+        assert_eq!(event.occurred_at(), now);
+        assert_eq!(event.organization_id(), Some(organization.id()));
+    }
+
+    #[test]
+    fn only_the_name_of_the_owner_stays_over_one_not_seen() {
+        let (mut organization, owner, _) = founded();
+        let now = at("2027-01-02T10:00:00Z");
+        let admin = OrganizationMember::new(
+            organization.id(),
+            AccountId::new(new_id()),
+            OrganizationRole::Admin,
+            now,
+        );
+
+        let refused = organization.rename(name("Sur"), "Otro", &admin, new_id, now);
+        assert_eq!(refused, Err(NameChangedMeanwhile));
+        assert_eq!(organization.name().as_str(), "Ceiba");
+        assert_eq!(organization.revision(), Organization::FIRST_REVISION);
+
+        let renamed = organization.rename(name("Norte"), "Otro", &owner, new_id, now);
+        assert!(matches!(renamed, Ok(Some(_))));
+        assert_eq!(organization.name().as_str(), "Norte");
+
+        // The name it has already, whatever was seen.
+        let same = organization.rename(name("Norte"), "Otro", &admin, new_id, now);
+        assert_eq!(same, Ok(None));
+        assert_eq!(organization.revision(), Organization::FIRST_REVISION + 1);
     }
 
     #[test]

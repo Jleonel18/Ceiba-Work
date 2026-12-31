@@ -792,6 +792,16 @@ async fn organization_simultaneous_saves_of_one_organization_save_exactly_one() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn organization_a_renaming_never_undoes_another_change() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_renaming_never_undoes_another_change(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn organization_an_organization_change_by_an_actor_that_changed_is_refused() {
     let database = TestDatabase::create().await;
     organization_contract::an_organization_change_by_an_actor_that_changed_is_refused(
