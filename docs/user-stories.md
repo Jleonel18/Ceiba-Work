@@ -161,6 +161,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E9-1 | S10    | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. | ✅   |
 | E9-2 | S10    | As a **user**, I want to see the bell with unread notifications and mark them as read.                                                                      | ✅   |
+| E9-3 | —      | As a **user** who belongs to several organizations, I want to see in my menu how many unread notifications I have in each one, and a dot on my avatar if there are any in another, so that I find out without switching; the bell keeps showing only those of the one open. |      |
 
 ### E10 · Reports and activity
 

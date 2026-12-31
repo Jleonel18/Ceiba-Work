@@ -1927,7 +1927,7 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Las direcciones no dicen la organización:** si la que está abierta no tiene el proyecto, la interfaz pregunta a las demás de la persona y abre la que lo tiene, en la misma página y con la misma tarea. La abierta siempre gana, así que con la misma clave en dos (`CEI`) la dirección con la clave lleva a la abierta. Si a alguna no se le pudo preguntar y ninguna lo tiene, ofrece reintentar en vez de decir que no existe. No hay endpoint nuevo, así que quien no está en el proyecto no averigua nada.
 - **La lista se pone al día al abrir el menú,** sin bloquearlo: organizaciones a las que se unió, expulsiones, readmisiones y roles nuevos. Si la abierta expulsó a la persona, se abre otra con un aviso que nombra la que perdió; si no queda ninguna, la pantalla de quien fue expulsado. Si no se puede preguntar, queda lo que había.
 - **El modo local** no cambia: tiene una organización. No cambia la API ni hay migración.
-- **Fuera:** la clave propia de la organización en la dirección, `NORTE/CEI` (E18-10); una campana que sume los avisos de todas; fundar otra (E18-1) y salir de una (E18-9).
+- **Fuera:** la clave propia de la organización en la dirección, `NORTE/CEI` (E18-10); una campana que sume los avisos de todas (el número de avisos sin leer de cada una en el menú es E9-3); fundar otra (E18-1) y salir de una (E18-9).
 
 ## Sin decidir
 

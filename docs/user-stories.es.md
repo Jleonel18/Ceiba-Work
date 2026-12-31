@@ -161,6 +161,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E9-1 | S10    | Como **miembro**, quiero un aviso cuando me asignan, me mencionan o comentan, cambian el estado o adjuntan algo en lo que sigo. | ✅    |
 | E9-2 | S10    | Como **usuario**, quiero ver la campana con los avisos no leídos y marcarlos como leídos.                                       | ✅    |
+| E9-3 | —      | Como **usuario** que pertenece a varias organizaciones, quiero ver en mi menú cuántos avisos sin leer tengo en cada una, y un punto en mi avatar si los hay en otra, para enterarme sin cambiar de organización; la campana sigue mostrando solo los de la abierta. |       |
 
 ### E10 · Informes y actividad
 

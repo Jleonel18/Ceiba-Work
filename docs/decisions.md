@@ -1928,7 +1928,7 @@ Date of this round: November 10, 2026.
 - **Addresses do not say the organization:** if the one open does not have the project, the interface asks the person's others and opens the one that has it, on the same page and with the same issue. The one open always wins, so with the same key in two (`CEI`) the address with the key leads to the one open. If any could not be asked and none has it, it offers to retry instead of saying that it does not exist. There is no new endpoint, so whoever is not in the project learns nothing.
 - **The list is brought up to date on opening the menu,** without blocking it: organizations joined, expulsions, readmissions and new roles. If the one open expelled the person, another one opens with a notice that names the one lost; if none is left, the screen of the expelled. If it cannot be asked, what there was stays.
 - **Local mode** does not change: it has one organization. There is no change to the API and no migration.
-- **Out:** the organization's own key in the address, `NORTE/CEI` (E18-10); a bell that adds up the notifications of all of them; founding another (E18-1) and leaving one (E18-9).
+- **Out:** the organization's own key in the address, `NORTE/CEI` (E18-10); a bell that adds up the notifications of all of them (the unread count of each one in the menu is E9-3); founding another (E18-1) and leaving one (E18-9).
 
 ## Undecided
 
