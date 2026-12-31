@@ -30,6 +30,7 @@ mod mvp;
 mod notifications;
 mod ownership;
 mod plugins;
+mod renaming;
 mod reports;
 mod request_id;
 mod rules;

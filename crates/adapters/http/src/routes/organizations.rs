@@ -1,17 +1,18 @@
 //! `/organizations`: founding the first organization (E1-1) and joining
-//! another one (E18-2); and `/account/organizations`: founding one more with
-//! the account of the session (E18-1).
+//! another one (E18-2); `/account/organizations`: founding one more with the
+//! account of the session (E18-1); and `/organizations/{org}/name` (E18-8).
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use ceiba_identity::application::{
     FoundAnotherOrganization, FoundOrganization, FoundOrganizationCommand, JoinOrganization,
+    RenameOrganization,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
-use crate::json::JsonBody;
+use crate::json::{JsonBody, PathParams};
 use crate::ports::IdentityPorts;
 use crate::session::CurrentSession;
 use crate::state::AppState;
@@ -68,9 +69,9 @@ pub(crate) struct FoundAnotherRequest {
     organization_name: String,
 }
 
-/// An organization the person of the session has just entered.
+/// An organization the person of the session has just entered or renamed.
 #[derive(Serialize)]
-pub(crate) struct EnteredResponse {
+pub(crate) struct NamedResponse {
     organization_id: String,
     name: String,
 }
@@ -81,7 +82,7 @@ pub(crate) async fn found_another<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
     JsonBody(request): JsonBody<FoundAnotherRequest>,
-) -> Result<(StatusCode, Json<EnteredResponse>), ApiError> {
+) -> Result<(StatusCode, Json<NamedResponse>), ApiError> {
     let ports = &*state.ports;
     let founded = FoundAnotherOrganization::new(
         ports.accounts(),
@@ -96,7 +97,7 @@ pub(crate) async fn found_another<P: IdentityPorts>(
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(EnteredResponse {
+        Json(NamedResponse {
             organization_id: wire::id(founded.id.as_id()),
             name: founded.name,
         }),
@@ -114,7 +115,7 @@ pub(crate) async fn join<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
     JsonBody(request): JsonBody<JoinRequest>,
-) -> Result<(StatusCode, Json<EnteredResponse>), ApiError> {
+) -> Result<(StatusCode, Json<NamedResponse>), ApiError> {
     let ports = &*state.ports;
     let joined = JoinOrganization::new(
         ports.accounts(),
@@ -127,9 +128,46 @@ pub(crate) async fn join<P: IdentityPorts>(
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(EnteredResponse {
+        Json(NamedResponse {
             organization_id: wire::id(joined.id.as_id()),
             name: joined.name,
         }),
     ))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RenameRequest {
+    name: String,
+    /// The name the person was looking at: an Admin is told when it is no
+    /// longer that one (D108).
+    current_name: String,
+}
+
+/// `PUT /organizations/{org}/name`: the Owner or an Admin changes the name.
+pub(crate) async fn rename<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams(organization): PathParams<String>,
+    JsonBody(request): JsonBody<RenameRequest>,
+) -> Result<Json<NamedResponse>, ApiError> {
+    let organization = wire::organization_id(&organization)?;
+    let ports = &*state.ports;
+    let renamed = RenameOrganization::new(
+        ports.accounts(),
+        ports.organizations(),
+        ports.events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(
+        session.account_id,
+        organization,
+        &request.name,
+        &request.current_name,
+    )
+    .await?;
+    Ok(Json(NamedResponse {
+        organization_id: wire::id(renamed.id.as_id()),
+        name: renamed.name,
+    }))
 }

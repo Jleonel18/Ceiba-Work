@@ -31,8 +31,8 @@ use ceiba_identity::application::{
     DeactivateAccountError, ExpelMemberError, FoundAnotherOrganizationError,
     FoundOrganizationError, IssuePasswordResetError, JoinOrganizationError, ListMembersError,
     LogInError, LogOutError, OfferOwnershipError, OpenLocalWorkspaceError, OwnershipTransferError,
-    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError, RevokeAccessTokenError,
-    ViewOwnershipTransferError, ViewTeamCodeError,
+    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError,
+    RenameOrganizationError, RevokeAccessTokenError, ViewOwnershipTransferError, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
@@ -229,6 +229,17 @@ impl From<FoundAnotherOrganizationError> for ApiError {
             FoundAnotherOrganizationError::Changed => changed_meanwhile(),
             FoundAnotherOrganizationError::Storage(error) => error.into(),
             FoundAnotherOrganizationError::Security(error) => error.into(),
+        }
+    }
+}
+
+impl From<RenameOrganizationError> for ApiError {
+    fn from(error: RenameOrganizationError) -> Self {
+        match error {
+            RenameOrganizationError::NotAllowed => Self::not_allowed(),
+            RenameOrganizationError::OrganizationName(violation) => violation.into(),
+            RenameOrganizationError::Changed => changed_meanwhile(),
+            RenameOrganizationError::Storage(error) => error.into(),
         }
     }
 }
