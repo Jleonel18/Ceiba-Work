@@ -1943,6 +1943,18 @@ Date of this round: November 10, 2026.
 - **Trace:** `OrganizationFounded`, the event of the first one (E1-1). No migration.
 - **Out:** deleting it (E18-6), changing its name (E18-8), its own key in the addresses (E18-10) and open sign-up (E18-7).
 
+## D108 · Changing the name of the organization (E18-8)
+
+- **Decision (approved by the product owner, 2026-12-31):** the owner and the admins change the name in "Organization", with "Change name" next to the title. Members do not see the button. The rules of the name are the usual ones: 1 to 80 characters, and two organizations may have the same one. Giving it the name it already has changes nothing and emits nothing.
+- **At the same time:** the request says which name the person was looking at. If it is no longer that one, an admin gets `changed_meanwhile`: the window says what it is called now, keeps what they wrote and lets them save again. **The owner's name always stays**, whether it arrives before or after the admin's: before, the admin is told; after, it replaces it without asking. An admin who has already seen the owner's name may change it later.
+- **What does not get in the way:** regenerating the team code at the same time (E1-8) keeps both changes. Whoever is expelled, stops being an admin or deactivates their account meanwhile gets `not_allowed`.
+- **If the answer is lost:** saving again is safe, since it already has that name.
+- **Who sees it:** whoever changed it, at once; everyone else, on opening their menu or reloading. There are no notifications and no history on screen.
+- **API:** `PUT /organizations/{org}/name` with `{name, current_name}`, which answers 200 with `{organization_id, name}`. Errors: those of the name (422), `not_allowed` (403) and `changed_meanwhile` (409). It does not exist in local mode, and MCP does not offer it.
+- **Trace:** `OrganizationRenamed`, with the previous name, the new one and who changed it. No migration.
+- **Long names:** one of a single long word breaks in the title and is cut in the bar, instead of widening the page.
+- **Out:** a key of its own in the addresses (E18-10) and changing the name in local mode.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

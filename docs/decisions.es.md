@@ -1942,6 +1942,18 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Rastro:** `OrganizationFounded`, el evento de la primera (E1-1). Sin migración.
 - **Fuera:** eliminarla (E18-6), cambiar su nombre (E18-8), su clave propia en las direcciones (E18-10) y el registro abierto (E18-7).
 
+## D108 · Cambiar el nombre de la organización (E18-8)
+
+- **Decisión (aprobada por el product owner, 2026-12-31):** el owner y los admins cambian el nombre en «Organización», con «Cambiar nombre» junto al título. Los miembros no ven el botón. Las reglas del nombre son las de siempre: de 1 a 80 caracteres, y dos organizaciones pueden tener el mismo. Ponerle el que ya tiene no cambia nada ni emite nada.
+- **A la vez:** la petición dice qué nombre estaba viendo la persona. Si ya no es ese, un admin recibe `changed_meanwhile`: la ventana dice cómo se llama ahora, conserva lo que escribió y le deja guardar otra vez. **El nombre del owner siempre queda**, llegue antes o después que el del admin: antes, al admin se le avisa; después, lo reemplaza sin preguntar. Un admin que ya vio el nombre del owner puede cambiarlo más adelante.
+- **Lo que no estorba:** regenerar el código del equipo a la vez (E1-8) conserva los dos cambios. A quien expulsan, deja de ser admin o desactiva su cuenta mientras tanto se le responde `not_allowed`.
+- **Si se pierde la respuesta:** guardar otra vez es seguro, porque ya tiene ese nombre.
+- **Quién lo ve:** quien lo cambió, al momento; los demás, al abrir su menú o al recargar. No hay avisos ni historial en pantalla.
+- **API:** `PUT /organizations/{org}/name` con `{name, current_name}`, que responde 200 con `{organization_id, name}`. Errores: los del nombre (422), `not_allowed` (403) y `changed_meanwhile` (409). No existe en modo local, y MCP no la ofrece.
+- **Rastro:** `OrganizationRenamed`, con el nombre anterior, el nuevo y quién lo cambió. Sin migración.
+- **Nombres largos:** uno de una sola palabra larga se parte en el título y se recorta en la barra, en vez de ensanchar la página.
+- **Fuera:** una clave propia en las direcciones (E18-10) y cambiar el nombre en modo local.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.
