@@ -1,6 +1,6 @@
 //! Joining another organization with its team code (E18-2, D105).
 
-use super::{App, Command, Route, Screen, Session, Ticket};
+use super::{App, Command, Route, Screen, Ticket};
 use crate::gateway::{GatewayError, JoinedOrganization, MyOrganization, OrganizationRole};
 use crate::screens::join_organization::{JoinOrganizationDialog, JoinOrganizationNotice};
 use crate::screens::login::{LoginForm, LoginNotice};
@@ -88,20 +88,18 @@ impl App {
         let error = match answer {
             Ok(joined) => {
                 self.route = Route::Projects;
-                let Some(session) = self.session.take() else {
+                let Some(mut session) = self.session.take() else {
                     // Expelled from the only one: who they are is asked,
                     // and the window waits for it.
                     return vec![self.load_me(false)];
                 };
-                return self.open_session(Session {
-                    organization: MyOrganization {
-                        id: joined.id,
-                        name: joined.name,
-                        role: OrganizationRole::Member,
-                        expelled: false,
-                    },
-                    ..session
+                session.move_to(MyOrganization {
+                    id: joined.id,
+                    name: joined.name,
+                    role: OrganizationRole::Member,
+                    expelled: false,
                 });
+                return self.open_session(session);
             }
             Err(error) => error,
         };

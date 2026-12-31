@@ -30,7 +30,7 @@ mod sprints;
 mod timeline;
 mod versions;
 
-use ceiba_ui::gateway::Failure;
+use ceiba_ui::gateway::{Failure, MyOrganization};
 use ceiba_ui::screens::organization::CopyTarget;
 use ceiba_ui::{Msg, Route, Screen};
 use leptos::ev;
@@ -146,6 +146,18 @@ pub fn TopBar() -> impl IntoView {
             .unwrap_or_default()
     };
     let organization = move || store.organization_name();
+    // Each one with whether it is open (E18-3).
+    let organizations = move || -> Vec<(MyOrganization, bool)> {
+        store.with(|app| {
+            app.session().map_or_else(Vec::new, |session| {
+                let mine = session.organizations().into_iter();
+                mine.map(|one| (one.clone(), one.id == session.organization.id))
+                    .collect()
+            })
+        })
+    };
+    let several = Memo::new(move |_| organizations().len() > 1);
+    let several = move || several.get();
     let initials = move || {
         username()
             .split(['.', '_', '-', ' '])
@@ -245,6 +257,15 @@ pub fn TopBar() -> impl IntoView {
                             {move || t().my_account}
                         </a>
                     })}
+                    {move || several().then(|| view! {
+                        <div class="orgs" role="group" aria-labelledby="menu-orgs">
+                            <div class="menu-label" id="menu-orgs">{move || t().organizations}</div>
+                            <For each=organizations key=|one| format!("{one:?}") let(one)>
+                                <OrganizationOption one open/>
+                            </For>
+                        </div>
+                        <hr/>
+                    })}
                     {move || (!local()).then(|| view! {
                         <button role="menuitem" type="button" on:click=move |_| {
                             open.set(false);
@@ -284,6 +305,34 @@ pub fn TopBar() -> impl IntoView {
     }
 }
 
+/// An organization of the person's menu, with their role in it; the one
+/// open is checked (E18-3).
+#[component]
+fn OrganizationOption(one: (MyOrganization, bool), open: RwSignal<bool>) -> impl IntoView {
+    let store = store();
+    let (organization, current) = one;
+    let MyOrganization { id, name, role, .. } = organization;
+    view! {
+        <button
+            role="menuitemradio"
+            type="button"
+            aria-checked=current.to_string()
+            on:click=move |_| {
+                open.set(false);
+                store.send(Msg::OrganizationChosen(id.clone()));
+                // Another page may be drawn, with its own bar.
+                request_animation_frame(|| focus(".who"));
+            }
+        >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                {current.then(|| view! { <path d="m3 8.5 3.2 3.2L13 4.8"/> })}
+            </svg>
+            <span class="name" title=name.clone()>{name.clone()}</span>
+            <span class="tag">{move || store.texts().organization_role(role)}</span>
+        </button>
+    }
+}
+
 /// Focuses the first element that matches `selector`, if any.
 pub fn focus(selector: &str) {
     if let Some(element) = document().query_selector(selector).ok().flatten()
@@ -296,7 +345,7 @@ pub fn focus(selector: &str) {
 /// Once a menu is drawn, its first option takes the focus (the ARIA
 /// menu-button pattern).
 pub fn focus_first_item(menu: &'static str) {
-    request_animation_frame(move || focus(&format!("{menu} [role=menuitem]")));
+    request_animation_frame(move || focus(&format!("{menu} [role^=menuitem]")));
 }
 
 /// The arrows, Home and End move the focus between the options of a menu.
@@ -306,7 +355,7 @@ pub fn menu_keys(ev: &ev::KeyboardEvent, menu: &str) {
         return;
     }
     ev.prevent_default();
-    let Ok(items) = document().query_selector_all(&format!("{menu} [role=menuitem]")) else {
+    let Ok(items) = document().query_selector_all(&format!("{menu} [role^=menuitem]")) else {
         return;
     };
     let items: Vec<web_sys::HtmlElement> = (0..items.length())

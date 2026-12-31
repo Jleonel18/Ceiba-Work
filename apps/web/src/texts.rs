@@ -636,6 +636,8 @@ pub struct Texts {
     pub code_failed: &'static str,
     pub sign_out: &'static str,
     pub person_menu: &'static str,
+    /// The organizations of the person's menu (E18-3).
+    pub organizations: &'static str,
     /// Between the role and the organization: «Owner de Taller Norte».
     pub of: &'static str,
     pub sessions: &'static str,
@@ -2427,6 +2429,7 @@ static SPANISH: Texts = Texts {
     code_failed: "No pudimos cargar el código.",
     sign_out: "Cerrar sesión",
     person_menu: "Menú de la persona",
+    organizations: "Organizaciones",
     of: " de ",
     sessions: "Sesiones",
     sessions_help: "Dónde tienes la sesión abierta. Cierra la de un dispositivo que ya no uses o que no reconozcas.",
@@ -4295,6 +4298,7 @@ static ENGLISH: Texts = Texts {
     code_failed: "We couldn't load the code.",
     sign_out: "Sign out",
     person_menu: "Person menu",
+    organizations: "Organizations",
     of: " of ",
     sessions: "Sessions",
     sessions_help: "Where you're signed in. Close the one on a device you no longer use or don't recognize.",

@@ -114,7 +114,7 @@ async function checkTargets(page, tag, selector) {
       await ana.keyboard.press('Enter');
       const option = ana.getByRole('menuitem', { name: 'Unirse a otra organización' });
       await option.waitFor();
-      if (tag === 'phone') await checkTargets(ana, tag, '.menu.person [role=menuitem]');
+      if (tag === 'phone') await checkTargets(ana, tag, '.menu.person [role^=menuitem]');
       await option.focus();
       await ana.keyboard.press('Enter');
       await code(ana).waitFor();

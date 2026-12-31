@@ -24,6 +24,7 @@ mod plugins;
 mod project_plugins;
 mod reports;
 mod sprints;
+mod switching;
 mod timeline;
 mod versions;
 
@@ -63,6 +64,7 @@ use crate::screens::reports::Measure;
 use crate::screens::sprints::SprintFormError;
 use crate::screens::timeline::{Day, Zoom};
 use crate::screens::versions::VersionFormError;
+use switching::working_in;
 
 /// Where the person asked to go: what the address bar says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,13 +143,15 @@ impl Route {
 }
 
 /// The person the session belongs to, in the organization they work in.
-/// There is one organization per server for now (PRODUCT.md, E18).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub account_id: AccountId,
     pub username: String,
     pub email: Option<String>,
     pub organization: MyOrganization,
+    /// The others they may switch to (E18-3, D106): never one that expelled
+    /// them.
+    pub others: Vec<MyOrganization>,
 }
 
 /// What is on screen.
@@ -481,6 +485,8 @@ pub enum Msg {
     BackToLastOpenedPressed,
 
     // Join another organization (E18-2).
+    /// An organization of the person's menu (E18-3).
+    OrganizationChosen(OrganizationId),
     JoinOrganizationPressed,
     JoinOrganizationCodeChanged(String),
     JoinOrganizationSubmitted,
@@ -741,6 +747,7 @@ impl Msg {
                 | Self::OpenPressed(_)
                 | Self::BackToLastOpenedPressed
                 | Self::NotificationPressed(_)
+                | Self::OrganizationChosen(_)
                 // From an issue it leads to another tab.
                 | Self::AskAiAbout(_)
                 | Self::Created(_, Ok(_))
@@ -1915,6 +1922,7 @@ impl App {
                 }
             }
             Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
+            Msg::OrganizationChosen(id) => self.switch_organization(&id),
             Msg::JoinOrganizationPressed => self.open_joining(),
             Msg::JoinOrganizationCodeChanged(code) => self.joining_code_typed(code),
             Msg::JoinOrganizationSubmitted => self.submit_joining(),
@@ -2339,14 +2347,8 @@ impl App {
                 return close;
             }
         };
-        // One organization per server for now (E18): the first one the
-        // person can work in.
-        let Some(organization) = me
-            .organizations
-            .iter()
-            .find(|organization| !organization.expelled)
-            .cloned()
-        else {
+        // The first one the person can work in, by name.
+        let Some((organization, others)) = working_in(&me.organizations) else {
             self.session = None;
             self.screen = match me.organizations.first() {
                 Some(organization) => Screen::NotInOrganization {
@@ -2369,6 +2371,7 @@ impl App {
             username: me.username,
             email: me.email,
             organization,
+            others,
         })
     }
 

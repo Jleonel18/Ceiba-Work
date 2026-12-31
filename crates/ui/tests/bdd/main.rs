@@ -42,6 +42,7 @@ mod sprint_issues;
 mod sprints;
 mod steps;
 mod support;
+mod switching;
 mod timeline;
 mod versions;
 mod watchers;

@@ -328,6 +328,11 @@ pub struct FakeServer {
     pub access_tokens: RefCell<Vec<AccessTokenInfo>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
+    /// The role of an account in one organization, by username and name,
+    /// where it is not the one of the account (E18-3).
+    pub roles: RefCell<HashMap<(String, String), OrganizationRole>>,
+    /// The only organization the notifications are of; any, by default.
+    pub notified_in: RefCell<Option<String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
     pub projects: RefCell<Vec<FakeProject>>,
     /// The account of this browser's session, if it has one.
@@ -728,8 +733,13 @@ impl FakeServer {
     ) -> Result<(String, String, OrganizationRole), GatewayError> {
         let username = self.signed_in()?;
         let name = self.organization_of(&username, organization)?;
-        let role = self.accounts.borrow()[&username].role;
+        let role = self.role_in(&username, &name, self.accounts.borrow()[&username].role);
         Ok((username, name, role))
+    }
+
+    fn role_in(&self, username: &str, name: &str, usual: OrganizationRole) -> OrganizationRole {
+        let place = (username.to_owned(), name.to_owned());
+        self.roles.borrow().get(&place).copied().unwrap_or(usual)
     }
 
     /// Like [`Self::acting`], for what only the owner and the admins do.
@@ -1039,9 +1049,18 @@ impl Gateway for FakeServer {
         organization: &OrganizationId,
     ) -> Result<Option<Vec<Notification>>, GatewayError> {
         self.enter(Call::Notifications)?;
-        self.acting(organization)?;
+        let (_, name, _) = self.acting(organization)?;
         let chosen = &self.plugins.borrow().chosen;
         let on = chosen.iter().any(|chosen| chosen == "notifications");
+        if on
+            && self
+                .notified_in
+                .borrow()
+                .as_ref()
+                .is_some_and(|only| *only != name)
+        {
+            return Ok(Some(Vec::new()));
+        }
         Ok(on.then(|| self.notifications.borrow().clone()))
     }
 
@@ -1180,7 +1199,7 @@ impl Gateway for FakeServer {
                 .map(|(name, expelled)| MyOrganization {
                     id: organizations[name].clone(),
                     name: name.clone(),
-                    role: account.role,
+                    role: self.role_in(&username, name, account.role),
                     expelled: *expelled,
                 })
                 .collect(),
