@@ -29,9 +29,10 @@ use ceiba_identity::application::{
     AuthenticateAccessTokenError, AuthenticateError, ChangeOrganizationRoleError,
     ChangePasswordError, CompletePasswordResetError, CreateAccessTokenError,
     DeactivateAccountError, ExpelMemberError, FoundOrganizationError, IssuePasswordResetError,
-    ListMembersError, LogInError, LogOutError, OfferOwnershipError, OpenLocalWorkspaceError,
-    OwnershipTransferError, ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError,
-    RevokeAccessTokenError, ViewOwnershipTransferError, ViewTeamCodeError,
+    JoinOrganizationError, ListMembersError, LogInError, LogOutError, OfferOwnershipError,
+    OpenLocalWorkspaceError, OwnershipTransferError, ReadmitMemberError, RegenerateTeamCodeError,
+    RegisterWithTeamCodeError, RevokeAccessTokenError, ViewOwnershipTransferError,
+    ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
     EmailViolation, InvalidAccessTokenName, OrganizationNameViolation, PasswordPolicyViolation,
@@ -215,6 +216,21 @@ impl From<RegisterWithTeamCodeError> for ApiError {
             RegisterWithTeamCodeError::EmailTaken => conflict("email_taken"),
             RegisterWithTeamCodeError::Storage(error) => error.into(),
             RegisterWithTeamCodeError::Security(error) => error.into(),
+        }
+    }
+}
+
+impl From<JoinOrganizationError> for ApiError {
+    fn from(error: JoinOrganizationError) -> Self {
+        match error {
+            JoinOrganizationError::NotAllowed => Self::not_allowed(),
+            JoinOrganizationError::InvalidTeamCode => unprocessable("invalid_team_code"),
+            JoinOrganizationError::AlreadyMember => conflict("already_organization_member"),
+            JoinOrganizationError::Expelled => {
+                Self::new(StatusCode::FORBIDDEN, "expelled_from_organization")
+            }
+            JoinOrganizationError::Changed => changed_meanwhile(),
+            JoinOrganizationError::Storage(error) => error.into(),
         }
     }
 }

@@ -203,8 +203,9 @@ pub struct CompletePasswordResetCommand {
 pub enum CompletePasswordResetError {
     /// Unknown, expired or used, the password changed since it was issued,
     /// the account is deactivated, it is now the Owner of an organization
-    /// (whose password nobody else may reset, D22), or whoever issued it may
-    /// no longer issue codes (D101): the same answer for all, so nobody
+    /// (whose password nobody else may reset, D22), it now works in another
+    /// organization (D105), or whoever issued it may no longer issue codes
+    /// (D101): the same answer for all, so nobody
     /// learns which codes exist. The person asks for a new one.
     InvalidCode,
     Password(PasswordPolicyViolation),
@@ -239,7 +240,9 @@ impl From<SecurityError> for CompletePasswordResetError {
 /// before they became the Owner of an organization (for example, by an
 /// Admin before the server was converted to organizations) no longer works.
 /// It is also checked against whoever issued it: it works only while they
-/// may still issue codes in an organization of the person (D101).
+/// may still issue codes in an organization of the person (D101). And only
+/// while the person works in no other organization: the password would open
+/// that one too (D105).
 ///
 /// Every known device of the account is forgotten too (E1-11): the person
 /// did not prove who they are from any of them.
@@ -305,7 +308,7 @@ where
         command: CompletePasswordResetCommand,
     ) -> Result<(), CompletePasswordResetError> {
         let now = self.clock.now();
-        let (mut reset, mut account) = self.working_code(&command.code, now).await?;
+        let (mut reset, mut account, memberships) = self.working_code(&command.code, now).await?;
         let new_hash = self.hasher.hash(&Password::new(&command.new_password)?)?;
 
         // As when changing a password (D21): the sessions first, then the
@@ -335,13 +338,14 @@ where
         let event = account.reset_password(self.ids.generate(), new_hash, reset.id(), now);
         let outcome = self
             .accounts
-            .save_password_reset(&account, std::slice::from_ref(&event))
+            .save_password_reset(&account, &memberships, std::slice::from_ref(&event))
             .await?;
         match outcome {
             SaveOutcome::Saved => {}
             // The password changed since the code was read, or the person
-            // accepted the ownership of an organization (E18-5): the code no
-            // longer works, and this use of it did not happen.
+            // accepted the ownership of an organization (E18-5) or joined
+            // another one (E18-2): the code no longer works, and this use of
+            // it did not happen.
             SaveOutcome::Stale => return Err(CompletePasswordResetError::InvalidCode),
             // The email does not change here, so its own save cannot find
             // it taken.
@@ -381,7 +385,7 @@ where
         &self,
         code: &str,
         now: Timestamp,
-    ) -> Result<(PasswordReset, Account), CompletePasswordResetError> {
+    ) -> Result<(PasswordReset, Account, Vec<OrganizationMember>), CompletePasswordResetError> {
         let reset = self
             .resets
             .find_by_token_hash(&self.tokens.hash(code))
@@ -403,18 +407,26 @@ where
         if !accepts || !self.issuer_still_may(&reset, &memberships).await? {
             return Err(CompletePasswordResetError::InvalidCode);
         }
-        Ok((reset, account))
+        Ok((reset, account, memberships))
     }
 
     /// Whether whoever issued the code may still issue one in an
-    /// organization of the person. Expelled memberships of the person count:
-    /// expelling them does not end a code already issued.
+    /// organization of the person, and the person works in no other one.
+    /// Expelled memberships count only while the person works nowhere:
+    /// expelling them does not end a code already issued, but joining
+    /// another organization afterwards does (E18-2).
     async fn issuer_still_may(
         &self,
         reset: &PasswordReset,
         memberships: &[OrganizationMember],
     ) -> Result<bool, StorageError> {
-        for member in memberships {
+        let mut working = memberships.iter().filter(|member| !member.is_expelled());
+        let checked: Vec<_> = match (working.next(), working.next()) {
+            (Some(_), Some(_)) => return Ok(false),
+            (Some(only), None) => vec![only],
+            (None, _) => memberships.iter().collect(),
+        };
+        for member in checked {
             let issuer = member_allowed_to(
                 self.accounts,
                 self.organizations,

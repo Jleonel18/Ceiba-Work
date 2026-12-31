@@ -1269,7 +1269,7 @@ dialog .field .help {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
-.menu [role="menuitem"] {
+.menu [role^="menuitem"] {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1285,12 +1285,12 @@ dialog .field .help {
   cursor: pointer;
   text-align: left;
 }
-.menu [role="menuitem"]:hover,
-.menu [role="menuitem"]:focus-visible {
+.menu [role^="menuitem"]:hover,
+.menu [role^="menuitem"]:focus-visible {
   background: var(--panel);
   outline: 0;
 }
-.menu [role="menuitem"] svg {
+.menu [role^="menuitem"] svg {
   color: var(--ink-2);
   flex: none;
 }
@@ -1945,6 +1945,28 @@ a.btn {
 .menu.person {
   top: 58px;
   right: 32px;
+  max-width: 340px;
+  max-height: calc(100vh - 74px);
+  overflow-y: auto;
+}
+/* the organizations one may switch to (E18-3): a long list scrolls */
+.menu.person .orgs {
+  max-height: 216px;
+  overflow-y: auto;
+}
+.menu.person .orgs .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu.person .orgs .tag {
+  flex: none;
+}
+@media (max-width: 900px) {
+  .menu.person {
+    max-width: none;
+  }
 }
 .copied:empty {
   display: none;
@@ -2309,7 +2331,7 @@ dialog form.columns-form {
 .draft .btn.small {
   min-height: 44px;
 }
-.menu [role="menuitem"] .tag {
+.menu [role^="menuitem"] .tag {
   margin-left: auto;
 }
 
@@ -2448,11 +2470,11 @@ dialog form.columns-form {
 .menu .seg {
   margin: 4px 8px 6px;
 }
-.menu [role="menuitem"][aria-disabled="true"] {
+.menu [role^="menuitem"][aria-disabled="true"] {
   color: var(--ink-3);
   cursor: not-allowed;
 }
-.menu [role="menuitem"].danger {
+.menu [role^="menuitem"].danger {
   color: var(--signal);
 }
 .menu .why {
@@ -2502,7 +2524,7 @@ dialog form.columns-form {
   .seg label {
     min-height: 44px;
   }
-  .menu [role="menuitem"] {
+  .menu [role^="menuitem"] {
     height: 48px;
   }
   /* the menu of a column never leaves the screen */
@@ -4944,7 +4966,8 @@ dialog.issue-panel .dlg-body {
 @media (max-width: 900px) {
   .columns-form .x,
   .mode-form .x,
-  dialog form.confirm .x {
+  dialog form.confirm .x,
+  dialog form.join .x {
     width: 44px;
     height: 44px;
     margin: -8px -10px 0 0;

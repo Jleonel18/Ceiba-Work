@@ -57,6 +57,8 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S21 · Who runs the organization**: E18-4 (done, D101): the owner and the admins appoint and remove admins. And E18-5 (done, D102): the owner transfers the ownership to another member, who accepts it. And E1-10 (done, D103): each person deactivates and reactivates their own account. And E3-4 (done, D104): the owner and the admins see every project and become an admin of any of them.
 
+**S22 · Several organizations**: E18-2 (done, D105): each person joins other organizations of the server with their team code. And E18-3 (done, D106): they switch from one to another in their menu, and a link leads to the organization of its project.
+
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
 ## Core
@@ -159,6 +161,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E9-1 | S10    | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. | ✅   |
 | E9-2 | S10    | As a **user**, I want to see the bell with unread notifications and mark them as read.                                                                      | ✅   |
+| E9-3 | —      | As a **user** who belongs to several organizations, I want to see in my menu how many unread notifications I have in each one, and a dot on my avatar if there are any in another, so that I find out without switching; the bell keeps showing only those of the one open. |      |
 
 ### E10 · Reports and activity
 
@@ -189,13 +192,15 @@ They will be the first plugin, together with the least of E11 (D69).
 | ID    | Sprint | Story                                                                                                                                                                                                                                                                                        | Done |
 | ----- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E18-1 | —      | As a **user**, I want to create my own organization and become its owner.                                                                                                                                                                                                                    |      |
-| E18-2 | —      | As a **user**, I want to join another organization with its team code and enter it as a member.                                                                                                                                                                                              |      |
-| E18-3 | —      | As a **user** who belongs to several organizations, I want to switch from one to another.                                                                                                                                                                                                    |      |
+| E18-2 | S22    | As a **user**, I want to join another organization with its team code and enter it as a member.                                                                                                                                                                                              | ✅    |
+| E18-3 | S22    | As a **user** who belongs to several organizations, I want to switch from one to another.                                                                                                                                                                                                    | ✅    |
 | E18-4 | S21    | As the **organization's owner or an admin**, I want to appoint and remove admins.                                                                                                                                                                                                            | ✅    |
 | E18-5 | S21    | As the **owner**, I want to transfer ownership of the organization to another active member, who must accept it; until then I remain the owner, and afterwards I become an admin. There is one transfer at a time, it expires after 7 days, I can cancel it and the recipient can reject it. | ✅    |
 | E18-6 | —      | As the **owner**, I want to delete my organization.                                                                                                                                                                                                                                          |      |
 | E18-7 | —      | As **whoever runs the server**, I want to enable open sign-up, so that anyone can create their account and their organization.                                                                                                                                                               |      |
 | E18-8 | —      | As the **organization's owner or an admin**, I want to change its name.                                                                                                                                                                                                                      |      |
+| E18-9 | —      | As an **organization member**, I want to leave it on my own, keeping my account and the history of what I did; if I am its owner, I have to transfer the ownership first.                                                                                                                    |      |
+| E18-10 | —     | As a **user** who belongs to several organizations, I want each organization to have its own key, unique on the server, and to see and open each project with it (`NORTE/CEI`), so that I know which organization it is from when two have a project with the same key.                      |      |
 
 ### E19 · Logs and errors
 

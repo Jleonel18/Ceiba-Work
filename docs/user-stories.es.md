@@ -57,6 +57,8 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S21 · Quién administra la organización**: E18-4 (hecha, D101): el owner y los admins nombran y quitan admins. Y E18-5 (hecha, D102): el owner transfiere la propiedad a otro miembro, que la acepta. Y E1-10 (hecha, D103): cada persona desactiva y reactiva su propia cuenta. Y E3-4 (hecha, D104): el owner y los admins ven todos los proyectos y pasan a ser admins de cualquiera.
 
+**S22 · Varias organizaciones**: E18-2 (hecha, D105): cada persona se une a otras organizaciones del servidor con su código del equipo. Y E18-3 (hecha, D106): cambia de una a otra en su menú, y un enlace lleva a la organización de su proyecto.
+
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
 ## Núcleo
@@ -159,6 +161,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E9-1 | S10    | Como **miembro**, quiero un aviso cuando me asignan, me mencionan o comentan, cambian el estado o adjuntan algo en lo que sigo. | ✅    |
 | E9-2 | S10    | Como **usuario**, quiero ver la campana con los avisos no leídos y marcarlos como leídos.                                       | ✅    |
+| E9-3 | —      | Como **usuario** que pertenece a varias organizaciones, quiero ver en mi menú cuántos avisos sin leer tengo en cada una, y un punto en mi avatar si los hay en otra, para enterarme sin cambiar de organización; la campana sigue mostrando solo los de la abierta. |       |
 
 ### E10 · Informes y actividad
 
@@ -189,13 +192,15 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | ID    | Sprint | Historia                                                                                                                                                                                                                                                                       | Hecha |
 | ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
 | E18-1 | —      | Como **usuario**, quiero crear mi propia organización y quedar como su owner.                                                                                                                                                                                                  |       |
-| E18-2 | —      | Como **usuario**, quiero unirme a otra organización con su código del equipo y entrar en ella como miembro.                                                                                                                                                                    |       |
-| E18-3 | —      | Como **usuario** que pertenece a varias organizaciones, quiero cambiar de una a otra.                                                                                                                                                                                          |       |
+| E18-2 | S22    | Como **usuario**, quiero unirme a otra organización con su código del equipo y entrar en ella como miembro.                                                                                                                                                                    | ✅     |
+| E18-3 | S22    | Como **usuario** que pertenece a varias organizaciones, quiero cambiar de una a otra.                                                                                                                                                                                          | ✅     |
 | E18-4 | S21    | Como **owner o admin de la organización**, quiero nombrar y quitar admins.                                                                                                                                                                                                     | ✅    |
 | E18-5 | S21    | Como **owner**, quiero transferir la propiedad de la organización a otro miembro activo, que debe aceptarla; hasta entonces sigo siendo owner, y después quedo como admin. Hay una transferencia a la vez, vence a los 7 días, puedo cancelarla y el destino puede rechazarla. | ✅    |
 | E18-6 | —      | Como **owner**, quiero eliminar mi organización.                                                                                                                                                                                                                               |       |
 | E18-7 | —      | Como **quien opera el servidor**, quiero activar el registro abierto, para que cualquiera pueda crear su cuenta y su organización.                                                                                                                                             |       |
 | E18-8 | —      | Como **owner o admin de la organización**, quiero cambiar su nombre.                                                                                                                                                                                                           |       |
+| E18-9 | —      | Como **miembro de la organización**, quiero salir de ella por mi cuenta, conservando mi cuenta y el historial de lo que hice; si soy su owner, antes tengo que transferir la propiedad.                                                                                        |       |
+| E18-10 | —     | Como **usuario** que pertenece a varias organizaciones, quiero que cada organización tenga su propia clave, única en el servidor, y ver y abrir cada proyecto con ella (`NORTE/CEI`), para saber de qué organización es cuando dos tienen un proyecto con la misma clave.      |       |
 
 ### E19 · Registros y errores
 

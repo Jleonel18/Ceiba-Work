@@ -9,8 +9,8 @@ use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
     FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
     GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
-    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    IssueWatcher, IssuedResetCode, JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken,
+    NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
     OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
     OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
     ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules, ProjectSummary,
@@ -81,6 +81,7 @@ pub enum Call {
     DeleteProject,
     CreateProject,
     JoinProject,
+    JoinOrganization,
     ListProjectMembers,
     AddProjectMember,
     ChangeProjectRole,
@@ -327,6 +328,13 @@ pub struct FakeServer {
     pub access_tokens: RefCell<Vec<AccessTokenInfo>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
+    /// The role of an account in one organization, by username and name,
+    /// where it is not the one of the account (E18-3).
+    pub roles: RefCell<HashMap<(String, String), OrganizationRole>>,
+    /// The organization whose next answer about a project fails (E18-3).
+    pub fails_in: RefCell<Option<String>>,
+    /// The only organization the notifications are of; any, by default.
+    pub notified_in: RefCell<Option<String>>,
     pub accounts: RefCell<BTreeMap<String, FakeAccount>>,
     pub projects: RefCell<Vec<FakeProject>>,
     /// The account of this browser's session, if it has one.
@@ -727,8 +735,13 @@ impl FakeServer {
     ) -> Result<(String, String, OrganizationRole), GatewayError> {
         let username = self.signed_in()?;
         let name = self.organization_of(&username, organization)?;
-        let role = self.accounts.borrow()[&username].role;
+        let role = self.role_in(&username, &name, self.accounts.borrow()[&username].role);
         Ok((username, name, role))
+    }
+
+    fn role_in(&self, username: &str, name: &str, usual: OrganizationRole) -> OrganizationRole {
+        let place = (username.to_owned(), name.to_owned());
+        self.roles.borrow().get(&place).copied().unwrap_or(usual)
     }
 
     /// Like [`Self::acting`], for what only the owner and the admins do.
@@ -1038,9 +1051,18 @@ impl Gateway for FakeServer {
         organization: &OrganizationId,
     ) -> Result<Option<Vec<Notification>>, GatewayError> {
         self.enter(Call::Notifications)?;
-        self.acting(organization)?;
+        let (_, name, _) = self.acting(organization)?;
         let chosen = &self.plugins.borrow().chosen;
         let on = chosen.iter().any(|chosen| chosen == "notifications");
+        if on
+            && self
+                .notified_in
+                .borrow()
+                .as_ref()
+                .is_some_and(|only| *only != name)
+        {
+            return Ok(Some(Vec::new()));
+        }
         Ok(on.then(|| self.notifications.borrow().clone()))
     }
 
@@ -1179,7 +1201,7 @@ impl Gateway for FakeServer {
                 .map(|(name, expelled)| MyOrganization {
                     id: organizations[name].clone(),
                     name: name.clone(),
-                    role: account.role,
+                    role: self.role_in(&username, name, account.role),
                     expelled: *expelled,
                 })
                 .collect(),
@@ -1642,10 +1664,15 @@ impl Gateway for FakeServer {
         project: &ProjectId,
     ) -> Result<OpenedProject, GatewayError> {
         self.enter(Call::OpenProject)?;
+        let (_, name, _) = self.acting(organization)?;
+        if self.fails_in.borrow().as_ref() == Some(&name) {
+            *self.fails_in.borrow_mut() = None;
+            return Err(GatewayError::refused(500, "internal"));
+        }
         // By its key too, the current one or one it had.
         let by_key = self.projects.borrow().iter().find_map(|found| {
             let known = found.key == project.0 || found.aliases.contains(&project.0);
-            known.then(|| found.id.clone())
+            (known && found.organization == name).then(|| found.id.clone())
         });
         let project = by_key.as_ref().unwrap_or(project);
         let (_, role) = self.project_role(organization, project)?;
@@ -1758,6 +1785,31 @@ impl Gateway for FakeServer {
             }
         });
         Ok(id)
+    }
+
+    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError> {
+        self.enter(Call::JoinOrganization)?;
+        let username = self.signed_in()?;
+        let wanted = normalized_code(code);
+        let name = self
+            .team_codes
+            .borrow()
+            .iter()
+            .find(|(_, code)| normalized_code(code) == wanted)
+            .map(|(name, _)| name.clone())
+            .ok_or_else(|| Self::code("invalid_team_code"))?;
+        let mine = self.with_account(&username, |account| account.organizations.clone());
+        match mine.get(&name) {
+            Some(true) => return Err(Self::code("expelled_from_organization")),
+            Some(false) => return Err(Self::code("already_organization_member")),
+            None => {}
+        }
+        self.with_account(&username, |account| {
+            account.organizations.insert(name.clone(), false)
+        });
+        let id = self.organizations.borrow()[&name].clone();
+        self.answer(Call::JoinOrganization)?;
+        Ok(JoinedOrganization { id, name })
     }
 
     async fn join_project(
@@ -3775,6 +3827,7 @@ impl Gateway for FakeServer {
 #[derive(Debug, Default)]
 pub struct MemoryStorage {
     pub last_opened: RefCell<HashMap<(String, OrganizationId), ProjectId>>,
+    pub organizations: RefCell<HashMap<AccountId, OrganizationId>>,
     pub language: Cell<Option<Language>>,
     /// A private window or blocked site data: reads find nothing and
     /// writes are lost.
@@ -3804,6 +3857,20 @@ impl Storage for MemoryStorage {
         self.last_opened
             .borrow_mut()
             .insert((username.to_owned(), organization.clone()), project.clone());
+    }
+
+    fn last_organization(&self, account: &AccountId) -> Option<OrganizationId> {
+        if self.broken.get() {
+            return None;
+        }
+        self.organizations.borrow().get(account).cloned()
+    }
+
+    fn remember_organization(&self, account: &AccountId, organization: &OrganizationId) {
+        if !self.broken.get() {
+            let mut kept = self.organizations.borrow_mut();
+            kept.insert(account.clone(), organization.clone());
+        }
     }
 
     fn language(&self) -> Option<Language> {

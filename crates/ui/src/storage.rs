@@ -1,9 +1,10 @@
 //! The `Storage` port: what this browser remembers for one person (D32).
 //!
 //! Only conveniences live here, never something the system needs: losing it
-//! (another browser, cleared site data) only hides «Último abierto».
+//! (another browser, cleared site data) only hides «Último abierto» and opens
+//! the first organization by name.
 
-use crate::gateway::{OrganizationId, ProjectId};
+use crate::gateway::{AccountId, OrganizationId, ProjectId};
 use crate::language::Language;
 
 /// The browser's own storage. Reads and writes may fail silently: a private
@@ -19,6 +20,14 @@ pub trait Storage {
         organization: &OrganizationId,
         project: &ProjectId,
     );
+
+    /// The organization this account last worked in (E18-3): in this tab, or
+    /// else in this browser. It opens nothing by itself: it only chooses
+    /// among those the server says the person works in.
+    fn last_organization(&self, account: &AccountId) -> Option<OrganizationId>;
+
+    /// Remembers the organization this account works in now.
+    fn remember_organization(&self, account: &AccountId, organization: &OrganizationId);
 
     /// The language chosen in this browser, by whoever used it (D35).
     fn language(&self) -> Option<Language>;

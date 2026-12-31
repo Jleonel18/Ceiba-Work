@@ -1,16 +1,13 @@
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome, StorageError};
-use ceiba_identity::domain::{
-    Account, AccountId, IdentityEvent, OrganizationMember, OrganizationRole, Username,
-};
+use ceiba_identity::domain::{Account, AccountId, IdentityEvent, OrganizationMember, Username};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::OffsetDateTime;
 
 use super::{timestamp_from_sql, timestamp_to_sql};
-use crate::account_row::{account_from_columns, ensure_memberships_of};
+use crate::account_row::{account_from_columns, ensure_memberships_of, may_reset_password};
 use crate::error::storage_error;
 use crate::event_row::{EventRow, event_row};
-use crate::organization_row::role_to_text;
 
 type Query<'q> = sqlx::query::Query<'q, Postgres, PgArguments>;
 
@@ -114,6 +111,21 @@ pub(super) async fn insert_event_row(
     Ok(())
 }
 
+/// Locks the account row as its own update does, after the member rows: an
+/// account joining another organization (E18-2) holds it for share while it
+/// adds the member row, which is not there yet to be locked.
+async fn lock_account(
+    transaction: &mut Transaction<'_, Postgres>,
+    account: &Account,
+) -> Result<(), StorageError> {
+    sqlx::query("SELECT 1 FROM account WHERE id = $1::uuid FOR NO KEY UPDATE")
+        .bind(account.id().as_id().to_string())
+        .execute(&mut **transaction)
+        .await
+        .map_err(storage_error)?;
+    Ok(())
+}
+
 /// Saves the changes of a stored account with its events, as
 /// [`AccountRepository::save`], and commits. Returning before that rolls
 /// everything back.
@@ -199,6 +211,7 @@ impl AccountRepository for PostgresAccountRepository {
     async fn save_password_reset(
         &self,
         account: &Account,
+        memberships: &[OrganizationMember],
         events: &[IdentityEvent],
     ) -> Result<SaveOutcome, StorageError> {
         // Leaving this function before `commit` rolls everything back.
@@ -207,18 +220,28 @@ impl AccountRepository for PostgresAccountRepository {
         // lock order of `actor_unchanged`. A handover of the ownership to
         // this person (E18-5) locks the same member row, so it waits for this
         // transaction, or this one waits for it and reads the new role.
-        let roles: Vec<String> = sqlx::query_scalar(
-            "SELECT role FROM organization_member
+        sqlx::query(
+            "SELECT 1 FROM organization_member
              WHERE account_id = $1::uuid
              ORDER BY organization_id
              FOR SHARE",
         )
         .bind(account.id().as_id().to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        lock_account(&mut transaction, account).await?;
+        // Read with everything locked: a membership added while this waited
+        // for the account is seen (E18-2).
+        let stored: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT organization_id::text, role, expelled_at IS NOT NULL
+             FROM organization_member WHERE account_id = $1::uuid",
+        )
+        .bind(account.id().as_id().to_string())
         .fetch_all(&mut *transaction)
         .await
         .map_err(storage_error)?;
-        let owner = role_to_text(OrganizationRole::Owner);
-        if roles.iter().any(|role| role == owner) {
+        if !may_reset_password(&stored, memberships) {
             return Ok(SaveOutcome::Stale);
         }
         update_account(transaction, account, events).await
@@ -237,17 +260,28 @@ impl AccountRepository for PostgresAccountRepository {
         // `save_password_reset`: a handover of the ownership to this person
         // waits for this transaction, or this one waits for it and finds
         // the revision moved.
-        let stored: Vec<String> = sqlx::query_scalar(
-            "SELECT organization_id::text FROM organization_member
+        sqlx::query(
+            "SELECT 1 FROM organization_member
              WHERE account_id = $1::uuid
              ORDER BY organization_id
              FOR UPDATE",
         )
         .bind(account.id().as_id().to_string())
-        .fetch_all(&mut *transaction)
+        .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
-        if stored.len() != memberships.len() {
+        lock_account(&mut transaction, account).await?;
+        // Counted with everything locked: joining another organization at
+        // that moment (E18-2) is seen here, or waits and finds the account
+        // deactivated.
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM organization_member WHERE account_id = $1::uuid",
+        )
+        .bind(account.id().as_id().to_string())
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if usize::try_from(count) != Ok(memberships.len()) {
             return Ok(SaveOutcome::Stale);
         }
         for member in memberships {

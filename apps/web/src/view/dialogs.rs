@@ -6,6 +6,7 @@ use ceiba_ui::Msg;
 use ceiba_ui::gateway::ProjectTemplate;
 use ceiba_ui::screens::create::{CreateNotice, KeyError, NAME_MAX_LENGTH, NameError};
 use ceiba_ui::screens::join::JoinNotice;
+use ceiba_ui::screens::join_organization::JoinOrganizationNotice;
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -99,6 +100,97 @@ pub fn CloseButton(#[prop(optional)] close: Option<Msg>) -> impl IntoView {
                 <path d="m2 2 10 10M12 2 2 12"/>
             </svg>
         </button>
+    }
+}
+
+/// Join another organization with its team code (E18-2).
+#[component]
+pub fn JoinOrganizationDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let sending = move || store.join_organization(|dialog| dialog.is_sending());
+    let missing = move || store.join_organization(|dialog| dialog.is_missing());
+    let second = move || store.with(|app| app.joins_a_second_organization());
+    let invalid = move || {
+        missing()
+            || matches!(
+                store.join_organization(|dialog| dialog.notice()),
+                Some(JoinOrganizationNotice::WrongCode | JoinOrganizationNotice::Expelled)
+            )
+    };
+    let notice = move || {
+        store
+            .join_organization(|dialog| dialog.notice())
+            .map(|notice| {
+                if let JoinOrganizationNotice::Failed(failure) = notice {
+                    return view! { <FailureNotice failure=failure/> }.into_any();
+                }
+                let dot = match notice {
+                    JoinOrganizationNotice::AlreadyMember => "dot member",
+                    _ => "dot signal",
+                };
+                view! {
+                    <NoticeBox notice=move || t().join_organization_notice(notice) dot=dot/>
+                }
+                .into_any()
+            })
+    };
+    view! {
+        <Modal title_id="join-org-title" help_id="join-org-help" close=Msg::JoinOrganizationClosed>
+            <form class="join" novalidate on:submit=move |ev: ev::SubmitEvent| {
+                ev.prevent_default();
+                store.send(Msg::JoinOrganizationSubmitted);
+            }>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="join-org-title">{move || t().join_organization.title}</h2>
+                        <p id="join-org-help">{move || t().join_organization.help}</p>
+                    </div>
+                    <CloseButton close=Msg::JoinOrganizationClosed/>
+                </div>
+                <div class="dlg-body">
+                    <div class="field">
+                        <label class="label" for="org-code">{move || t().join_organization.code}</label>
+                        <input
+                            id="org-code"
+                            class="input code"
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
+                            placeholder="XXXX-XXXX-XXXX"
+                            autofocus
+                            aria-invalid=move || invalid().to_string()
+                            aria-describedby="org-code-msg join-org-warns"
+                            readonly=sending
+                            prop:value=move || store.join_organization(|dialog| dialog.code().to_owned())
+                            on:input=move |ev| store.send(Msg::JoinOrganizationCodeChanged(event_target_value(&ev)))
+                        />
+                        <div id="org-code-msg">
+                            {move || if missing() {
+                                view! { <p class="err"><i class="dot sm signal"></i>{t().team_code_missing}</p> }.into_any()
+                            } else {
+                                view! { <p class="help">{t().code_help}</p> }.into_any()
+                            }}
+                        </div>
+                    </div>
+                    <ul id="join-org-warns" class="consequences">
+                        <li>{move || t().join_organization.who_sees}</li>
+                        {move || second().then(|| view! { <li>{t().join_organization.no_reset}</li> })}
+                    </ul>
+                    {notice}
+                </div>
+                <div class="dlg-foot">
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::JoinOrganizationClosed)>{move || t().cancel}</button>
+                    <button class="btn go" type="submit" aria-disabled=move || sending().to_string()>
+                        {move || if sending() {
+                            view! { <Spinner/> {t().joining} }.into_any()
+                        } else {
+                            t().join.into_any()
+                        }}
+                    </button>
+                </div>
+            </form>
+        </Modal>
     }
 }
 

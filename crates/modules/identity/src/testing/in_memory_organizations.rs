@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::in_memory::{State, Taken, yield_now};
 use crate::application::ports::{
-    FoundingOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
+    FoundingOutcome, JoinOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
     SaveOrganizationOutcome, StorageError, TransferOutcome,
 };
 use crate::domain::{
@@ -190,6 +190,47 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         state.accounts.push(account.clone());
         state.members.push(member.clone());
         Ok(RegisterMemberOutcome::Saved)
+    }
+
+    async fn save_joined_member(
+        &self,
+        account: &Account,
+        member: &OrganizationMember,
+        team_code: &TeamCode,
+        events: &[IdentityEvent],
+    ) -> Result<JoinOutcome, StorageError> {
+        check_belongs(account, member, None)?;
+        yield_now().await;
+        // Check and save under the same lock, with no await in between.
+        let mut state = self.state();
+        let same_account = state.accounts.iter().any(|stored| {
+            stored.id() == account.id()
+                && stored.is_active()
+                && stored.credential_version() == account.credential_version()
+        });
+        if !same_account {
+            return Ok(JoinOutcome::Stale);
+        }
+        let Some(organization) = state
+            .organizations
+            .iter()
+            .find(|o| o.id() == member.organization_id())
+        else {
+            return Err(not_stored("the organization"));
+        };
+        if !organization.team_code().matches(team_code) {
+            return Ok(JoinOutcome::TeamCodeReplaced);
+        }
+        let there = state.members.iter().any(|stored| {
+            stored.organization_id() == member.organization_id()
+                && stored.account_id() == member.account_id()
+        });
+        if there {
+            return Ok(JoinOutcome::AlreadyMember);
+        }
+        state.append(events)?;
+        state.members.push(member.clone());
+        Ok(JoinOutcome::Saved)
     }
 
     async fn find_by_id(&self, id: OrganizationId) -> Result<Option<Organization>, StorageError> {

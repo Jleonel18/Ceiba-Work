@@ -28,6 +28,7 @@ mod forget_ended_credentials;
 mod forget_idle_login_attempts;
 mod forget_unused_known_devices;
 mod found_organization;
+mod join_organization;
 mod list_members;
 mod list_my_organizations;
 mod list_sessions;
@@ -69,6 +70,7 @@ pub use forget_unused_known_devices::ForgetUnusedKnownDevices;
 pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
 };
+pub use join_organization::{JoinOrganization, JoinOrganizationError, JoinedOrganization};
 pub use list_members::{ListMembers, ListMembersError, MemberSummary};
 pub use list_my_organizations::{ListMyOrganizations, OrganizationSummary};
 pub use list_sessions::{ListSessions, SessionSummary};

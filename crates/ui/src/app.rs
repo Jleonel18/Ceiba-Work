@@ -15,6 +15,7 @@ mod email;
 mod entry;
 mod github;
 mod issues;
+mod joining;
 mod list;
 mod members;
 mod organization;
@@ -23,6 +24,7 @@ mod plugins;
 mod project_plugins;
 mod reports;
 mod sprints;
+mod switching;
 mod timeline;
 mod versions;
 
@@ -33,14 +35,14 @@ use crate::gateway::{
     Column, DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
     GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
     IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
-    Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization, NewProject,
-    NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId, OrganizationMember,
-    OrganizationPlugins, OrganizationProject, OrganizationRole, OwnershipTransfer,
-    OwnershipTransferId, Placement, PluginChoice, PluginInfo, Priority, ProjectAi, ProjectEdit,
-    ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole, ProjectRules,
-    ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter, SavedPlugins, SearchResult,
-    Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit, StatusGroup, StatusId,
-    Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
+    JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken, NewAccount, NewIssue,
+    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
+    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
+    OwnershipTransfer, OwnershipTransferId, Placement, PluginChoice, PluginInfo, Priority,
+    ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
+    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter,
+    SavedPlugins, SearchResult, Separator, ServerInfo, SessionId, SessionInfo, Sprint, SprintEdit,
+    StatusGroup, StatusId, Version, VersionDraft, Workflow, WorkflowChange, WorkspaceUse,
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
@@ -51,6 +53,7 @@ use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, su
 use crate::screens::csv::ImportError;
 use crate::screens::entry::{EntryField, EntryForm, EntryKind, EntryNotice};
 use crate::screens::join::{JoinDialog, JoinNotice};
+use crate::screens::join_organization::JoinOrganizationDialog;
 use crate::screens::login::{LoginField, LoginForm, LoginNotice};
 use crate::screens::organization::{CopyTarget, MemberFilter, OrganizationPage};
 use crate::screens::ownership::OwnershipPanel;
@@ -61,6 +64,7 @@ use crate::screens::reports::Measure;
 use crate::screens::sprints::SprintFormError;
 use crate::screens::timeline::{Day, Zoom};
 use crate::screens::versions::VersionFormError;
+use switching::working_in;
 
 /// Where the person asked to go: what the address bar says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,13 +143,15 @@ impl Route {
 }
 
 /// The person the session belongs to, in the organization they work in.
-/// There is one organization per server for now (PRODUCT.md, E18).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub account_id: AccountId,
     pub username: String,
     pub email: Option<String>,
     pub organization: MyOrganization,
+    /// The others they may switch to (E18-3, D106): never one that expelled
+    /// them.
+    pub others: Vec<MyOrganization>,
 }
 
 /// What is on screen.
@@ -478,6 +484,20 @@ pub enum Msg {
     OpenPressed(ProjectId),
     BackToLastOpenedPressed,
 
+    // Join another organization (E18-2).
+    /// The person's menu was opened: its organizations are read again
+    /// (E18-3).
+    PersonMenuOpened,
+    MeRefreshed(Ticket, Result<Me, GatewayError>),
+    /// The organization that has the project of the address, if any (E18-3).
+    ProjectFound(Ticket, Result<Option<OrganizationId>, GatewayError>),
+    /// An organization of the person's menu (E18-3).
+    OrganizationChosen(OrganizationId),
+    JoinOrganizationPressed,
+    JoinOrganizationCodeChanged(String),
+    JoinOrganizationSubmitted,
+    JoinOrganizationClosed,
+
     // Join with a code (E3-5).
     JoinPressed,
     JoinCodeChanged(String),
@@ -553,11 +573,13 @@ pub enum Msg {
     RoleSaved(Ticket, Result<(), GatewayError>),
     MemberRemoved(Ticket, Result<(), GatewayError>),
     LoggedIn(Ticket, Result<(), GatewayError>),
-    MeLoaded(Ticket, Result<Me, GatewayError>),
+    /// With the organization the browser remembers for that account (E18-3).
+    MeLoaded(Ticket, Result<Me, GatewayError>, Option<OrganizationId>),
     LastOpenedLoaded(Option<ProjectId>),
     ProjectsLoaded(Ticket, Result<Vec<ProjectSummary>, GatewayError>),
     ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
     Joined(Ticket, Result<OpenedProject, GatewayError>),
+    JoinedOrganization(Ticket, Result<JoinedOrganization, GatewayError>),
     Created(Ticket, Result<ProjectId, GatewayError>),
     WorkflowLoaded(Ticket, Result<Workflow, GatewayError>),
     WorkflowChanged(Ticket, Result<Workflow, GatewayError>),
@@ -732,6 +754,7 @@ impl Msg {
                 | Self::OpenPressed(_)
                 | Self::BackToLastOpenedPressed
                 | Self::NotificationPressed(_)
+                | Self::OrganizationChosen(_)
                 // From an issue it leads to another tab.
                 | Self::AskAiAbout(_)
                 | Self::Created(_, Ok(_))
@@ -826,6 +849,16 @@ pub enum Command {
         username: String,
         organization: OrganizationId,
     },
+    /// The organizations of the person again, for their menu (E18-3).
+    RefreshMe(Ticket),
+    /// Which of these organizations has the project (E18-3): an address does
+    /// not say it.
+    FindProject(Ticket, Vec<OrganizationId>, ProjectId),
+    /// The organization open from now on (E18-3).
+    RememberOrganization {
+        account: AccountId,
+        organization: OrganizationId,
+    },
     RememberLastOpened {
         username: String,
         organization: OrganizationId,
@@ -836,6 +869,7 @@ pub enum Command {
     OpenProject(Ticket, OrganizationId, ProjectId),
     CreateProject(Ticket, OrganizationId, NewProject),
     JoinProject(Ticket, OrganizationId, String),
+    JoinOrganization(Ticket, String),
     LoadWorkflow(Ticket, OrganizationId, ProjectId),
     ChangeWorkflow(Ticket, OrganizationId, ProjectId, WorkflowChange),
     LoadIssues(Ticket, OrganizationId, ProjectId),
@@ -1080,6 +1114,13 @@ pub struct App {
     bell: Bell,
     /// The transfer of the ownership (E18-5), of the screen on view.
     ownership: OwnershipPanel,
+    /// The latest question of the organizations of the person's menu.
+    refreshing_me: Option<Ticket>,
+    /// The organization that was open and expelled the person, until they
+    /// go to another page (E18-3).
+    expelled_from: Option<String>,
+    /// The window to join another organization (E18-2), if open.
+    joining: Option<JoinOrganizationDialog>,
     /// The issue of the notification pressed, until its board has it (E9-2).
     issue_to_open: Option<IssueId>,
 }
@@ -1113,6 +1154,9 @@ impl App {
             route,
             session: None,
             screen: Screen::Starting,
+            joining: None,
+            refreshing_me: None,
+            expelled_from: None,
             last_opened: None,
             opening: None,
             next_ticket: 0,
@@ -1269,6 +1313,7 @@ impl App {
                 let route = self.allowed(route);
                 self.sign_out_failed = false;
                 self.answers_not_saved = false;
+                self.expelled_from = None;
                 self.issue_to_open = None;
                 if let Some(commands) = self.switch_tab(&route) {
                     self.route = route;
@@ -1874,7 +1919,7 @@ impl App {
             Msg::LogInPressed => self.log_in(),
             Msg::ReactivatePressed => self.reactivate(),
             Msg::LoggedIn(ticket, answer) => self.logged_in(ticket, answer),
-            Msg::MeLoaded(ticket, answer) => self.me_loaded(ticket, answer),
+            Msg::MeLoaded(ticket, answer, last) => self.me_loaded(ticket, answer, last),
             Msg::LastOpenedLoaded(project) => {
                 if let Screen::Projects(list) = &mut self.screen {
                     list.last_opened.clone_from(&project);
@@ -1902,6 +1947,15 @@ impl App {
                 }
             }
             Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
+            Msg::PersonMenuOpened => self.refresh_me(),
+            Msg::MeRefreshed(ticket, answer) => self.me_refreshed(ticket, answer),
+            Msg::ProjectFound(ticket, answer) => self.project_found(ticket, answer),
+            Msg::OrganizationChosen(id) => self.switch_organization(&id),
+            Msg::JoinOrganizationPressed => self.open_joining(),
+            Msg::JoinOrganizationCodeChanged(code) => self.joining_code_typed(code),
+            Msg::JoinOrganizationSubmitted => self.submit_joining(),
+            Msg::JoinOrganizationClosed => self.close_joining(),
+            Msg::JoinedOrganization(ticket, answer) => self.joined_organization(ticket, answer),
             Msg::JoinPressed => {
                 self.open_dialog(Dialog::Join(JoinDialog::default()));
                 Vec::new()
@@ -2275,7 +2329,12 @@ impl App {
         Command::LoadMe(ticket)
     }
 
-    fn me_loaded(&mut self, ticket: Ticket, answer: Result<Me, GatewayError>) -> Vec<Command> {
+    fn me_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Me, GatewayError>,
+        last: Option<OrganizationId>,
+    ) -> Vec<Command> {
         // An earlier question, overtaken by a newer one, would show who was
         // signed in then, not who the cookie opens now.
         let Some((asked, after_sign_in)) = self.loading_me else {
@@ -2285,6 +2344,7 @@ impl App {
             return Vec::new();
         }
         self.loading_me = None;
+        self.joining = None;
         let me = match answer {
             Ok(me) => me,
             Err(error) => {
@@ -2320,14 +2380,7 @@ impl App {
                 return close;
             }
         };
-        // One organization per server for now (E18): the first one the
-        // person can work in.
-        let Some(organization) = me
-            .organizations
-            .iter()
-            .find(|organization| !organization.expelled)
-            .cloned()
-        else {
+        let Some((organization, others)) = working_in(&me.organizations, last.as_ref()) else {
             self.session = None;
             self.screen = match me.organizations.first() {
                 Some(organization) => Screen::NotInOrganization {
@@ -2345,22 +2398,39 @@ impl App {
             };
             return Vec::new();
         };
+        self.open_session(Session {
+            account_id: me.account_id,
+            username: me.username,
+            email: me.email,
+            organization,
+            others,
+        })
+    }
+
+    /// The person works in the organization of `session` from now on.
+    fn open_session(&mut self, session: Session) -> Vec<Command> {
         let load_last = Command::LoadLastOpened {
-            username: me.username.clone(),
-            organization: organization.id.clone(),
+            username: session.username.clone(),
+            organization: session.organization.id.clone(),
         };
         self.session_began = self.next_ticket;
         // What was asked about the ownership was asked by the session before.
         self.ownership = OwnershipPanel::default();
         // A failed sign-out was about the session this one replaces.
         self.sign_out_failed = false;
-        self.session = Some(Session {
-            account_id: me.account_id,
-            username: me.username,
-            email: me.email,
-            organization,
-        });
+        self.session = Some(session);
+        self.joining = None;
+        self.refreshing_me = None;
+        self.expelled_from = None;
+        // The one remembered belongs to another organization.
+        self.last_opened = None;
         let mut commands = vec![load_last];
+        if let Some(session) = self.session.as_ref().filter(|_| !self.is_local()) {
+            commands.push(Command::RememberOrganization {
+                account: session.account_id.clone(),
+                organization: session.organization.id.clone(),
+            });
+        }
         // The downloads of the session before are of nobody here.
         self.downloads.clear();
         commands.extend(self.save_answers());
@@ -2389,6 +2459,7 @@ impl App {
             return false;
         }
         self.session = None;
+        self.joining = None;
         self.last_opened = None;
         self.opening = None;
         self.signing_out = None;
@@ -2458,7 +2529,11 @@ impl App {
             return self.reload_list();
         }
         if matches!(self.screen, Screen::Project(ProjectView::Failed(_))) {
-            return self.update(Msg::Navigate(self.route.clone()));
+            // The issue of the address is still to be opened (E15-2).
+            let issue = self.issue_to_open.take();
+            let commands = self.update(Msg::Navigate(self.route.clone()));
+            self.issue_to_open = issue;
+            return commands;
         }
         if let Some(commands) = self.retry_board() {
             return commands;
@@ -2512,6 +2587,11 @@ impl App {
                 commands
             }
             Err(error) => {
+                if error.code() == Some("project_not_found")
+                    && let Some(find) = self.find_elsewhere(&project)
+                {
+                    return vec![find];
+                }
                 self.screen = Screen::Project(match error.code() {
                     Some("project_not_found") => ProjectView::NotFound,
                     _ => ProjectView::Failed(project),
@@ -2717,7 +2797,7 @@ mod tests {
                 _ => unreachable!(),
             },
         };
-        app.update(Msg::MeLoaded(ticket, answer))
+        app.update(Msg::MeLoaded(ticket, answer, None))
     }
 
     fn organization() -> MyOrganization {
@@ -3009,8 +3089,8 @@ mod tests {
         let Command::LoadMe(second) = app.load_me(true) else {
             panic!("no question")
         };
-        app.update(Msg::MeLoaded(second, Ok(me("pedro.r"))));
-        app.update(Msg::MeLoaded(first, Ok(me("lucia.m"))));
+        app.update(Msg::MeLoaded(second, Ok(me("pedro.r")), None));
+        app.update(Msg::MeLoaded(first, Ok(me("lucia.m")), None));
         assert_eq!(app.session().unwrap().username, "pedro.r");
     }
 
@@ -3035,7 +3115,11 @@ mod tests {
         };
         // The cookie is set, but who it opens cannot be told: the session
         // is closed rather than left behind a screen that shows nobody.
-        let commands = app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)));
+        let commands = app.update(Msg::MeLoaded(
+            *question,
+            Err(GatewayError::Unreachable),
+            None,
+        ));
         assert!(app.session().is_none());
         assert!(matches!(commands.as_slice(), [Command::LogOut(_)]));
     }
@@ -3053,7 +3137,11 @@ mod tests {
         let [Command::LoadMe(question)] = asked.as_slice() else {
             panic!("did not ask who is signed in")
         };
-        app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)))
+        app.update(Msg::MeLoaded(
+            *question,
+            Err(GatewayError::Unreachable),
+            None,
+        ))
     }
 
     fn signed_out_app() -> App {
@@ -3124,7 +3212,7 @@ mod tests {
             panic!("no sign-out")
         };
         app.update(Msg::LoggedOut(out, Ok(())));
-        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r")), None));
         assert!(app.session().is_none());
         assert!(matches!(app.screen(), Screen::Login(_)));
     }
@@ -3198,11 +3286,12 @@ mod tests {
             panic!("did not ask again")
         };
         // What was seen before the sign-out does not bring it back.
-        app.update(Msg::MeLoaded(during, Ok(me("lucia.m"))));
+        app.update(Msg::MeLoaded(during, Ok(me("lucia.m")), None));
         assert!(app.session().is_none());
         app.update(Msg::MeLoaded(
             again,
             Err(GatewayError::refused(401, "invalid_session")),
+            None,
         ));
         assert!(app.session().is_none());
         assert!(matches!(app.screen(), Screen::Login(_)));
@@ -3220,7 +3309,7 @@ mod tests {
             Err(GatewayError::refused(401, "invalid_session")),
         ));
         assert!(app.session().is_none());
-        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r")), None));
         assert!(app.session().is_none());
     }
 

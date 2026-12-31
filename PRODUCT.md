@@ -22,7 +22,7 @@ Compared with Jira, whoever uses it should notice three things: it is fast and l
 
 ## Operating Context
 
-- Each server hosts accounts and organizations; for now a single organization per server (E18 will bring more).
+- Each server hosts accounts and organizations; a person can belong to several and switch between them. For now, only the first person on a server can found one (E18-1 will let anyone do it).
 - Signing in: sign-in with username and password (E1-3), 30-day session. Sign-up with the team code (E1-2). Founding the first organization on a new server (E1-1). No email recovery: an owner or admin generates a one-time code (E1-6).
 - Sign-in limits (E1-11, D28): waits that grow after 5 failures (429 `too_many_attempts`, with `Retry-After`), a per-address limit (`too_many_requests`) and server busy (503 `server_busy`). The interface must explain each one.
 - Home page after signing in: **My projects** (E2-2), switching from one to another and creating one from a template (E2-1; Scrum only in the MVP). Each project has a key (for example `CEI`), a name and the person's role in it.

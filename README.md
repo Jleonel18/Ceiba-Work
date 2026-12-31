@@ -8,7 +8,7 @@ An open source, Jira-style project and issue tracker written in Rust. Built to b
 - **Server for teams**, self-hosted or in the cloud, with PostgreSQL and real-time changes.
 - **Browser**, as a client of the server.
 
-Each server hosts accounts and organizations: a person has a single account on the server and works in the organizations they belong to. For now each server has a single organization; creating more will come with epic E18.
+Each server hosts accounts and organizations: a person has a single account on the server and works in the organizations they belong to. They can join several and switch between them. For now, only the first person on a server can found an organization; creating more will come with E18-1.
 
 GitHub, artificial intelligence and email are integrated as plugins.
 

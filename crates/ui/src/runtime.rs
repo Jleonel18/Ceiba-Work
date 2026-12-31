@@ -2,7 +2,7 @@
 
 use crate::app::{Command, Msg};
 use crate::clipboard::Clipboard;
-use crate::gateway::Gateway;
+use crate::gateway::{Gateway, GatewayError, OrganizationId, ProjectId};
 use crate::storage::Storage;
 
 /// Runs one command and answers the message that reports its outcome, if
@@ -86,7 +86,23 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             )
         }
         Command::LogOut(ticket) => Msg::LoggedOut(ticket, gateway.log_out().await),
-        Command::LoadMe(ticket) => Msg::MeLoaded(ticket, gateway.me().await),
+        Command::LoadMe(ticket) => {
+            let answer = gateway.me().await;
+            let last = answer.as_ref().ok();
+            let last = last.and_then(|me| storage.last_organization(&me.account_id));
+            Msg::MeLoaded(ticket, answer, last)
+        }
+        Command::RefreshMe(ticket) => Msg::MeRefreshed(ticket, gateway.me().await),
+        Command::FindProject(ticket, organizations, project) => {
+            Msg::ProjectFound(ticket, find_project(gateway, organizations, &project).await)
+        }
+        Command::RememberOrganization {
+            account,
+            organization,
+        } => {
+            storage.remember_organization(&account, &organization);
+            return None;
+        }
         Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
         Command::CloseSession(ticket, session) => {
             Msg::SessionClosed(ticket, gateway.close_session(&session).await)
@@ -273,6 +289,9 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         ),
         Command::JoinProject(ticket, organization, code) => {
             Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
+        }
+        Command::JoinOrganization(ticket, code) => {
+            Msg::JoinedOrganization(ticket, gateway.join_organization(&code).await)
         }
         Command::Search(ticket, organization, project, query, language) => Msg::Searched(
             ticket,
@@ -613,4 +632,26 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::Wait(..) => return None,
     };
     Some(msg)
+}
+
+/// The first of `organizations` where the person can open `project`. If none
+/// has it but one could not be asked, that is the answer: it may be there.
+async fn find_project<G: Gateway>(
+    gateway: &G,
+    organizations: Vec<OrganizationId>,
+    project: &ProjectId,
+) -> Result<Option<OrganizationId>, GatewayError> {
+    let mut failure = None;
+    for organization in organizations {
+        match gateway.open_project(&organization, project).await {
+            Ok(_) => return Ok(Some(organization)),
+            Err(error) => match error.code() {
+                // Not there, or no longer theirs to look into.
+                Some("project_not_found" | "not_allowed") => {}
+                Some("invalid_session") => return Err(error),
+                _ => failure = Some(error),
+            },
+        }
+    }
+    failure.map_or(Ok(None), Err)
 }

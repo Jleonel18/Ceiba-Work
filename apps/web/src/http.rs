@@ -10,14 +10,14 @@ use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
     AiProvider, AiReply, AiTurn, ChangedIssues, ColumnDraft, DeletedIssues, EmailSettings, Gateway,
     GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
-    IssuedResetCode, IssuesChange, Me, Mode, MyOrganization, NewAccessToken, NewAccount,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, NotificationReason,
-    OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject,
-    OrganizationRole, OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectAi,
-    ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin, ProjectRole,
-    ProjectRules, ProjectSummary, ProjectTemplate, PullChecks, PullReview, PullState, RefusedIssue,
-    RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit, SprintState,
-    Version, VersionDraft, VersionState, WorkspaceUse,
+    IssuedResetCode, IssuesChange, JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken,
+    NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
+    NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
+    OrganizationProject, OrganizationRole, OwnershipTransfer, OwnershipTransferId, PluginChoice,
+    PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
+    ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, PullChecks, PullReview, PullState,
+    RefusedIssue, RequestId, ServerInfo, SessionId, SessionInfo, SessionStatus, Sprint, SprintEdit,
+    SprintState, Version, VersionDraft, VersionState, WorkspaceUse,
 };
 use ceiba_ui::gateway::{ActivityEntry, ActivityPage, Happened};
 use ceiba_ui::gateway::{
@@ -795,6 +795,17 @@ struct CreatedBody {
 }
 
 #[derive(Serialize)]
+struct JoinOrganizationBody<'a> {
+    team_code: &'a str,
+}
+
+#[derive(Deserialize)]
+struct JoinedOrganizationBody {
+    organization_id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
 struct JoinBody<'a> {
     code: &'a str,
 }
@@ -1414,6 +1425,18 @@ impl Gateway for HttpGateway {
             organization_name: &organization.organization_name,
         })?;
         send("POST", "/organizations", Some(body)).await.map(|_| ())
+    }
+
+    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError> {
+        let body = write(&JoinOrganizationBody { team_code: code })?;
+        fetch("POST", "/organizations/join", Some(body), |text| {
+            let joined: JoinedOrganizationBody = read(&text)?;
+            Ok(JoinedOrganization {
+                id: OrganizationId(joined.organization_id),
+                name: joined.name,
+            })
+        })
+        .await
     }
 
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {

@@ -84,13 +84,22 @@ pub trait AccountRepository {
     /// nobody else may reset (D22): then the answer is
     /// [`SaveOutcome::Stale`] and nothing is saved.
     ///
-    /// That check is part of the same atomic operation: of a reset and an
+    /// `memberships` are the ones of the account the code was checked
+    /// against. The answer is [`SaveOutcome::Stale`] too when the account
+    /// has since joined, or was readmitted in, another organization
+    /// (E18-2): the code would reach into one it was not issued for. A
+    /// membership expelled in between stops nothing.
+    ///
+    /// Both checks are part of the same atomic operation: of a reset and an
     /// accepted transfer of the ownership to the same person at the same
-    /// time ([`OrganizationRepository::save_ownership_handover`]), exactly
-    /// one is saved.
+    /// time ([`OrganizationRepository::save_ownership_handover`]), or of a
+    /// reset and the person joining another organization
+    /// ([`OrganizationRepository::save_joined_member`]), exactly one is
+    /// saved.
     fn save_password_reset(
         &self,
         account: &Account,
+        memberships: &[OrganizationMember],
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<SaveOutcome, StorageError>> + Send;
 
@@ -104,7 +113,9 @@ pub trait AccountRepository {
     /// operation: of a deactivation and an accepted transfer of the
     /// ownership to the same person at the same time
     /// ([`OrganizationRepository::save_ownership_handover`]), exactly one is
-    /// saved, so no Owner is ever left with their account deactivated. Only
+    /// saved, so no Owner is ever left with their account deactivated. The
+    /// same goes for joining another organization at that moment
+    /// ([`OrganizationRepository::save_joined_member`]). Only
     /// the revision and the instant of each membership change. A membership
     /// of another account is an error.
     fn save_activation(
@@ -154,6 +165,22 @@ pub enum RegisterMemberOutcome {
     /// saved. It is checked first, so the answer says nothing about the
     /// username or the email.
     TeamCodeReplaced,
+}
+
+/// What happened when an account that exists tried to join an organization
+/// (E18-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinOutcome {
+    Saved,
+    /// The account changed after this copy was read: its password, or it
+    /// was deactivated. Nothing was saved.
+    Stale,
+    /// The organization no longer has the team code the account was
+    /// admitted with (E1-8). Nothing was saved.
+    TeamCodeReplaced,
+    /// The account already has a membership there, expelled or not, and it
+    /// stays as it was. Nothing was saved.
+    AlreadyMember,
 }
 
 /// What happened when trying to save the changes of a member.
@@ -218,6 +245,23 @@ pub trait OrganizationRepository {
         team_code: &TeamCode,
         events: &[IdentityEvent],
     ) -> impl Future<Output = Result<RegisterMemberOutcome, StorageError>> + Send;
+
+    /// Saves the membership of an account that is already stored in one more
+    /// organization, and the events, in one transaction (E18-2).
+    ///
+    /// Everything is checked in that same atomic operation: the stored
+    /// account is active and has the credential version of `account`, the
+    /// organization still has `team_code`, and the account has no membership
+    /// there yet. When several answers fit, the first in that order is
+    /// given. A member of another account is an error, and so is an
+    /// organization that is not stored.
+    fn save_joined_member(
+        &self,
+        account: &Account,
+        member: &OrganizationMember,
+        team_code: &TeamCode,
+        events: &[IdentityEvent],
+    ) -> impl Future<Output = Result<JoinOutcome, StorageError>> + Send;
 
     fn find_by_id(
         &self,

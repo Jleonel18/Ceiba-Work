@@ -1,15 +1,12 @@
 use ceiba_identity::application::ports::{AccountRepository, SaveOutcome, StorageError};
-use ceiba_identity::domain::{
-    Account, AccountId, IdentityEvent, OrganizationMember, OrganizationRole, Username,
-};
+use ceiba_identity::domain::{Account, AccountId, IdentityEvent, OrganizationMember, Username};
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use super::{timestamp_from_text, timestamp_to_text};
-use crate::account_row::{account_from_columns, ensure_memberships_of};
+use crate::account_row::{account_from_columns, ensure_memberships_of, may_reset_password};
 use crate::error::storage_error;
 use crate::event_row::{EventRow, event_row};
-use crate::organization_row::role_to_text;
 
 type Query<'q> = sqlx::query::Query<'q, Sqlite, SqliteArguments>;
 
@@ -193,27 +190,29 @@ impl AccountRepository for SqliteAccountRepository {
     async fn save_password_reset(
         &self,
         account: &Account,
+        memberships: &[OrganizationMember],
         events: &[IdentityEvent],
     ) -> Result<SaveOutcome, StorageError> {
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
         // A write goes first: it takes SQLite's single write lock, so the
-        // person does not become an Owner (E18-5) between the check and the
+        // person does not become an Owner (E18-5) or join another
+        // organization (E18-2) between the check and the
         // save. It changes nothing.
         sqlx::query("UPDATE account SET active = active WHERE id = ?1")
             .bind(account.id().as_id().to_string())
             .execute(&mut *transaction)
             .await
             .map_err(storage_error)?;
-        let owns: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM organization_member WHERE account_id = ?1 AND role = ?2)",
+        let stored: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT organization_id, role, expelled_at IS NOT NULL
+             FROM organization_member WHERE account_id = ?1",
         )
         .bind(account.id().as_id().to_string())
-        .bind(role_to_text(OrganizationRole::Owner))
-        .fetch_one(&mut *transaction)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(storage_error)?;
-        if owns {
+        if !may_reset_password(&stored, memberships) {
             return Ok(SaveOutcome::Stale);
         }
         update_account(transaction, account, events).await
