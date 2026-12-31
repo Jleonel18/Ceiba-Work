@@ -1930,6 +1930,19 @@ Date of this round: November 10, 2026.
 - **Local mode** does not change: it has one organization. There is no change to the API and no migration.
 - **Out:** the organization's own key in the address, `NORTE/CEI` (E18-10); a bell that adds up the notifications of all of them (the unread count of each one in the menu is E9-3); founding another (E18-1) and leaving one (E18-9).
 
+## D107 · Creating one's own organization (E18-1)
+
+- **Decision (approved by the product owner, 2026-12-31):** any active account creates organizations and becomes their owner, as D22 foresaw. Also whoever was expelled from their only one, from the screen that tells them. Creating an account without a code stays closed (E18-7).
+- **Limit:** each person can be the owner of 5 at most to create another. Whoever runs the server changes it with `CEIBA_MAX_OWNED_ORGANIZATIONS`; with 0 nobody creates any besides the first one, and the interface does not offer it (`GET /me` says so with `may_found_organizations`). Receiving one by transfer (D102) is not blocked, but it counts.
+- **What the window warns about,** before creating: no admin can give the owner a code if they forget the password (D22), they cannot deactivate their account without transferring it first (D103), and for now it cannot be deleted (E18-6).
+- **Name:** the only thing asked. Two organizations may have the same one, since they are told apart by their identifier.
+- **On creating it:** it opens on "My projects", with a notice that leads to "Organization", where its team code is, generated on its own.
+- **If the answer is lost:** the window says that it may have been created and asks to reload before trying again, because repeating would create another with the same name.
+- **At the same time:** the limit, the active account and its credential version are checked in the same operation that saves. In PostgreSQL the account's row orders them, so two requests at once never pass the limit, and of creating and deactivating the account only one is saved.
+- **API:** `POST /account/organizations` with `{organization_name}`, which answers 201 with `{organization_id, name}`. Errors: those of the name (422), `organization_limit_reached` and `changed_meanwhile` (409), `not_allowed` (403). `POST /organizations` stays for the first person of the server. It does not exist in local mode, and MCP does not offer it.
+- **Trace:** `OrganizationFounded`, the event of the first one (E1-1). No migration.
+- **Out:** deleting it (E18-6), changing its name (E18-8), its own key in the addresses (E18-10) and open sign-up (E18-7).
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

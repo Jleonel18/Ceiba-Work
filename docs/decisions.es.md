@@ -1929,6 +1929,19 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **El modo local** no cambia: tiene una organización. No cambia la API ni hay migración.
 - **Fuera:** la clave propia de la organización en la dirección, `NORTE/CEI` (E18-10); una campana que sume los avisos de todas (el número de avisos sin leer de cada una en el menú es E9-3); fundar otra (E18-1) y salir de una (E18-9).
 
+## D107 · Crear mi propia organización (E18-1)
+
+- **Decisión (aprobada por el product owner, 2026-12-31):** cualquier cuenta activa crea organizaciones y queda como su owner, como preveía D22. También quien fue expulsado de la única que tenía, desde la pantalla que se lo dice. Crear una cuenta sin código sigue cerrado (E18-7).
+- **Máximo:** para crear otra, cada persona puede ser owner de 5 como mucho. Quien opera el servidor lo cambia con `CEIBA_MAX_OWNED_ORGANIZATIONS`; con 0 nadie crea más que la primera, y la interfaz no lo ofrece (`GET /me` lo dice con `may_found_organizations`). Recibir una por transferencia (D102) no se bloquea, pero cuenta.
+- **De qué avisa la ventana,** antes de crearla: ningún admin puede dar un código al owner si olvida la contraseña (D22), no puede desactivar su cuenta sin transferirla antes (D103) y por ahora no se puede eliminar (E18-6).
+- **Nombre:** lo único que se pide. Dos organizaciones pueden tener el mismo, porque se distinguen por su identificador.
+- **Al crearla:** se abre en «Mis proyectos», con un aviso que lleva a «Organización», donde está su código del equipo, generado solo.
+- **Si se pierde la respuesta:** la ventana dice que quizá se creó y pide recargar antes de volver a intentarlo, porque repetir crearía otra con el mismo nombre.
+- **A la vez:** el máximo, la cuenta activa y su versión de credencial se comprueban en la misma operación que guarda. En PostgreSQL las ordena la fila de la cuenta, así que dos peticiones a la vez nunca pasan del máximo, y de crear y desactivar la cuenta solo se guarda una cosa.
+- **API:** `POST /account/organizations` con `{organization_name}`, que responde 201 con `{organization_id, name}`. Errores: los del nombre (422), `organization_limit_reached` y `changed_meanwhile` (409), `not_allowed` (403). `POST /organizations` queda para la primera persona del servidor. No existe en modo local, y MCP no la ofrece.
+- **Rastro:** `OrganizationFounded`, el evento de la primera (E1-1). Sin migración.
+- **Fuera:** eliminarla (E18-6), cambiar su nombre (E18-8), su clave propia en las direcciones (E18-10) y el registro abierto (E18-7).
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

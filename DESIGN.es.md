@@ -340,7 +340,7 @@ Un modal solo para una tarea corta que interrumpe a propósito: unirse a un proy
 
 ### Menús
 
-- **Menú de la persona:** el avatar de la barra es un botón (con su organización, su nombre y una flecha) que abre un menú: cabecera con nombre y correo, «Mi cuenta», las organizaciones cuando son dos o más (nombre, rol en una etiqueta y una marca en la abierta; los nombres largos se cortan y una lista larga se desplaza), «Unirse a otra organización», el idioma (solo en móvil) y «Cerrar sesión». Superficie blanca, esquinas de 10px, contorno de regla y sombra corta; filas de 40px con icono de trazo en ink-2; hover en panel.
+- **Menú de la persona:** el avatar de la barra es un botón (con su organización, su nombre y una flecha) que abre un menú: cabecera con nombre y correo, «Mi cuenta», las organizaciones cuando son dos o más (nombre, rol en una etiqueta y una marca en la abierta; los nombres largos se cortan y una lista larga se desplaza), «Unirse a otra organización», «Crear una organización» (donde el servidor lo permite), el idioma (solo en móvil) y «Cerrar sesión». Superficie blanca, esquinas de 10px, contorno de regla y sombra corta; filas de 40px con icono de trazo en ink-2; hover en panel.
 - **Menú de fila:** el mismo menú, abierto desde el botón «más» de una fila (32px, tres puntos dibujados), con las acciones de esa persona. Se cierra con Escape o al pulsar fuera.
 - **Acción de texto de fila:** texto en tinta 600, sin subrayado, con subrayado naranja al pasar («Cerrar», «Quitar», «Salir», «Readmitir»).
 
