@@ -485,6 +485,10 @@ pub enum Msg {
     BackToLastOpenedPressed,
 
     // Join another organization (E18-2).
+    /// The person's menu was opened: its organizations are read again
+    /// (E18-3).
+    PersonMenuOpened,
+    MeRefreshed(Ticket, Result<Me, GatewayError>),
     /// The organization that has the project of the address, if any (E18-3).
     ProjectFound(Ticket, Result<Option<OrganizationId>, GatewayError>),
     /// An organization of the person's menu (E18-3).
@@ -845,6 +849,8 @@ pub enum Command {
         username: String,
         organization: OrganizationId,
     },
+    /// The organizations of the person again, for their menu (E18-3).
+    RefreshMe(Ticket),
     /// Which of these organizations has the project (E18-3): an address does
     /// not say it.
     FindProject(Ticket, Vec<OrganizationId>, ProjectId),
@@ -1108,6 +1114,11 @@ pub struct App {
     bell: Bell,
     /// The transfer of the ownership (E18-5), of the screen on view.
     ownership: OwnershipPanel,
+    /// The latest question of the organizations of the person's menu.
+    refreshing_me: Option<Ticket>,
+    /// The organization that was open and expelled the person, until they
+    /// go to another page (E18-3).
+    expelled_from: Option<String>,
     /// The window to join another organization (E18-2), if open.
     joining: Option<JoinOrganizationDialog>,
     /// The issue of the notification pressed, until its board has it (E9-2).
@@ -1144,6 +1155,8 @@ impl App {
             session: None,
             screen: Screen::Starting,
             joining: None,
+            refreshing_me: None,
+            expelled_from: None,
             last_opened: None,
             opening: None,
             next_ticket: 0,
@@ -1300,6 +1313,7 @@ impl App {
                 let route = self.allowed(route);
                 self.sign_out_failed = false;
                 self.answers_not_saved = false;
+                self.expelled_from = None;
                 self.issue_to_open = None;
                 if let Some(commands) = self.switch_tab(&route) {
                     self.route = route;
@@ -1933,6 +1947,8 @@ impl App {
                 }
             }
             Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
+            Msg::PersonMenuOpened => self.refresh_me(),
+            Msg::MeRefreshed(ticket, answer) => self.me_refreshed(ticket, answer),
             Msg::ProjectFound(ticket, answer) => self.project_found(ticket, answer),
             Msg::OrganizationChosen(id) => self.switch_organization(&id),
             Msg::JoinOrganizationPressed => self.open_joining(),
@@ -2404,6 +2420,8 @@ impl App {
         self.sign_out_failed = false;
         self.session = Some(session);
         self.joining = None;
+        self.refreshing_me = None;
+        self.expelled_from = None;
         // The one remembered belongs to another organization.
         self.last_opened = None;
         let mut commands = vec![load_last];

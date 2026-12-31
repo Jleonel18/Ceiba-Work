@@ -511,8 +511,9 @@ fn sent_code(world: &mut UiWorld, code: String) {
 // ---------- the person's menu and «Mi cuenta» (E1-3, E1-4) ----------
 
 #[when(expr = "abre el menú de la persona")]
-fn open_menu(_world: &mut UiWorld) {
-    // The menu is the view's: opening it changes no state (D34).
+async fn open_menu(world: &mut UiWorld) {
+    // The menu is the view's (D34): only its organizations are read (E18-3).
+    world.send(Msg::PersonMenuOpened).await;
 }
 
 #[when(expr = "elige «Cerrar sesión»")]

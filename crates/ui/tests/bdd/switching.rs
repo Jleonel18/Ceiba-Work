@@ -1,13 +1,14 @@
 //! Step definitions of switching between organizations (E18-3, D106).
 
 use ceiba_ui::app::Session;
-use ceiba_ui::gateway::{OrganizationId, OrganizationRole, ProjectId};
+use ceiba_ui::gateway::{GatewayError, OrganizationId, OrganizationRole, ProjectId};
 use ceiba_ui::screens::project::ProjectView;
 use ceiba_ui::{Msg, Route, Screen};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
 use crate::UiWorld;
+use crate::support::Call;
 
 fn session(world: &UiWorld) -> &Session {
     world.app().session().expect("nobody is signed in")
@@ -97,6 +98,31 @@ fn sees_failure(world: &mut UiWorld) {
 #[when(expr = "en el servidor expulsan a {string} de {string}")]
 fn is_expelled(world: &mut UiWorld, username: String, organization: String) {
     expelled(world, &username, organization, true);
+}
+
+#[when(expr = "en el servidor readmiten a {string} en {string}")]
+fn is_readmitted(world: &mut UiWorld, username: String, organization: String) {
+    expelled(world, &username, organization, false);
+}
+
+#[when(expr = "el servidor no puede decir a qué organizaciones pertenece")]
+fn cannot_say(world: &mut UiWorld) {
+    world.server.fail_next(Call::Me, GatewayError::Unreachable);
+}
+
+#[when(expr = "{string} inicia sesión en otra pestaña")]
+fn signs_in_elsewhere(world: &mut UiWorld, username: String) {
+    world.server.open_session(&username, None);
+}
+
+#[then(expr = "ve el aviso de que dejó de pertenecer a {string}")]
+fn told_of_the_expulsion(world: &mut UiWorld, organization: String) {
+    assert_eq!(world.app().expelled_from(), Some(organization.as_str()));
+}
+
+#[then(expr = "ya no ve el aviso de que dejó de pertenecer a una organización")]
+fn no_longer_told(world: &mut UiWorld) {
+    assert_eq!(world.app().expelled_from(), None);
 }
 
 #[when(expr = "{string} abre la interfaz con su sesión en este navegador")]

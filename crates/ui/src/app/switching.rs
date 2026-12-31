@@ -1,7 +1,7 @@
 //! Switching from one organization to another (E18-3, D106).
 
 use super::{App, Command, Route, Screen, Session, Ticket};
-use crate::gateway::{GatewayError, MyOrganization, OrganizationId, ProjectId};
+use crate::gateway::{GatewayError, Me, MyOrganization, OrganizationId, ProjectId};
 use crate::screens::project::ProjectView;
 
 impl Session {
@@ -104,5 +104,76 @@ impl App {
         let chosen = session.others.iter().find(|other| other.id == *id)?.clone();
         session.move_to(chosen);
         Some(session)
+    }
+
+    /// The organization that was open and expelled the person.
+    pub fn expelled_from(&self) -> Option<&str> {
+        self.expelled_from.as_deref()
+    }
+
+    pub(super) fn refresh_me(&mut self) -> Vec<Command> {
+        // Being asked who is signed in, that answer brings them too.
+        if self.session.is_none() || self.is_local() || self.loading_me.is_some() {
+            return Vec::new();
+        }
+        let ticket = self.ticket();
+        self.refreshing_me = Some(ticket);
+        vec![Command::RefreshMe(ticket)]
+    }
+
+    /// Brings the menu up to date without touching the page, unless the
+    /// organization open expelled the person.
+    pub(super) fn me_refreshed(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Me, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        if self.refreshing_me != Some(ticket) {
+            return Vec::new();
+        }
+        self.refreshing_me = None;
+        // What is shown stays; the next time may answer.
+        let (Ok(me), Some(session)) = (answer, &mut self.session) else {
+            return Vec::new();
+        };
+        if me.account_id != session.account_id {
+            // Another tab signed in as someone else: the cookie is theirs.
+            return vec![self.load_me(false)];
+        }
+        let open = session.organization.id.clone();
+        let mine = me.organizations;
+        if let Some((now, others)) = working_in(&mine, Some(&open))
+            && now.id == open
+        {
+            session.others = others;
+            session.organization.name = now.name;
+            return if session.organization.role == now.role {
+                Vec::new()
+            } else {
+                self.follow_own_role(now.role)
+            };
+        }
+        let left = session.organization.name.clone();
+        let Some((organization, others)) = working_in(&mine, None) else {
+            self.session = None;
+            self.joining = None;
+            self.opening = None;
+            self.screen = Screen::NotInOrganization { organization: left };
+            return Vec::new();
+        };
+        let session = Session {
+            organization,
+            others,
+            ..session.clone()
+        };
+        self.route = Route::Projects;
+        let commands = self.open_session(session);
+        self.expelled_from = Some(left);
+        commands
     }
 }

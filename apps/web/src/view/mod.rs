@@ -228,6 +228,7 @@ pub fn TopBar() -> impl IntoView {
                         ev.stop_propagation();
                         open.update(|open| *open = !*open);
                         if open.get_untracked() {
+                            store.send(Msg::PersonMenuOpened);
                             focus_first_item(".menu.person");
                         }
                     }
@@ -295,6 +296,17 @@ pub fn TopBar() -> impl IntoView {
         {move || store.with(|app| app.answers_not_saved()).then(|| view! {
             <div class="signout-failed">
                 <NoticeBox notice=move || t().plugins.answers_not_saved dot="dot signal"/>
+            </div>
+        })}
+        {move || store.with(|app| app.expelled_from().map(str::to_owned)).map(|organization| view! {
+            <div class="signout-failed" role="status">
+                <div class="notice">
+                    <i class="dot signal"></i>
+                    <span>
+                        <b>{move || t().expelled.0} {organization.clone()} {move || t().expelled.1}</b>
+                        {move || t().expelled_detail}
+                    </span>
+                </div>
             </div>
         })}
         {move || store.with(|app| app.sign_out_failed()).then(|| view! {

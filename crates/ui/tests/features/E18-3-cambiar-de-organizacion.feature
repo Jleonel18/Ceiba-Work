@@ -184,7 +184,6 @@ Característica: Cambiar de una organización a otra
       Entonces trabaja en "Taller Norte" como miembro
       Y ve solo los proyectos "CEI"
 
-  @pendiente
   Regla: Al abrir el menú la lista se pone al día
 
     Escenario: Aparece la organización que lo readmitió

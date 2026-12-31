@@ -92,6 +92,7 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             let last = last.and_then(|me| storage.last_organization(&me.account_id));
             Msg::MeLoaded(ticket, answer, last)
         }
+        Command::RefreshMe(ticket) => Msg::MeRefreshed(ticket, gateway.me().await),
         Command::FindProject(ticket, organizations, project) => {
             Msg::ProjectFound(ticket, find_project(gateway, organizations, &project).await)
         }
