@@ -8,7 +8,7 @@ Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Pen
 - **Servidor para equipos**, autoalojado o en la nube, con PostgreSQL y cambios en tiempo real.
 - **Navegador**, como cliente del servidor.
 
-Cada servidor aloja cuentas y organizaciones: una persona tiene una sola cuenta en el servidor y trabaja en las organizaciones a las que pertenece. Por ahora cada servidor tiene una sola organización; crear más llegará con la épica E18.
+Cada servidor aloja cuentas y organizaciones: una persona tiene una sola cuenta en el servidor y trabaja en las organizaciones a las que pertenece. Puede unirse a varias y cambiar de una a otra. Por ahora, solo la primera persona de un servidor puede fundar una organización; crear más llegará con E18-1.
 
 GitHub, inteligencia artificial y correo se integran como plugins.
 
