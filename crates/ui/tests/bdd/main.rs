@@ -25,6 +25,7 @@ mod details;
 mod drag;
 mod email;
 mod errors;
+mod founding;
 mod github;
 mod issues;
 mod joining;
@@ -232,6 +233,7 @@ impl UiWorld {
                     | Command::CreateProject(..)
                     | Command::JoinProject(..)
                     | Command::JoinOrganization(..)
+                    | Command::FoundAnother(..)
                     | Command::LogOut(..)
                     | Command::ChangeOrganizationRole(..)
                     | Command::AdministerProject(..)

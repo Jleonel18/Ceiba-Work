@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
-    FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
-    GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
-    IssueWatcher, IssuedResetCode, JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken,
+    EnteredOrganization, FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind,
+    GitHubProblem, GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind,
+    IssueHistoryPage, IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NewAccessToken,
     NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
     OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
     OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
@@ -82,6 +82,7 @@ pub enum Call {
     CreateProject,
     JoinProject,
     JoinOrganization,
+    FoundAnother,
     ListProjectMembers,
     AddProjectMember,
     ChangeProjectRole,
@@ -327,6 +328,8 @@ pub struct FakeServer {
     /// The personal tokens of the person of this browser (E1-12).
     pub access_tokens: RefCell<Vec<AccessTokenInfo>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
+    /// The server lets nobody found one more (E18-1).
+    pub no_founding: Cell<bool>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
     /// The role of an account in one organization, by username and name,
     /// where it is not the one of the account (E18-3).
@@ -1205,6 +1208,7 @@ impl Gateway for FakeServer {
                     expelled: *expelled,
                 })
                 .collect(),
+            may_found_organizations: !self.no_founding.get() && !self.local.get(),
         })
     }
 
@@ -1787,7 +1791,26 @@ impl Gateway for FakeServer {
         Ok(id)
     }
 
-    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError> {
+    async fn found_another(&self, name: &str) -> Result<EnteredOrganization, GatewayError> {
+        self.enter(Call::FoundAnother)?;
+        let username = self.signed_in()?;
+        self.add_organization(name);
+        self.with_account(&username, |account| {
+            account.organizations.insert(name.to_owned(), false)
+        });
+        let place = (username, name.to_owned());
+        self.roles
+            .borrow_mut()
+            .insert(place, OrganizationRole::Owner);
+        let id = self.organizations.borrow()[name].clone();
+        self.answer(Call::FoundAnother)?;
+        Ok(EnteredOrganization {
+            id,
+            name: name.to_owned(),
+        })
+    }
+
+    async fn join_organization(&self, code: &str) -> Result<EnteredOrganization, GatewayError> {
         self.enter(Call::JoinOrganization)?;
         let username = self.signed_in()?;
         let wanted = normalized_code(code);
@@ -1809,7 +1832,7 @@ impl Gateway for FakeServer {
         });
         let id = self.organizations.borrow()[&name].clone();
         self.answer(Call::JoinOrganization)?;
-        Ok(JoinedOrganization { id, name })
+        Ok(EnteredOrganization { id, name })
     }
 
     async fn join_project(

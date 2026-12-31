@@ -9,6 +9,7 @@
 use ceiba_ui::Language;
 use ceiba_ui::gateway::{Failure, OrganizationRole, ProjectRole, ProjectTemplate, SessionStatus};
 use ceiba_ui::screens::create::{KeyError, NAME_MAX_LENGTH, NameError};
+use ceiba_ui::screens::found_organization::FoundOrganizationNotice;
 use ceiba_ui::screens::join::JoinNotice;
 use ceiba_ui::screens::join_organization::JoinOrganizationNotice;
 use ceiba_ui::screens::login::LoginNotice;
@@ -35,6 +36,23 @@ pub struct JoinOrganizationTexts {
     pub wrong_code: Notice,
     pub already_member: Notice,
     pub expelled: Notice,
+}
+
+/// Founding one's own organization (E18-1, D107).
+#[derive(Debug)]
+pub struct FoundOrganizationTexts {
+    pub title: &'static str,
+    pub help: &'static str,
+    pub no_reset: &'static str,
+    pub no_deactivation: &'static str,
+    pub no_deletion: &'static str,
+    pub create: &'static str,
+    pub limit_reached: Notice,
+    pub outcome_unknown: Notice,
+    /// Around the name of the new one.
+    pub founded: Around,
+    pub founded_detail: &'static str,
+    pub see_code: &'static str,
 }
 
 /// The notice of each kind of failure (E19-3, D64): whether the person can
@@ -494,6 +512,7 @@ pub struct Texts {
     pub expelled: Around,
     pub expelled_detail: &'static str,
     pub join_organization: JoinOrganizationTexts,
+    pub found_organization: FoundOrganizationTexts,
 
     // The bar.
     pub sections: &'static str,
@@ -1657,6 +1676,14 @@ impl Texts {
         }
     }
 
+    pub fn found_organization_notice(&self, notice: FoundOrganizationNotice) -> Notice {
+        match notice {
+            FoundOrganizationNotice::LimitReached => self.found_organization.limit_reached,
+            FoundOrganizationNotice::OutcomeUnknown => self.found_organization.outcome_unknown,
+            FoundOrganizationNotice::Failed(failure) => self.failure(failure),
+        }
+    }
+
     pub fn name_error(&self, error: NameError) -> String {
         match error {
             NameError::Missing => self.name_missing.to_owned(),
@@ -2243,6 +2270,25 @@ static SPANISH: Texts = Texts {
 
     expelled: ("Ya no perteneces a ", "."),
     expelled_detail: "Si crees que es un error, habla con un admin de la organización.",
+    found_organization: FoundOrganizationTexts {
+        title: "Crear una organización",
+        help: "Serás su owner y nadie más estará en ella hasta que des su código del equipo.",
+        no_reset: "Si olvidas tu contraseña, ningún admin podrá darte un código para cambiarla.",
+        no_deactivation: "No podrás desactivar tu cuenta sin transferir antes la organización a otra persona.",
+        no_deletion: "Por ahora una organización no se puede eliminar.",
+        create: "Crear organización",
+        limit_reached: Notice {
+            title: "Ya tienes todas las organizaciones que permite este servidor.",
+            detail: "Para crear otra, transfiere antes una de las tuyas a otra persona.",
+        },
+        outcome_unknown: Notice {
+            title: "No sabemos si la organización se creó.",
+            detail: "Recarga la página antes de volver a intentarlo: si se creó, la verás en tu menú.",
+        },
+        founded: ("Ya eres owner de ", "."),
+        founded_detail: "Para que entren más personas, dales su código del equipo.",
+        see_code: "Ver el código",
+    },
     join_organization: JoinOrganizationTexts {
         title: "Unirse a otra organización",
         help: "Escribe su código del equipo. Te lo da su owner o uno de sus admins, y entrarás como miembro.",
@@ -4112,6 +4158,25 @@ static ENGLISH: Texts = Texts {
 
     expelled: ("You no longer belong to ", "."),
     expelled_detail: "If you think this is a mistake, talk to an admin of the organization.",
+    found_organization: FoundOrganizationTexts {
+        title: "Create an organization",
+        help: "You'll be its owner, and nobody else will be in it until you share its team code.",
+        no_reset: "If you forget your password, no admin can give you a code to change it.",
+        no_deactivation: "You can't deactivate your account without transferring the organization to someone else first.",
+        no_deletion: "For now, an organization can't be deleted.",
+        create: "Create organization",
+        limit_reached: Notice {
+            title: "You already have as many organizations as this server allows.",
+            detail: "To create another, transfer one of yours to someone else first.",
+        },
+        outcome_unknown: Notice {
+            title: "We don't know if the organization was created.",
+            detail: "Reload the page before trying again: if it was, you'll see it in your menu.",
+        },
+        founded: ("You're now the owner of ", "."),
+        founded_detail: "To let more people in, give them its team code.",
+        see_code: "See the code",
+    },
     join_organization: JoinOrganizationTexts {
         title: "Join another organization",
         help: "Enter its team code. Its owner or one of its admins gives it to you, and you'll join as a member.",

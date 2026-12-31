@@ -100,9 +100,11 @@ pub fn Root() -> impl IntoView {
         Kind::NotInOrganization => view! { <NotInOrganization/> }.into_any(),
     };
     let joining = Memo::new(move |_| store.with(|app| app.join_organization().is_some()));
+    let founding = Memo::new(move |_| store.with(|app| app.found_organization().is_some()));
     view! {
         {screen}
         {move || joining.get().then(|| view! { <dialogs::JoinOrganizationDialog/> })}
+        {move || founding.get().then(|| view! { <dialogs::FoundOrganizationDialog/> })}
     }
 }
 
@@ -279,6 +281,16 @@ pub fn TopBar() -> impl IntoView {
                             {move || t().join_organization.title}
                         </button>
                     })}
+                    {move || store.with(|app| app.offers_founding()).then(|| view! {
+                        <button role="menuitem" type="button" on:click=move |_| {
+                            open.set(false);
+                            focus(".who");
+                            store.send(Msg::FoundOrganizationPressed);
+                        }>
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+                            {move || t().found_organization.title}
+                        </button>
+                    })}
                     <div class="lang-row"><span>{move || t().language}</span><LanguageSwitch/></div>
                     {move || (!local()).then(|| view! { <hr/> })}
                     {move || (!local()).then(|| view! {
@@ -305,6 +317,22 @@ pub fn TopBar() -> impl IntoView {
                     <span>
                         <b>{move || t().expelled.0} {organization.clone()} {move || t().expelled.1}</b>
                         {move || t().expelled_detail}
+                    </span>
+                </div>
+            </div>
+        })}
+        {move || store.with(|app| app.just_founded().map(str::to_owned)).map(|organization| view! {
+            <div class="signout-failed" role="status">
+                <div class="notice">
+                    <i class="dot member"></i>
+                    <span>
+                        <b>{move || t().found_organization.founded.0} {organization.clone()} {move || t().found_organization.founded.1}</b>
+                        {move || t().found_organization.founded_detail}
+                        <div class="notice-acts">
+                            <a class="btn second" href="/organization" on:click=tab(Route::Organization)>
+                                {move || t().found_organization.see_code}
+                            </a>
+                        </div>
                     </span>
                 </div>
             </div>
@@ -562,6 +590,11 @@ fn NotInOrganization() -> impl IntoView {
                     <button class="btn go" type="button" on:click=move |_| store.send(Msg::JoinOrganizationPressed)>
                         {move || t().join_organization.title}
                     </button>
+                    {move || store.with(|app| app.offers_founding()).then(|| view! {
+                        <button class="btn second" type="button" on:click=move |_| store.send(Msg::FoundOrganizationPressed)>
+                            {move || t().found_organization.title}
+                        </button>
+                    })}
                 </div>
             </section>
             <LanguageSwitch/>

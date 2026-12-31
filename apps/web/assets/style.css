@@ -921,6 +921,11 @@ h1 {
   display: grid;
   gap: 12px;
 }
+.out section > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .out p {
   color: var(--ink-2);
   font-size: 16px;

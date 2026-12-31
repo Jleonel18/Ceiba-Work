@@ -12,30 +12,25 @@
 // 44 px high and the page never scrolls sideways.
 //
 // Needs a server on a new, empty PostgreSQL database, serving the built
-// interface, and `psql`: nothing founds a second organization yet (E18-1),
-// so it is written in the database.
+// interface. The second organization is founded from the menu (E18-1).
 //
 //   (cd apps/web && trunk build)
 //   CEIBA_DATABASE_URL=postgres://… CEIBA_LISTEN=127.0.0.1:8080 \
 //   CEIBA_WEB_DIR=apps/web/dist CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
-//   CEIBA_SMOKE_DATABASE_URL=postgres://… node apps/web/smoke/join-organization.js <folder for the screenshots>
+//   node apps/web/smoke/join-organization.js <folder for the screenshots>
 //
 // It founds the organization itself, so it runs once per database.
 //
 // The stories it walks, read by `apps/web/tests/mvp_traceability.rs` (D58):
 // Covers: E18-2
-const { execFileSync } = require('node:child_process');
 const { chromium } = require('playwright');
+const { foundFromMenu } = require('./found');
 
-const BASE = 'http://127.0.0.1:8080';
+const BASE = process.env.CEIBA_SMOKE_BASE || 'http://127.0.0.1:8080';
 const OUT = process.argv[2] || '.';
-const DATABASE = process.env.CEIBA_SMOKE_DATABASE_URL;
-if (!DATABASE) { console.error('CEIBA_SMOKE_DATABASE_URL is not set'); process.exit(1); }
 const failures = [];
 const check = (ok, what) => { if (!ok) failures.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); };
 const PASSWORD = 'Clave-segura-1';
-const SOUTH = '0190f000-0000-7000-8000-000000000001';
-const SOUTH_CODE = 'BBBB-CCCC-DDDD';
 
 const seen = (locator) => locator.waitFor({ timeout: 10000 }).then(() => true, () => false);
 const focused = (page) => page.evaluate(() => document.activeElement?.className || document.activeElement?.tagName);
@@ -77,11 +72,9 @@ async function checkTargets(page, tag, selector) {
   };
   // The other organization, of an owner who is expelled from the first one.
   await signUp('sara.d');
-  execFileSync('psql', ['-q', '-v', 'ON_ERROR_STOP=1', DATABASE, '-c', `
-    INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
-    VALUES ('${SOUTH}', 'Taller Sur', '${SOUTH_CODE}', 1, now(), now());
-    INSERT INTO organization_member (organization_id, account_id, role, revision, created_at, updated_at)
-    SELECT '${SOUTH}', id, 'owner', 1, now(), now() FROM account WHERE username = 'sara.d';`]);
+  const founder = await browser.newContext({ locale: 'es-ES' });
+  await founder.request.post(`${BASE}/api/v1/sessions`, { data: { username: 'sara.d', password: PASSWORD } });
+  const { id: SOUTH, code: SOUTH_CODE } = await foundFromMenu(await founder.newPage(), BASE, 'Taller Sur');
   const expel = async (username) => {
     const response = await lucia.request.post(`${BASE}/api/v1/organizations/${north}/members/${username}/expulsion`);
     check(response.ok(), `${username} is expelled (${response.status()})`);
@@ -136,7 +129,7 @@ async function checkTargets(page, tag, selector) {
     await ana.keyboard.press('Enter');
     check(await seen(window.getByText('El código no es correcto.')), `${tag}: a wrong code is explained`);
     await ana.screenshot({ path: `${OUT}/${tag}-join-organization-wrong.png` });
-    await code(ana).fill('bbbbccccdddd');
+    await code(ana).fill(SOUTH_CODE.replaceAll('-', '').toLowerCase());
     await ana.keyboard.press('Enter');
     await ana.waitForSelector('dialog[open]', { state: 'detached' });
     check(await opened(ana, 'Taller Sur'), `${tag}: the new organization opens`);

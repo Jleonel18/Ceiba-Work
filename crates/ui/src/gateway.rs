@@ -71,6 +71,8 @@ pub struct Me {
     /// Only the person themselves sees it here.
     pub email: Option<String>,
     pub organizations: Vec<MyOrganization>,
+    /// The server lets people found organizations (E18-1).
+    pub may_found_organizations: bool,
 }
 
 /// An organization the account belongs to.
@@ -84,9 +86,9 @@ pub struct MyOrganization {
     pub expelled: bool,
 }
 
-/// The organization one has just joined (E18-2).
+/// The organization one has just joined (E18-2) or founded (E18-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JoinedOrganization {
+pub struct EnteredOrganization {
     pub id: OrganizationId,
     pub name: String,
 }
@@ -1619,8 +1621,12 @@ pub trait Gateway {
     /// `POST /organizations` (E1-1). It creates no session.
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError>;
 
+    /// `POST /account/organizations` (E18-1): one more, and one is its
+    /// owner.
+    async fn found_another(&self, name: &str) -> Result<EnteredOrganization, GatewayError>;
+
     /// `POST /organizations/join` (E18-2): one more, with its team code.
-    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError>;
+    async fn join_organization(&self, code: &str) -> Result<EnteredOrganization, GatewayError>;
 
     /// `GET /plugins` (E11-4): the catalogue. No session needed.
     async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError>;

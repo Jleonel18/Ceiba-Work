@@ -11,30 +11,25 @@
 // 44 px high and the page never scrolls sideways.
 //
 // Needs a server on a new, empty PostgreSQL database, serving the built
-// interface, and `psql`: nothing founds a second organization yet (E18-1),
-// so it is written in the database.
+// interface. The second organization is founded from the menu (E18-1).
 //
 //   (cd apps/web && trunk build)
 //   CEIBA_DATABASE_URL=postgres://… CEIBA_LISTEN=127.0.0.1:8080 \
 //   CEIBA_WEB_DIR=apps/web/dist CEIBA_INSECURE_COOKIES=1 cargo run -p ceiba-server
-//   CEIBA_SMOKE_DATABASE_URL=postgres://… node apps/web/smoke/switch-organization.js <folder for the screenshots>
+//   node apps/web/smoke/switch-organization.js <folder for the screenshots>
 //
 // It founds the organization itself, so it runs once per database.
 //
 // Covers: E18-3
-const { execFileSync } = require('node:child_process');
 const { chromium } = require('playwright');
+const { foundFromMenu } = require('./found');
 
 const BASE = process.env.CEIBA_SMOKE_BASE || 'http://127.0.0.1:8080';
 const API = `${BASE}/api/v1`;
 const OUT = process.argv[2] || '.';
-const DATABASE = process.env.CEIBA_SMOKE_DATABASE_URL;
-if (!DATABASE) { console.error('CEIBA_SMOKE_DATABASE_URL is not set'); process.exit(1); }
 const failures = [];
 const check = (ok, what) => { if (!ok) failures.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); };
 const PASSWORD = 'Clave-segura-1';
-const SOUTH = '0190f000-0000-7000-8000-000000000001';
-const SOUTH_CODE = 'BBBB-CCCC-DDDD';
 
 const seen = (locator) => locator.waitFor({ timeout: 20000 }).then(() => true, () => false);
 // On a phone its name is in the menu button but not drawn.
@@ -53,7 +48,7 @@ async function noSideways(page, what) {
 
 (async () => {
   const browser = await chromium.launch();
-  const lucia = await browser.newContext();
+  const lucia = await browser.newContext({ locale: 'es-ES' });
   let r = await lucia.request.post(`${API}/organizations`, { data: {
     organization_name: 'Taller Norte', username: 'lucia.m', email: 'lucia.m@example.com', password: PASSWORD,
   } });
@@ -61,11 +56,7 @@ async function noSideways(page, what) {
   const north = (await r.json()).organization_id;
   await lucia.request.post(`${API}/sessions`, { data: { username: 'lucia.m', password: PASSWORD } });
   const { team_code } = await (await lucia.request.get(`${API}/organizations/${north}/team-code`)).json();
-  execFileSync('psql', ['-q', '-v', 'ON_ERROR_STOP=1', DATABASE, '-c', `
-    INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
-    VALUES ('${SOUTH}', 'Taller Sur', '${SOUTH_CODE}', 1, now(), now());
-    INSERT INTO organization_member (organization_id, account_id, role, revision, created_at, updated_at)
-    SELECT '${SOUTH}', id, 'owner', 1, now(), now() FROM account WHERE username = 'lucia.m';`]);
+  const { id: SOUTH, code: SOUTH_CODE } = await foundFromMenu(await lucia.newPage(), BASE, 'Taller Sur');
 
   for (const [tag, options] of [
     ['computer', { viewport: { width: 1280, height: 800 }, locale: 'es-ES', deviceScaleFactor: 2 }],

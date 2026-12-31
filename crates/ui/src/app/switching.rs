@@ -145,6 +145,7 @@ impl App {
             // Another tab signed in as someone else: the cookie is theirs.
             return vec![self.load_me(false)];
         }
+        self.may_found = me.may_found_organizations;
         let open = session.organization.id.clone();
         let mine = me.organizations;
         if let Some((now, others)) = working_in(&mine, Some(&open))
@@ -161,7 +162,7 @@ impl App {
         let left = session.organization.name.clone();
         let Some((organization, others)) = working_in(&mine, None) else {
             self.session = None;
-            self.joining = None;
+            self.close_organization_windows();
             self.opening = None;
             self.screen = Screen::NotInOrganization { organization: left };
             return Vec::new();

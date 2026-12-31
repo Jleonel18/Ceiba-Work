@@ -8,10 +8,10 @@
 use ceiba_ui::Language;
 use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
-    AiProvider, AiReply, AiTurn, ChangedIssues, ColumnDraft, DeletedIssues, EmailSettings, Gateway,
-    GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
-    IssuedResetCode, IssuesChange, JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken,
-    NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
+    AiProvider, AiReply, AiTurn, ChangedIssues, ColumnDraft, DeletedIssues, EmailSettings,
+    EnteredOrganization, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
+    GitHubRepository, IssueGitHub, IssuedResetCode, IssuesChange, Me, Mode, MyOrganization,
+    NewAccessToken, NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
     NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
     OrganizationProject, OrganizationRole, OwnershipTransfer, OwnershipTransferId, PluginChoice,
     PluginInfo, ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
@@ -286,6 +286,7 @@ struct MeBody {
     username: String,
     email: Option<String>,
     organizations: Vec<OrganizationBody>,
+    may_found_organizations: bool,
 }
 
 #[derive(Deserialize)]
@@ -799,10 +800,23 @@ struct JoinOrganizationBody<'a> {
     team_code: &'a str,
 }
 
+#[derive(Serialize)]
+struct FoundAnotherBody<'a> {
+    organization_name: &'a str,
+}
+
 #[derive(Deserialize)]
-struct JoinedOrganizationBody {
+struct EnteredOrganizationBody {
     organization_id: String,
     name: String,
+}
+
+fn entered(text: &str) -> Result<EnteredOrganization, GatewayError> {
+    let body: EnteredOrganizationBody = read(text)?;
+    Ok(EnteredOrganization {
+        id: OrganizationId(body.organization_id),
+        name: body.name,
+    })
 }
 
 #[derive(Serialize)]
@@ -1427,16 +1441,18 @@ impl Gateway for HttpGateway {
         send("POST", "/organizations", Some(body)).await.map(|_| ())
     }
 
-    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError> {
+    async fn join_organization(&self, code: &str) -> Result<EnteredOrganization, GatewayError> {
         let body = write(&JoinOrganizationBody { team_code: code })?;
-        fetch("POST", "/organizations/join", Some(body), |text| {
-            let joined: JoinedOrganizationBody = read(&text)?;
-            Ok(JoinedOrganization {
-                id: OrganizationId(joined.organization_id),
-                name: joined.name,
-            })
-        })
-        .await
+        let answer = |text: String| entered(&text);
+        fetch("POST", "/organizations/join", Some(body), answer).await
+    }
+
+    async fn found_another(&self, name: &str) -> Result<EnteredOrganization, GatewayError> {
+        let body = write(&FoundAnotherBody {
+            organization_name: name,
+        })?;
+        let answer = |text: String| entered(&text);
+        fetch("POST", "/account/organizations", Some(body), answer).await
     }
 
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {
@@ -1516,6 +1532,7 @@ impl Gateway for HttpGateway {
                         })
                     })
                     .collect::<Result<_, GatewayError>>()?,
+                may_found_organizations: body.may_found_organizations,
             })
         })
         .await
