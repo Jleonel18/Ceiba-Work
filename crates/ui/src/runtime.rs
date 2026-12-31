@@ -86,7 +86,19 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
             )
         }
         Command::LogOut(ticket) => Msg::LoggedOut(ticket, gateway.log_out().await),
-        Command::LoadMe(ticket) => Msg::MeLoaded(ticket, gateway.me().await),
+        Command::LoadMe(ticket) => {
+            let answer = gateway.me().await;
+            let last = answer.as_ref().ok();
+            let last = last.and_then(|me| storage.last_organization(&me.account_id));
+            Msg::MeLoaded(ticket, answer, last)
+        }
+        Command::RememberOrganization {
+            account,
+            organization,
+        } => {
+            storage.remember_organization(&account, &organization);
+            return None;
+        }
         Command::LoadSessions(ticket) => Msg::SessionsLoaded(ticket, gateway.list_sessions().await),
         Command::CloseSession(ticket, session) => {
             Msg::SessionClosed(ticket, gateway.close_session(&session).await)

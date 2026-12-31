@@ -3820,6 +3820,7 @@ impl Gateway for FakeServer {
 #[derive(Debug, Default)]
 pub struct MemoryStorage {
     pub last_opened: RefCell<HashMap<(String, OrganizationId), ProjectId>>,
+    pub organizations: RefCell<HashMap<AccountId, OrganizationId>>,
     pub language: Cell<Option<Language>>,
     /// A private window or blocked site data: reads find nothing and
     /// writes are lost.
@@ -3849,6 +3850,20 @@ impl Storage for MemoryStorage {
         self.last_opened
             .borrow_mut()
             .insert((username.to_owned(), organization.clone()), project.clone());
+    }
+
+    fn last_organization(&self, account: &AccountId) -> Option<OrganizationId> {
+        if self.broken.get() {
+            return None;
+        }
+        self.organizations.borrow().get(account).cloned()
+    }
+
+    fn remember_organization(&self, account: &AccountId, organization: &OrganizationId) {
+        if !self.broken.get() {
+            let mut kept = self.organizations.borrow_mut();
+            kept.insert(account.clone(), organization.clone());
+        }
     }
 
     fn language(&self) -> Option<Language> {

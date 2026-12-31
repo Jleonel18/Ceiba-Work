@@ -23,10 +23,18 @@ impl Session {
     }
 }
 
-/// The first of `mine` the person can work in, and the others.
-pub(super) fn working_in(mine: &[MyOrganization]) -> Option<(MyOrganization, Vec<MyOrganization>)> {
-    let mut works = mine.iter().filter(|one| !one.expelled).cloned();
-    Some((works.next()?, works.collect()))
+/// The one of `mine` to work in, and the others: the `last` one, while the
+/// person can work in it, or else the first by name.
+pub(super) fn working_in(
+    mine: &[MyOrganization],
+    last: Option<&OrganizationId>,
+) -> Option<(MyOrganization, Vec<MyOrganization>)> {
+    let mut works: Vec<_> = mine.iter().filter(|one| !one.expelled).cloned().collect();
+    if works.is_empty() {
+        return None;
+    }
+    let opened = works.iter().position(|one| Some(&one.id) == last);
+    Some((works.remove(opened.unwrap_or(0)), works))
 }
 
 impl App {

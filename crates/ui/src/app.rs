@@ -567,7 +567,8 @@ pub enum Msg {
     RoleSaved(Ticket, Result<(), GatewayError>),
     MemberRemoved(Ticket, Result<(), GatewayError>),
     LoggedIn(Ticket, Result<(), GatewayError>),
-    MeLoaded(Ticket, Result<Me, GatewayError>),
+    /// With the organization the browser remembers for that account (E18-3).
+    MeLoaded(Ticket, Result<Me, GatewayError>, Option<OrganizationId>),
     LastOpenedLoaded(Option<ProjectId>),
     ProjectsLoaded(Ticket, Result<Vec<ProjectSummary>, GatewayError>),
     ProjectOpened(Ticket, Result<OpenedProject, GatewayError>),
@@ -840,6 +841,11 @@ pub enum Command {
     LoadMe(Ticket),
     LoadLastOpened {
         username: String,
+        organization: OrganizationId,
+    },
+    /// The organization open from now on (E18-3).
+    RememberOrganization {
+        account: AccountId,
         organization: OrganizationId,
     },
     RememberLastOpened {
@@ -1894,7 +1900,7 @@ impl App {
             Msg::LogInPressed => self.log_in(),
             Msg::ReactivatePressed => self.reactivate(),
             Msg::LoggedIn(ticket, answer) => self.logged_in(ticket, answer),
-            Msg::MeLoaded(ticket, answer) => self.me_loaded(ticket, answer),
+            Msg::MeLoaded(ticket, answer, last) => self.me_loaded(ticket, answer, last),
             Msg::LastOpenedLoaded(project) => {
                 if let Screen::Projects(list) = &mut self.screen {
                     list.last_opened.clone_from(&project);
@@ -2301,7 +2307,12 @@ impl App {
         Command::LoadMe(ticket)
     }
 
-    fn me_loaded(&mut self, ticket: Ticket, answer: Result<Me, GatewayError>) -> Vec<Command> {
+    fn me_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Me, GatewayError>,
+        last: Option<OrganizationId>,
+    ) -> Vec<Command> {
         // An earlier question, overtaken by a newer one, would show who was
         // signed in then, not who the cookie opens now.
         let Some((asked, after_sign_in)) = self.loading_me else {
@@ -2347,8 +2358,7 @@ impl App {
                 return close;
             }
         };
-        // The first one the person can work in, by name.
-        let Some((organization, others)) = working_in(&me.organizations) else {
+        let Some((organization, others)) = working_in(&me.organizations, last.as_ref()) else {
             self.session = None;
             self.screen = match me.organizations.first() {
                 Some(organization) => Screen::NotInOrganization {
@@ -2391,6 +2401,12 @@ impl App {
         // The one remembered belongs to another organization.
         self.last_opened = None;
         let mut commands = vec![load_last];
+        if let Some(session) = self.session.as_ref().filter(|_| !self.is_local()) {
+            commands.push(Command::RememberOrganization {
+                account: session.account_id.clone(),
+                organization: session.organization.id.clone(),
+            });
+        }
         // The downloads of the session before are of nobody here.
         self.downloads.clear();
         commands.extend(self.save_answers());
@@ -2748,7 +2764,7 @@ mod tests {
                 _ => unreachable!(),
             },
         };
-        app.update(Msg::MeLoaded(ticket, answer))
+        app.update(Msg::MeLoaded(ticket, answer, None))
     }
 
     fn organization() -> MyOrganization {
@@ -3040,8 +3056,8 @@ mod tests {
         let Command::LoadMe(second) = app.load_me(true) else {
             panic!("no question")
         };
-        app.update(Msg::MeLoaded(second, Ok(me("pedro.r"))));
-        app.update(Msg::MeLoaded(first, Ok(me("lucia.m"))));
+        app.update(Msg::MeLoaded(second, Ok(me("pedro.r")), None));
+        app.update(Msg::MeLoaded(first, Ok(me("lucia.m")), None));
         assert_eq!(app.session().unwrap().username, "pedro.r");
     }
 
@@ -3066,7 +3082,11 @@ mod tests {
         };
         // The cookie is set, but who it opens cannot be told: the session
         // is closed rather than left behind a screen that shows nobody.
-        let commands = app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)));
+        let commands = app.update(Msg::MeLoaded(
+            *question,
+            Err(GatewayError::Unreachable),
+            None,
+        ));
         assert!(app.session().is_none());
         assert!(matches!(commands.as_slice(), [Command::LogOut(_)]));
     }
@@ -3084,7 +3104,11 @@ mod tests {
         let [Command::LoadMe(question)] = asked.as_slice() else {
             panic!("did not ask who is signed in")
         };
-        app.update(Msg::MeLoaded(*question, Err(GatewayError::Unreachable)))
+        app.update(Msg::MeLoaded(
+            *question,
+            Err(GatewayError::Unreachable),
+            None,
+        ))
     }
 
     fn signed_out_app() -> App {
@@ -3155,7 +3179,7 @@ mod tests {
             panic!("no sign-out")
         };
         app.update(Msg::LoggedOut(out, Ok(())));
-        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r")), None));
         assert!(app.session().is_none());
         assert!(matches!(app.screen(), Screen::Login(_)));
     }
@@ -3229,11 +3253,12 @@ mod tests {
             panic!("did not ask again")
         };
         // What was seen before the sign-out does not bring it back.
-        app.update(Msg::MeLoaded(during, Ok(me("lucia.m"))));
+        app.update(Msg::MeLoaded(during, Ok(me("lucia.m")), None));
         assert!(app.session().is_none());
         app.update(Msg::MeLoaded(
             again,
             Err(GatewayError::refused(401, "invalid_session")),
+            None,
         ));
         assert!(app.session().is_none());
         assert!(matches!(app.screen(), Screen::Login(_)));
@@ -3251,7 +3276,7 @@ mod tests {
             Err(GatewayError::refused(401, "invalid_session")),
         ));
         assert!(app.session().is_none());
-        app.update(Msg::MeLoaded(question, Ok(me("pedro.r"))));
+        app.update(Msg::MeLoaded(question, Ok(me("pedro.r")), None));
         assert!(app.session().is_none());
     }
 

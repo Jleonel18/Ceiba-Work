@@ -100,7 +100,6 @@ Característica: Cambiar de una organización a otra
       Entonces trabaja en "Taller Sur" como admin
       Y ve solo los proyectos "APP"
 
-  @pendiente
   Regla: El navegador recuerda la última
 
     Escenario: Al volver a abrir la interfaz sigue en la misma

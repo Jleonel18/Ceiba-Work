@@ -33,6 +33,24 @@ async fn chooses(world: &mut UiWorld, name: String) {
     world.send(Msg::OrganizationChosen(id)).await;
 }
 
+/// The membership of `username`, as someone else leaves it meanwhile.
+fn expelled(world: &UiWorld, username: &str, organization: String, expelled: bool) {
+    world.server.with_account(username, |account| {
+        account.organizations.insert(organization, expelled)
+    });
+}
+
+#[when(expr = "en el servidor expulsan a {string} de {string}")]
+fn is_expelled(world: &mut UiWorld, username: String, organization: String) {
+    expelled(world, &username, organization, true);
+}
+
+#[when(expr = "{string} abre la interfaz con su sesión en este navegador")]
+async fn someone_else_opens(world: &mut UiWorld, username: String) {
+    world.server.open_session(&username, None);
+    world.reload().await;
+}
+
 #[then(expr = "el menú ofrece estas organizaciones:")]
 fn offers(world: &mut UiWorld, step: &Step) {
     let session = session(world);
