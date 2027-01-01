@@ -1685,6 +1685,10 @@ pub trait Gateway {
         organization: &OrganizationId,
     ) -> Result<Option<Vec<Notification>>, GatewayError>;
 
+    /// `GET /account/notifications` (E9-3): how many the person has unread
+    /// in each of their organizations that uses the plugin.
+    async fn unread_notifications(&self) -> Result<Vec<(OrganizationId, usize)>, GatewayError>;
+
     /// `POST /organizations/{org}/notifications/read` (E9-2).
     async fn mark_notifications_read(
         &self,

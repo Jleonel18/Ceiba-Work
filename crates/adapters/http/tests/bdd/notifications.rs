@@ -83,3 +83,47 @@ async fn first_leads(world: &mut HttpWorld, project: String) {
     assert_eq!(first["project_id"], json!(world.projects[&project]));
     assert_eq!(first["issue_id"], json!(issue_id_of(world, key)));
 }
+
+/// The name and the identifier of each organization of the person (E9-3).
+async fn named(world: &mut HttpWorld, browser: &str) -> Vec<(String, String)> {
+    let me = send_without_body(world, browser, Method::GET, "/me".to_owned()).await;
+    let mine = me.json.unwrap()["organizations"].clone();
+    let text = |one: &Value, field: &str| one[field].as_str().unwrap().to_owned();
+    let mine = mine.as_array().unwrap().iter();
+    mine.map(|one| (text(one, "name"), text(one, "id")))
+        .collect()
+}
+
+#[when(expr = "{string} elige en {string} los plugins {string}")]
+async fn chooses_in(world: &mut HttpWorld, browser: String, organization: String, plugins: String) {
+    let mut mine = named(world, &browser).await.into_iter();
+    let (_, id) = mine.find(|(name, _)| *name == organization).unwrap();
+    let before = world.organization.replace(id);
+    choose(world, &browser, "team", &plugins, 0).await;
+    world.organization = before;
+    assert_eq!(last(world).status, 200);
+}
+
+#[when(expr = "{string} pide sus avisos sin leer de cada organización")]
+async fn asks_of_each(world: &mut HttpWorld, browser: String) {
+    let path = "/account/notifications".to_owned();
+    world.last = Some(send_without_body(world, &browser, Method::GET, path).await);
+    world.asked_by = Some(browser);
+}
+
+#[then(expr = "la respuesta trae los avisos sin leer {string}")]
+async fn unread_of_each(world: &mut HttpWorld, expected: String) {
+    let answer = last_json(world)["organizations"].clone();
+    let browser = world.asked_by.clone().unwrap();
+    let mine = named(world, &browser).await;
+    let told: Vec<String> = answer
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            let (name, _) = mine.iter().find(|(_, id)| one["id"] == json!(id)).unwrap();
+            format!("{name}: {}", one["unread"])
+        })
+        .collect();
+    assert_eq!(told.join(", "), expected);
+}

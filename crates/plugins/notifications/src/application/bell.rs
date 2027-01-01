@@ -37,6 +37,15 @@ pub enum Bell {
     On(Vec<BellItem>),
 }
 
+/// Those a bell tells of, before looking at what the person may see now.
+pub(super) async fn latest<R: NotificationRepository>(
+    notifications: &R,
+    account: AccountId,
+    organization: OrganizationId,
+) -> Result<Vec<Notification>, StorageError> {
+    notifications.latest(account, organization, BELL_SIZE).await
+}
+
 /// Those of the projects `account` may see now, with the key of each issue.
 pub(super) async fn with_keys<C: Core>(
     core: &C,
@@ -91,10 +100,7 @@ impl<'a, R: NotificationRepository, C: Core> ViewBell<'a, R, C> {
         if !self.core.is_chosen(organization).await? {
             return Ok(Bell::Off);
         }
-        let latest = self
-            .notifications
-            .latest(actor, organization, BELL_SIZE)
-            .await?;
+        let latest = latest(self.notifications, actor, organization).await?;
         let items = with_keys(self.core, actor, organization, latest).await?;
         Ok(Bell::On(items))
     }

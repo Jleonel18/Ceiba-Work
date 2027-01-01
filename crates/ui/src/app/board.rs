@@ -393,6 +393,10 @@ impl App {
             self.bell.waiting = None;
             return self.load_bell();
         }
+        if self.unread.waiting == Some(ticket) {
+            self.unread.waiting = None;
+            return self.load_unread();
+        }
         let Some(board) = self.board_mut() else {
             return Vec::new();
         };

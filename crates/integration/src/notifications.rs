@@ -1,8 +1,8 @@
 //! What the notifications plugin asks of the modules, and the events of
 //! issues it is told of (E9-1, D72).
 
-use ceiba_identity::application::CheckOrganizationPermission;
 use ceiba_identity::application::ports::{AccountRepository, OrganizationRepository};
+use ceiba_identity::application::{CheckOrganizationPermission, ListMyOrganizations};
 use ceiba_identity::domain::{
     AccountId as IdentityAccountId, OrganizationAction, OrganizationId as IdentityOrganizationId,
     Username,
@@ -104,6 +104,20 @@ where
             )
             .await
             .map_err(|error| failed(error.message))
+    }
+
+    async fn organizations_of(
+        &self,
+        account: AccountId,
+    ) -> Result<Vec<OrganizationId>, StorageError> {
+        let mine = ListMyOrganizations::new(&self.organizations)
+            .execute(IdentityAccountId::new(account.as_id()))
+            .await
+            .map_err(|error| failed(error.message))?;
+        let works = mine.into_iter().filter(|one| !one.expelled);
+        Ok(works
+            .map(|one| OrganizationId::new(one.id.as_id()))
+            .collect())
     }
 
     async fn project_key(

@@ -50,7 +50,7 @@ use crate::gateway::{
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
 use crate::screens::administration::NamedProject;
-use crate::screens::bell::Bell;
+use crate::screens::bell::{Bell, UnreadPerOrganization};
 use crate::screens::board::{BoardScope, EpicFilter, IssueAttachmentNotice, IssuePanelTab};
 use crate::screens::bulk::{BulkDialog, ChangeForm};
 use crate::screens::create::{CreateDialog, CreateNotice, KeyError, NameError, suggest_key};
@@ -550,6 +550,8 @@ pub enum Msg {
     /// The person looks at the bell (E9-2).
     BellOpened,
     BellLoaded(Ticket, Result<Option<Vec<Notification>>, GatewayError>),
+    /// How many are unread in each organization (E9-3).
+    UnreadLoaded(Ticket, Result<Vec<(OrganizationId, usize)>, GatewayError>),
     /// Goes to the issue of a notification, and marks it as read.
     NotificationPressed(String),
     MarkAllReadPressed,
@@ -800,6 +802,7 @@ pub enum Command {
     /// The program of a chosen plugin (E11-5).
     DownloadPlugin(Ticket, OrganizationId, String),
     LoadBell(Ticket, OrganizationId),
+    LoadUnread(Ticket),
     MarkNotificationsRead(Ticket, OrganizationId, Vec<String>),
     Register(Ticket, NewAccount),
     CompletePasswordReset {
@@ -1147,6 +1150,8 @@ pub struct App {
     /// The closes of a sprint on their way, and their project (E6-3).
     sent_sprint_closes: Vec<(Ticket, ProjectId)>,
     bell: Bell,
+    /// The unread ones of each organization of the person (E9-3).
+    unread: UnreadPerOrganization,
     /// The transfer of the ownership (E18-5), of the screen on view.
     ownership: OwnershipPanel,
     /// The latest question of the organizations of the person's menu.
@@ -1218,6 +1223,7 @@ impl App {
             sent_sprint_closes: Vec::new(),
             sent_versions: Vec::new(),
             bell: Bell::default(),
+            unread: UnreadPerOrganization::default(),
             ownership: OwnershipPanel::default(),
             issue_to_open: None,
         };
@@ -1402,6 +1408,7 @@ impl App {
             Msg::PluginDataErased(ticket, answer) => self.plugin_data_erased(ticket, answer),
             Msg::BellOpened => self.load_bell(),
             Msg::BellLoaded(ticket, answer) => self.bell_loaded(ticket, answer),
+            Msg::UnreadLoaded(ticket, answer) => self.unread_loaded(ticket, answer),
             Msg::NotificationPressed(id) => self.notification_pressed(&id),
             Msg::MarkAllReadPressed => self.mark_all_read(),
             Msg::NotificationsRead(ticket, answer) => self.notifications_read(ticket, answer),
@@ -2003,7 +2010,11 @@ impl App {
                 }
             }
             Msg::ProjectOpened(ticket, answer) => self.project_opened(ticket, answer),
-            Msg::PersonMenuOpened => self.refresh_me(),
+            Msg::PersonMenuOpened => {
+                let mut commands = self.refresh_me();
+                commands.extend(self.load_unread());
+                commands
+            }
             Msg::MeRefreshed(ticket, answer) => self.me_refreshed(ticket, answer),
             Msg::ProjectFound(ticket, answer) => self.project_found(ticket, answer),
             Msg::OrganizationChosen(id) => self.switch_organization(&id),
@@ -2491,6 +2502,8 @@ impl App {
             username: session.username.clone(),
             organization: session.organization.id.clone(),
         };
+        let before = self.session.as_ref().map(|before| &before.account_id);
+        self.keep_unread(before == Some(&session.account_id));
         self.session_began = self.next_ticket;
         // What was asked about the ownership was asked by the session before.
         self.ownership = OwnershipPanel::default();
@@ -2522,6 +2535,7 @@ impl App {
         }
         self.bell = Bell::default();
         commands.extend(self.load_bell());
+        commands.extend(self.load_unread());
         commands
     }
 

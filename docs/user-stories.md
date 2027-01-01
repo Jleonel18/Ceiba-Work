@@ -57,7 +57,7 @@ After the MVP: the stories marked “—”, the parts left out, and epic E19 (l
 
 **S21 · Who runs the organization**: E18-4 (done, D101): the owner and the admins appoint and remove admins. And E18-5 (done, D102): the owner transfers the ownership to another member, who accepts it. And E1-10 (done, D103): each person deactivates and reactivates their own account. And E3-4 (done, D104): the owner and the admins see every project and become an admin of any of them.
 
-**S22 · Several organizations**: E18-2 (done, D105): each person joins other organizations of the server with their team code. And E18-3 (done, D106): they switch from one to another in their menu, and a link leads to the organization of its project. And E18-1 (done, D107): they create their own. And E18-8 (done, D108): the owner or an admin changes its name. And E18-9 (done, D109): each person leaves one on their own.
+**S22 · Several organizations**: E18-2 (done, D105): each person joins other organizations of the server with their team code. And E18-3 (done, D106): they switch from one to another in their menu, and a link leads to the organization of its project. And E18-1 (done, D107): they create their own. And E18-8 (done, D108): the owner or an admin changes its name. And E18-9 (done, D109): each person leaves one on their own. And E9-3 (done, D110): their menu says how many unread notifications they have in each one.
 
 Roles: the **server** only hosts the system and has no roles in the application; hosting matters (HTTPS, backups, installed plug-ins, email service) are handled by **whoever runs the server**. In each organization there are the **owner**, **admins** and **organization members**; in each project, **project admins**, **members** and **read-only** users. “User” is anyone with an account. “System” is used for automatic rules.
 
@@ -161,7 +161,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | ---- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
 | E9-1 | S10    | As a **member**, I want a notification when I am assigned, mentioned or commented on, or when the status changes or something is attached on what I follow. | ✅   |
 | E9-2 | S10    | As a **user**, I want to see the bell with unread notifications and mark them as read.                                                                      | ✅   |
-| E9-3 | —      | As a **user** who belongs to several organizations, I want to see in my menu how many unread notifications I have in each one, and a dot on my avatar if there are any in another, so that I find out without switching; the bell keeps showing only those of the one open. |      |
+| E9-3 | S22    | As a **user** who belongs to several organizations, I want to see in my menu how many unread notifications I have in each one, and a dot on my avatar if there are any in another, so that I find out without switching; the bell keeps showing only those of the one open. | ✅   |
 
 ### E10 · Reports and activity
 
@@ -252,6 +252,7 @@ They will be the first plugin, together with the least of E11 (D69).
 | E14-6 | —      | (Future) As the **organization's owner or an admin**, I want to subscribe to Ceiba's AI service instead of bringing our own API key.                                     |      |
 | E14-7 | S10    | As a **member**, I want to connect my AI assistant (such as Claude Code) over MCP so that it reads, creates, edits, moves and comments on issues with my permissions.    | ✅   |
 | E14-8 | S12    | As the **organization's owner or an admin**, I want to choose the provider of the AI assistant (Claude, OpenAI, Gemini or DeepSeek) and connect the API key I already have there, to use the one that suits me best in price or capability. | ✅    |
+| E14-9 | —      | As a **member**, I want my AI assistant to read over MCP my notifications of the organization of its token, each with its issue and its reason, without marking them as read, so that I can ask it what I have pending.                     |      |
 
 ### E15 · Email
 

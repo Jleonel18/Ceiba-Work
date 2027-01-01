@@ -1,8 +1,9 @@
-//! The bell with the notifications of the person (E9-2, D72).
+//! The bell with the notifications of the person (E9-2, D72), and how many
+//! they have unread in their other organizations (E9-3, D110).
 
 use super::{App, Command, Msg, Route, Ticket};
-use crate::gateway::{GatewayError, Notification};
-use crate::screens::bell::Bell;
+use crate::gateway::{GatewayError, Notification, OrganizationId};
+use crate::screens::bell::{Bell, UnreadPerOrganization};
 
 /// How often the bell asks again on its own.
 const EVERY_MS: u32 = 60_000;
@@ -128,5 +129,87 @@ impl App {
         self.project_page_mut()?.board.issue(&issue)?;
         self.issue_to_open = None;
         Some(self.open_issue_panel(issue))
+    }
+
+    /// How many the person has unread in one of their organizations: of the
+    /// one open, what its bell says.
+    pub fn unread_in(&self, organization: &OrganizationId) -> usize {
+        if self.organization().as_ref() == Some(organization) && self.bell.notifications().is_some()
+        {
+            return self.bell.unread();
+        }
+        self.unread.of(organization)
+    }
+
+    /// Whether any of the person's other organizations has some unread.
+    pub fn has_unread_elsewhere(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            let mut others = session.others.iter();
+            others.any(|other| self.unread.of(&other.id) > 0)
+        })
+    }
+
+    /// Asks only for whoever has another organization. The desktop has one.
+    pub(super) fn load_unread(&mut self) -> Vec<Command> {
+        let several = self
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.others.is_empty());
+        if self.is_local() || !several {
+            return Vec::new();
+        }
+        let ticket = self.ticket();
+        self.unread.loading = Some(ticket);
+        self.unread.waiting = None;
+        vec![Command::LoadUnread(ticket)]
+    }
+
+    /// Starts asking when the person has just got another organization.
+    pub(super) fn start_unread(&mut self) -> Vec<Command> {
+        if self.unread.loading.is_some() || self.unread.waiting.is_some() {
+            return Vec::new();
+        }
+        self.load_unread()
+    }
+
+    pub(super) fn unread_loaded(
+        &mut self,
+        ticket: Ticket,
+        answer: Result<Vec<(OrganizationId, usize)>, GatewayError>,
+    ) -> Vec<Command> {
+        if let Err(error) = &answer
+            && self.ended(ticket, error)
+        {
+            return Vec::new();
+        }
+        if self.unread.loading != Some(ticket) {
+            return Vec::new();
+        }
+        self.unread.loading = None;
+        // What is shown stays if it fails; the next time may answer.
+        if let Ok(counts) = answer {
+            self.unread.counts = counts;
+            // None uses the plugin: there is nothing to ask for again.
+            if self.unread.counts.is_empty() {
+                return Vec::new();
+            }
+        }
+        let wait = self.ticket();
+        self.unread.waiting = Some(wait);
+        vec![Command::Wait(wait, EVERY_MS)]
+    }
+
+    /// Before another organization opens: what its bell said of the one open
+    /// is kept, or nothing if someone else is signed in from now on.
+    pub(super) fn keep_unread(&mut self, same_person: bool) {
+        if !same_person {
+            self.unread = UnreadPerOrganization::default();
+            return;
+        }
+        if let Some(open) = self.organization()
+            && self.bell.notifications().is_some()
+        {
+            self.unread.note(&open, self.bell.unread());
+        }
     }
 }

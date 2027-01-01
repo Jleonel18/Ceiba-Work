@@ -133,6 +133,8 @@ pub struct HttpWorld {
     pub browsers: HashMap<String, Browser>,
     /// The answer to the last request of a step.
     pub last: Option<Answer>,
+    /// The browser that asked for the unread ones of each organization (E9-3).
+    pub asked_by: Option<String>,
     /// The answers to the requests a step sent at the same time, or one
     /// after another in a batch.
     pub simultaneous: Vec<Answer>,
@@ -209,6 +211,7 @@ impl HttpWorld {
             seen_transfer: None,
             in_flight: Vec::new(),
             organization: None,
+            asked_by: None,
             reset_code: None,
             projects: HashMap::new(),
             issue_ids: HashMap::new(),

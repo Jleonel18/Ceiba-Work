@@ -216,6 +216,10 @@ fn server_only<P: McpPorts>() -> Router<AppState<P>> {
             "/account/organizations",
             post(organizations::found_another::<P>),
         )
+        .route(
+            "/account/notifications",
+            get(notifications::show_unread::<P>),
+        )
         .route("/organizations/join", post(organizations::join::<P>))
         .route("/organizations/{org}/name", put(organizations::rename::<P>))
         .route(

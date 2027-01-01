@@ -161,6 +161,8 @@ pub fn TopBar() -> impl IntoView {
     };
     let several = Memo::new(move |_| organizations().len() > 1);
     let several = move || several.get();
+    // Unread ones in another organization (E9-3): the bell has those of this.
+    let elsewhere = Memo::new(move |_| store.with(|app| app.has_unread_elsewhere()));
     let initials = move || {
         username()
             .split(['.', '_', '-', ' '])
@@ -225,7 +227,11 @@ pub fn TopBar() -> impl IntoView {
                     class="who"
                     type="button"
                     aria-haspopup="menu"
-                    aria-label=move || t().person_menu
+                    aria-label=move || if elsewhere.get() {
+                        format!("{}: {}", t().person_menu, t().bell.elsewhere)
+                    } else {
+                        t().person_menu.to_owned()
+                    }
                     aria-expanded=move || open.get().to_string()
                     on:click=move |ev: ev::MouseEvent| {
                         ev.stop_propagation();
@@ -240,7 +246,10 @@ pub fn TopBar() -> impl IntoView {
                         <span class="label">{organization}</span>
                         <b>{username}</b>
                     </span>
-                    <span class="av" aria-hidden="true">{initials}</span>
+                    <span class="av" aria-hidden="true">
+                        {initials}
+                        {move || elsewhere.get().then(|| view! { <i class="elsewhere"></i> })}
+                    </span>
                     <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
                 </button>
             </div>
@@ -353,13 +362,16 @@ pub fn TopBar() -> impl IntoView {
     }
 }
 
-/// An organization of the person's menu, with their role in it; the one
-/// open is checked (E18-3).
+/// An organization of the person's menu, with their role in it and how many
+/// notifications they have unread there (E9-3); the one open is checked
+/// (E18-3).
 #[component]
 fn OrganizationOption(one: (MyOrganization, bool), open: RwSignal<bool>) -> impl IntoView {
     let store = store();
     let (organization, current) = one;
     let MyOrganization { id, name, role, .. } = organization;
+    let counted = id.clone();
+    let unread = Memo::new(move |_| store.with(|app| app.unread_in(&counted)));
     view! {
         <button
             role="menuitemradio"
@@ -376,6 +388,12 @@ fn OrganizationOption(one: (MyOrganization, bool), open: RwSignal<bool>) -> impl
                 {current.then(|| view! { <path d="m3 8.5 3.2 3.2L13 4.8"/> })}
             </svg>
             <span class="name" title=name.clone()>{name.clone()}</span>
+            {move || (unread.get() > 0).then(|| view! {
+                <span class="unread">
+                    {unread.get()}
+                    <span class="sr-only">" " {move || store.texts().bell.unread}</span>
+                </span>
+            })}
             <span class="tag">{move || store.texts().organization_role(role)}</span>
         </button>
     }

@@ -52,6 +52,9 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::LoadBell(ticket, organization) => {
             Msg::BellLoaded(ticket, gateway.notifications(&organization).await)
         }
+        Command::LoadUnread(ticket) => {
+            Msg::UnreadLoaded(ticket, gateway.unread_notifications().await)
+        }
         Command::MarkNotificationsRead(ticket, organization, ids) => Msg::NotificationsRead(
             ticket,
             gateway.mark_notifications_read(&organization, &ids).await,

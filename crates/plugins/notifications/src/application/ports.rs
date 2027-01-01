@@ -38,6 +38,12 @@ pub trait Core {
         organization: OrganizationId,
     ) -> impl Future<Output = Result<bool, StorageError>> + Send;
 
+    /// The organizations the account may work in now (E9-3).
+    fn organizations_of(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<Vec<OrganizationId>, StorageError>> + Send;
+
     /// The current key of the project, if the account may see it.
     fn project_key(
         &self,
