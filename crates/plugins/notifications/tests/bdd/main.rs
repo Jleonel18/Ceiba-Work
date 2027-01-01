@@ -9,7 +9,8 @@ use std::time::Duration;
 use ceiba_kernel::{Clock, Id, IdGenerator, SystemClock, Timestamp, UuidV7Generator};
 use ceiba_notifications::application::ports::{Core, NotificationRepository, StorageError};
 use ceiba_notifications::application::{
-    Bell, BellError, BellItem, MarkNotificationsRead, NotifyActivity, Relay, TakeForRelay, ViewBell,
+    Bell, BellError, BellItem, CountUnread, MarkNotificationsRead, NotifyActivity, Relay,
+    TakeForRelay, UnreadIn, ViewBell,
 };
 use ceiba_notifications::domain::{
     AccountId, Activity, CommentId, IssueId, IssueNow, NotificationId, OrganizationId, ProjectId,
@@ -49,14 +50,36 @@ struct FakeCore {
     off: bool,
     accounts: BTreeMap<String, AccountId>,
     in_organization: BTreeSet<AccountId>,
+    /// The one of the scenario, which comes first.
+    organization: Option<OrganizationId>,
+    /// Another one (E9-3), and who works in it.
+    other: Option<(OrganizationId, BTreeSet<AccountId>)>,
+    /// The other one does not use the plugin.
+    other_without: bool,
     in_project: BTreeSet<AccountId>,
     issues: BTreeMap<u32, StoredIssue>,
     watchers: Mutex<BTreeMap<IssueId, BTreeSet<AccountId>>>,
 }
 
 impl Core for FakeCore {
-    async fn is_chosen(&self, _: OrganizationId) -> Result<bool, StorageError> {
-        Ok(self.chosen)
+    async fn is_chosen(&self, organization: OrganizationId) -> Result<bool, StorageError> {
+        let other = self
+            .other
+            .as_ref()
+            .is_some_and(|(id, _)| *id == organization);
+        Ok(self.chosen && !(other && self.other_without))
+    }
+
+    async fn organizations_of(
+        &self,
+        account: AccountId,
+    ) -> Result<Vec<OrganizationId>, StorageError> {
+        let own = self
+            .organization
+            .filter(|_| self.in_organization.contains(&account));
+        let other = self.other.iter();
+        let other = other.filter(|(_, people)| people.contains(&account));
+        Ok(own.into_iter().chain(other.map(|(id, _)| *id)).collect())
     }
 
     async fn is_on(&self, _: OrganizationId, _: ProjectId) -> Result<bool, StorageError> {
@@ -132,10 +155,14 @@ struct NotificationsWorld {
 
 impl NotificationsWorld {
     fn new() -> Self {
+        let organization = OrganizationId::new(new_id());
         Self {
-            core: FakeCore::default(),
+            core: FakeCore {
+                organization: Some(organization),
+                ..FakeCore::default()
+            },
             notifications: InMemoryNotificationRepository::new(),
-            organization: OrganizationId::new(new_id()),
+            organization,
             project: ProjectId::new(new_id()),
             now: Timestamp::UNIX_EPOCH,
             last: None,
@@ -209,6 +236,22 @@ impl NotificationsWorld {
             Bell::On(items) => items,
             Bell::Off => Vec::new(),
         }
+    }
+
+    /// Does `what` in the other organization (E9-3).
+    async fn in_the_other(&mut self, what: impl AsyncFnOnce(&mut Self)) {
+        let (other, _) = self.core.other.as_ref().expect("another organization");
+        let own = std::mem::replace(&mut self.organization, *other);
+        what(self).await;
+        self.organization = own;
+    }
+
+    async fn unread_per_organization(&mut self, name: &str) -> Vec<UnreadIn> {
+        let actor = self.account(name);
+        CountUnread::new(&self.notifications, &self.core)
+            .execute(actor)
+            .await
+            .unwrap()
     }
 
     async fn relay(&mut self) -> Option<Relay> {
@@ -487,6 +530,86 @@ async fn followed_by(world: &mut NotificationsWorld, number: u32, names: String)
 async fn followed_by_nobody(world: &mut NotificationsWorld, number: u32) {
     let issue = world.issue(number).id;
     assert_eq!(world.core.watchers.lock().unwrap().get(&issue), None);
+}
+
+#[given(expr = "que {string} y {string} también trabajan en {string}")]
+async fn work_in_another(
+    world: &mut NotificationsWorld,
+    first: String,
+    second: String,
+    _organization: String,
+) {
+    let people = [first, second].map(|name| world.account(&name));
+    world.core.other = Some((OrganizationId::new(new_id()), people.into()));
+}
+
+#[given(expr = "que en {string} está la tarea {int} {string} creada por {string}")]
+async fn issue_in_the_other(
+    world: &mut NotificationsWorld,
+    _organization: String,
+    number: u32,
+    title: String,
+    actor: String,
+) {
+    world
+        .in_the_other(async |world| world.create(&actor, number, &title, None).await)
+        .await;
+}
+
+#[given(expr = "que {string} comentó {int} veces en la tarea {int} de {string}")]
+async fn commented_in_the_other(
+    world: &mut NotificationsWorld,
+    actor: String,
+    times: usize,
+    number: u32,
+    _organization: String,
+) {
+    world
+        .in_the_other(async |world| {
+            for _ in 0..times {
+                world.comment(&actor, number, "Listo").await;
+            }
+        })
+        .await;
+}
+
+#[given(expr = "que {string} no usa el plugin de avisos")]
+async fn other_without_plugin(world: &mut NotificationsWorld, _organization: String) {
+    world.core.other_without = true;
+}
+
+#[given(expr = "que {string} ya no trabaja en {string}")]
+async fn left_the_other(world: &mut NotificationsWorld, name: String, _organization: String) {
+    let account = world.account(&name);
+    let (_, people) = world.core.other.as_mut().unwrap();
+    assert!(people.remove(&account));
+}
+
+#[then(expr = "{string} tiene {int} sin leer en la suya y {int} en {string}")]
+async fn unread_in_each(
+    world: &mut NotificationsWorld,
+    name: String,
+    own: usize,
+    other: usize,
+    _organization: String,
+) {
+    let (other_id, _) = world.core.other.clone().unwrap();
+    let expected = [(world.organization, own), (other_id, other)]
+        .map(|(organization, unread)| UnreadIn {
+            organization,
+            unread,
+        })
+        .to_vec();
+    assert_eq!(world.unread_per_organization(&name).await, expected);
+}
+
+#[then(expr = "{string} solo sabe de la suya, con {int} sin leer")]
+async fn unread_only_in_own(world: &mut NotificationsWorld, name: String, unread: usize) {
+    let expected = vec![UnreadIn {
+        organization: world.organization,
+        unread,
+    }];
+    assert_eq!(world.unread_per_organization(&name).await, expected);
 }
 
 fn main() {

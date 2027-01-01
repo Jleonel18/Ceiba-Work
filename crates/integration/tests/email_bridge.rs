@@ -60,6 +60,13 @@ impl BellCore for OpenBell {
         Ok(true)
     }
 
+    async fn organizations_of(
+        &self,
+        _: bell::AccountId,
+    ) -> Result<Vec<bell::OrganizationId>, StorageError> {
+        Ok(Vec::new())
+    }
+
     async fn belongs(
         &self,
         _: bell::AccountId,
