@@ -1970,6 +1970,18 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Almacenamiento:** migración `0054_member_departure`: `ORGANIZATION_MEMBER.left_at`. Deshacerla deja como expulsado a quien había salido, para que nadie vuelva a entrar por retroceder de versión.
 - **Límites aceptados:** un owner que está solo no puede salir hasta que se pueda eliminar la organización (E18-6). Los tokens personales no funcionan mientras la persona está fuera y vuelven a funcionar si regresa. Una cuenta desactivada hay que reactivarla antes de salir.
 
+## D110 · Los avisos sin leer de cada organización (E9-3)
+
+- **Decisión (aprobada por el product owner, 2027-01-01):** en el menú de la persona, cada organización dice cuántos avisos sin leer tiene en ella; si no hay ninguno, no dice nada. El avatar lleva un punto cuando los hay en otra organización. Los de la abierta no lo encienden, porque ya los muestra la campana, que sigue mostrando solo esos.
+- **El mismo número que la campana:** entre los 50 últimos, y solo de los proyectos que la persona puede ver ahora (D72). El menú lo dice entero, hasta 50, mientras la campana pone «9+» a partir de diez. En la abierta, el menú dice lo que dice su campana.
+- **Cuáles cuentan:** las que usan el plugin de avisos y en las que la persona puede trabajar. No cuentan una sin el plugin, una que la expulsó ni una de la que salió. La abierta puede no usar el plugin: el punto funciona igual para las demás.
+- **Cuándo pregunta:** al entrar, al cambiar de organización, al abrir el menú y cada minuto. Solo para quien tiene dos o más organizaciones, y sin volver a preguntar sola si ninguna usa el plugin. Si no se puede preguntar, queda lo que se veía. Lo que se lee en otra pestaña puede tardar hasta un minuto en bajar.
+- **Elegir una con avisos** la abre en «Mis proyectos», como siempre (D106): la campana no se abre sola.
+- **Para los lectores de pantalla,** el botón del menú dice que hay avisos sin leer en otra organización, y cada número dice qué es.
+- **API:** `GET /account/notifications`, que responde 200 con `{organizations: [{id, unread}]}`, en una sola petición para todas. Solo con sesión, y ninguna caché la guarda. No existe en modo local.
+- **Cómo está hecho:** `CountUnread`, en el plugin de avisos, que pide a su puerto `Core` las organizaciones de la persona. Solo lee: sin eventos ni migración.
+- **Fuera:** leer los avisos por MCP (E14-9). Un token personal es de una sola organización (D73), así que no podría contar los de las demás, y un número sin sus avisos le dice poco a un asistente. También queda fuera una campana que sume los de todas.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

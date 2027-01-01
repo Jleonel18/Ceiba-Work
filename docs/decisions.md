@@ -1971,6 +1971,18 @@ Date of this round: November 10, 2026.
 - **Storage:** migration `0054_member_departure`: `ORGANIZATION_MEMBER.left_at`. Undoing it leaves whoever had left as expelled, so that nobody gets back in by going back a version.
 - **Accepted limits:** an owner who is alone cannot leave until the organization can be deleted (E18-6). Personal tokens do not work while the person is out, and work again if they come back. A deactivated account has to be reactivated before leaving.
 
+## D110 · The unread notifications of each organization (E9-3)
+
+- **Decision (approved by the product owner, 2027-01-01):** in the person's menu, each organization says how many unread notifications they have there; with none it says nothing. The avatar has a dot when another organization has some. Those of the one open do not light it, since the bell already shows them, and the bell still shows only those.
+- **The same number as the bell:** among the 50 latest, and only of the projects the person may see now (D72). The menu tells it in full, up to 50, while the bell says "9+" from ten on. For the one open, the menu says what its bell says.
+- **Which ones count:** those that use the notifications plugin and where the person may work. One without the plugin, one that expelled them or one they left are not counted. The one open may be without the plugin: the dot works just the same for the others.
+- **When it asks:** on entering, on switching, on opening the menu and every minute. Only for whoever has two or more organizations, and not again on its own if none uses the plugin. If it cannot ask, what was shown stays. What is read in another tab may take up to a minute to go down.
+- **Choosing one with notifications** opens it on "My projects", as always (D106): the bell does not open on its own.
+- **For screen readers,** the button of the menu says that there are unread notifications in another organization, and each number says what it is.
+- **API:** `GET /account/notifications`, which answers 200 with `{organizations: [{id, unread}]}`, in a single request for all of them. Only with a session, and no cache keeps it. It does not exist in local mode.
+- **How it is made:** `CountUnread`, in the notifications plugin, which asks its `Core` port for the organizations of the person. It only reads: no event and no migration.
+- **Out:** reading the notifications over MCP (E14-9). A personal token is of a single organization (D73), so it could not tell of the others, and a number without its notifications says little to an assistant. Also out, a bell that adds up those of all the organizations.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

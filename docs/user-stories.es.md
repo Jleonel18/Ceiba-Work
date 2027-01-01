@@ -57,7 +57,7 @@ Después del MVP: las historias marcadas «—», las partes que quedan fuera y 
 
 **S21 · Quién administra la organización**: E18-4 (hecha, D101): el owner y los admins nombran y quitan admins. Y E18-5 (hecha, D102): el owner transfiere la propiedad a otro miembro, que la acepta. Y E1-10 (hecha, D103): cada persona desactiva y reactiva su propia cuenta. Y E3-4 (hecha, D104): el owner y los admins ven todos los proyectos y pasan a ser admins de cualquiera.
 
-**S22 · Varias organizaciones**: E18-2 (hecha, D105): cada persona se une a otras organizaciones del servidor con su código del equipo. Y E18-3 (hecha, D106): cambia de una a otra en su menú, y un enlace lleva a la organización de su proyecto. Y E18-1 (hecha, D107): crea la suya. Y E18-8 (hecha, D108): el owner o un admin cambia su nombre. Y E18-9 (hecha, D109): cada persona sale de una por su cuenta.
+**S22 · Varias organizaciones**: E18-2 (hecha, D105): cada persona se une a otras organizaciones del servidor con su código del equipo. Y E18-3 (hecha, D106): cambia de una a otra en su menú, y un enlace lleva a la organización de su proyecto. Y E18-1 (hecha, D107): crea la suya. Y E18-8 (hecha, D108): el owner o un admin cambia su nombre. Y E18-9 (hecha, D109): cada persona sale de una por su cuenta. Y E9-3 (hecha, D110): su menú dice cuántos avisos sin leer tiene en cada una.
 
 Roles: el **servidor** solo aloja el sistema y no tiene roles en la aplicación; lo que es de alojamiento (HTTPS, copias, plug-ins instalados, servicio de correo) lo hace **quien opera el servidor**. En cada organización hay **owner**, **admin** y **miembro de la organización**; en cada proyecto, **admin del proyecto**, **miembro** y **solo lectura**. «Usuario» es cualquier persona con cuenta. «Sistema» se usa para reglas automáticas.
 
@@ -161,7 +161,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | ---- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | E9-1 | S10    | Como **miembro**, quiero un aviso cuando me asignan, me mencionan o comentan, cambian el estado o adjuntan algo en lo que sigo. | ✅    |
 | E9-2 | S10    | Como **usuario**, quiero ver la campana con los avisos no leídos y marcarlos como leídos.                                       | ✅    |
-| E9-3 | —      | Como **usuario** que pertenece a varias organizaciones, quiero ver en mi menú cuántos avisos sin leer tengo en cada una, y un punto en mi avatar si los hay en otra, para enterarme sin cambiar de organización; la campana sigue mostrando solo los de la abierta. |       |
+| E9-3 | S22    | Como **usuario** que pertenece a varias organizaciones, quiero ver en mi menú cuántos avisos sin leer tengo en cada una, y un punto en mi avatar si los hay en otra, para enterarme sin cambiar de organización; la campana sigue mostrando solo los de la abierta. | ✅    |
 
 ### E10 · Informes y actividad
 
@@ -252,6 +252,7 @@ Serán el primer plugin, junto con lo mínimo de E11 (D69).
 | E14-6 | —      | (Futuro) Como **owner o admin de la organización**, quiero contratar el servicio de IA de Ceiba en lugar de traer nuestra propia API Key.                                         |       |
 | E14-7 | S10    | Como **miembro**, quiero conectar mi asistente de IA (como Claude Code) por MCP para que lea, cree, edite, mueva y comente tareas con mis permisos.                               | ✅    |
 | E14-8 | S12    | Como **owner o admin de la organización**, quiero elegir el proveedor del asistente de IA (Claude, OpenAI, Gemini o DeepSeek) y conectar la API Key que ya tengo en él, para usar el que mejor me convenga por precio o capacidad. | ✅    |
+| E14-9 | —      | Como **miembro**, quiero que mi asistente de IA lea por MCP mis avisos de la organización de su token, cada uno con su tarea y su motivo, sin marcarlos como leídos, para preguntarle qué tengo pendiente.                         |      |
 
 ### E15 · Correo
 
