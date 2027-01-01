@@ -128,6 +128,11 @@ impl App {
             return Vec::new();
         };
         page.role = role;
+        // Leaving is of anyone but the owner, managing or not (E18-9).
+        let leaving = matches!(page.dialog, Some(OrganizationDialog::Leave(_)));
+        if leaving && !role.may_leave() {
+            page.close_idle_dialog();
+        }
         if !page.manages() {
             page.team_code = None;
             // An answer still on its way is no longer for this person.
@@ -136,12 +141,8 @@ impl App {
             page.copied = None;
             page.filter = MemberFilter::Active;
             page.projects = ProjectsSection::new();
-            if page
-                .dialog
-                .as_ref()
-                .is_some_and(|dialog| !dialog.is_sending())
-            {
-                page.dialog = None;
+            if !leaving {
+                page.close_idle_dialog();
             }
             return Vec::new();
         }
@@ -186,9 +187,19 @@ impl App {
         Vec::new()
     }
 
+    /// Of who left already, it asks whether to keep them from coming back
+    /// (E18-9).
     pub(super) fn open_expel(&mut self, username: String) -> Vec<Command> {
+        let left = self.organization_page_mut().is_some_and(|page| {
+            page.members.loaded().is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|member| member.username == username && member.left)
+            })
+        });
         self.open_organization_dialog(OrganizationDialog::Expel {
             username,
+            left,
             pending: None,
         })
     }
@@ -286,7 +297,9 @@ impl App {
             return Vec::new();
         }
         match dialog {
-            OrganizationDialog::Expel { username, pending } => {
+            OrganizationDialog::Expel {
+                username, pending, ..
+            } => {
                 *pending = Some(ticket);
                 vec![Command::Expel(ticket, organization, username.clone())]
             }
@@ -331,6 +344,7 @@ impl App {
                     project.id.clone(),
                 )]
             }
+            OrganizationDialog::Leave(_) => self.submit_leave(ticket, organization),
             OrganizationDialog::Rename(_) => self.submit_rename(ticket, organization),
             OrganizationDialog::RegenerateTeamCode { pending } => {
                 *pending = Some(ticket);
@@ -405,6 +419,7 @@ impl App {
                 | OrganizationDialog::AdministerProject { pending, .. }
                 | OrganizationDialog::RegenerateTeamCode { pending },
             ) => *pending == Some(ticket),
+            Some(OrganizationDialog::Leave(leave)) => leave.pending == Some(ticket),
             Some(OrganizationDialog::Rename(form)) => form.pending == Some(ticket),
             None => false,
         };
@@ -444,13 +459,14 @@ impl App {
         {
             return Vec::new();
         }
-        if self.sent_dialog(ticket).is_none() {
+        let Some(OrganizationDialog::Expel { username, .. }) = self.sent_dialog(ticket) else {
             return Vec::new();
-        }
+        };
         match answer {
             Ok(()) => {
                 if let Some(page) = self.organization_page_mut() {
                     page.dialog = None;
+                    page.notice = Some(OrganizationNotice::Expelled(username));
                 }
                 self.reload_members()
             }

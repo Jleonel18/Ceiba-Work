@@ -41,6 +41,12 @@ impl OrganizationRole {
         matches!(self, Self::Owner | Self::Admin)
     }
 
+    /// The owner has to transfer the ownership before leaving (E18-9). As
+    /// above, the rule lives in the domain.
+    pub fn may_leave(self) -> bool {
+        !matches!(self, Self::Owner)
+    }
+
     /// The same people choose the plugins (E11-4).
     pub fn manages_plugins(self) -> bool {
         self.manages_members()
@@ -617,8 +623,18 @@ pub struct OrganizationMember {
     /// Whether their account works; the person deactivates it (E1-10).
     pub active: bool,
     pub expelled: bool,
+    /// They left on their own (E18-9): only the owner and the admins know,
+    /// and without the email.
+    pub left: bool,
     /// Only to the person themselves, the owner and the admins.
     pub email: Option<String>,
+}
+
+impl OrganizationMember {
+    /// Neither expelled nor gone on their own.
+    pub fn is_present(&self) -> bool {
+        !self.expelled && !self.left
+    }
 }
 
 /// Identifier of a transfer of the ownership, as the API gives it. Opaque
@@ -1766,6 +1782,9 @@ pub trait Gateway {
         name: &str,
         seen: &str,
     ) -> Result<NamedOrganization, GatewayError>;
+
+    /// `POST /organizations/{org}/departure` (E18-9).
+    async fn leave_organization(&self, organization: &OrganizationId) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/team-code` (E1-8).
     async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError>;

@@ -615,6 +615,7 @@ struct MemberBody {
     role: String,
     active: bool,
     expelled: bool,
+    left: bool,
     email: Option<String>,
 }
 
@@ -1691,6 +1692,7 @@ impl Gateway for HttpGateway {
                         username: member.username,
                         active: member.active,
                         expelled: member.expelled,
+                        left: member.left,
                         email: member.email,
                     })
                 })
@@ -1720,6 +1722,11 @@ impl Gateway for HttpGateway {
             current_name: seen,
         })?;
         fetch("PUT", &path, Some(body), |text| named(&text)).await
+    }
+
+    async fn leave_organization(&self, organization: &OrganizationId) -> Result<(), GatewayError> {
+        let path = organization_path(organization, "/departure");
+        send("POST", &path, None).await.map(|_| ())
     }
 
     async fn regenerate_team_code(

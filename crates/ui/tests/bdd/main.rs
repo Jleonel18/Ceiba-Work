@@ -29,6 +29,7 @@ mod founding;
 mod github;
 mod issues;
 mod joining;
+mod leaving;
 mod list;
 mod local;
 mod notifications;
@@ -237,6 +238,7 @@ impl UiWorld {
                     | Command::FoundAnother(..)
                     | Command::LogOut(..)
                     | Command::RenameOrganization { .. }
+                    | Command::LeaveOrganization(..)
                     | Command::ChangeOrganizationRole(..)
                     | Command::AdministerProject(..)
                     | Command::OfferOwnership(..)

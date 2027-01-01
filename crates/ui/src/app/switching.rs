@@ -4,6 +4,21 @@ use super::{App, Command, Route, Screen, Session, Ticket};
 use crate::gateway::{GatewayError, Me, MyOrganization, OrganizationId, ProjectId};
 use crate::screens::project::ProjectView;
 
+/// How the person stopped being in an organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DepartureKind {
+    Expelled,
+    /// On their own (E18-9).
+    Left,
+}
+
+/// An organization the person is no longer in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Departure {
+    pub organization: String,
+    pub kind: DepartureKind,
+}
+
 impl Session {
     /// Those the person may work in, by name as the server gives them; the
     /// one open is [`Session::organization`].
@@ -106,9 +121,9 @@ impl App {
         Some(session)
     }
 
-    /// The organization that was open and expelled the person.
-    pub fn expelled_from(&self) -> Option<&str> {
-        self.expelled_from.as_deref()
+    /// The organization that was open and where the person no longer is.
+    pub fn no_longer_in(&self) -> Option<&Departure> {
+        self.no_longer_in.as_ref()
     }
 
     pub(super) fn refresh_me(&mut self) -> Vec<Command> {
@@ -122,7 +137,7 @@ impl App {
     }
 
     /// Brings the menu up to date without touching the page, unless the
-    /// organization open expelled the person.
+    /// person is no longer in the organization open.
     pub(super) fn me_refreshed(
         &mut self,
         ticket: Ticket,
@@ -139,6 +154,7 @@ impl App {
         self.refreshing_me = None;
         // What is shown stays; the next time may answer.
         let (Ok(me), Some(session)) = (answer, &mut self.session) else {
+            self.still_in_the_organization();
             return Vec::new();
         };
         if me.account_id != session.account_id {
@@ -155,18 +171,41 @@ impl App {
             session.organization.name.clone_from(&now.name);
             let same_role = session.organization.role == now.role;
             self.current_name_known(&now.name);
+            self.still_in_the_organization();
             return if same_role {
                 Vec::new()
             } else {
                 self.follow_own_role(now.role)
             };
         }
-        let left = session.organization.name.clone();
-        let Some((organization, others)) = working_in(&mine, None) else {
+        let departure = Departure {
+            organization: session.organization.name.clone(),
+            // Whoever is expelled is still told of it; whoever left is not in
+            // the list any more.
+            kind: if mine.iter().any(|one| one.id == open) {
+                DepartureKind::Expelled
+            } else {
+                DepartureKind::Left
+            },
+        };
+        let next = working_in(&mine, None);
+        self.leave_the_open_one(departure, next)
+    }
+
+    /// The person is no longer in the organization open: the next one opens
+    /// with a notice, or, without any, the screen to enter another.
+    pub(super) fn leave_the_open_one(
+        &mut self,
+        departure: Departure,
+        next: Option<(MyOrganization, Vec<MyOrganization>)>,
+    ) -> Vec<Command> {
+        let (Some(session), Some((organization, others))) = (&self.session, next) else {
             self.session = None;
             self.close_organization_windows();
             self.opening = None;
-            self.screen = Screen::NotInOrganization { organization: left };
+            self.screen = Screen::NotInOrganization {
+                departure: Some(departure),
+            };
             return Vec::new();
         };
         let session = Session {
@@ -176,7 +215,7 @@ impl App {
         };
         self.route = Route::Projects;
         let commands = self.open_session(session);
-        self.expelled_from = Some(left);
+        self.no_longer_in = Some(departure);
         commands
     }
 }

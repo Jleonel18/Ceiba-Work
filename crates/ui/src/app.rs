@@ -17,6 +17,7 @@ mod founding;
 mod github;
 mod issues;
 mod joining;
+mod leaving;
 mod list;
 mod members;
 mod organization;
@@ -34,12 +35,12 @@ use std::collections::BTreeMap;
 
 use crate::gateway::{
     AccessLevel, AccessTokens, AccountId, ActivityPage, AiReply, AiTurn, BoardIssue, ChangedIssues,
-    Column, DeletedIssues, EmailSettings, Failure, FileContent, FilterDraft, GatewayError,
-    GitHubRepository, ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit,
-    IssueGitHub, IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange,
-    Me, Mode, MyOrganization, NamedOrganization, NewAccessToken, NewAccount, NewIssue,
-    NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
-    OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
+    Column, DeletedIssues, EmailSettings, FileContent, FilterDraft, GatewayError, GitHubRepository,
+    ImportPreview, ImportReport, IssueAttachment, IssueComment, IssueEdit, IssueGitHub,
+    IssueHistoryPage, IssueId, IssueType, IssueWatcher, IssuedResetCode, IssuesChange, Me, Mode,
+    MyOrganization, NamedOrganization, NewAccessToken, NewAccount, NewIssue, NewOrganization,
+    NewProject, NewSprint, NewWorkspace, Notification, OpenedProject, OrganizationId,
+    OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
     OwnershipTransfer, OwnershipTransferId, Placement, PluginChoice, PluginInfo, Priority,
     ProjectAi, ProjectEdit, ProjectGitHub, ProjectId, ProjectMembership, ProjectPlugin,
     ProjectRole, ProjectRules, ProjectSummary, ProjectTemplate, Reports, RequestId, SavedFilter,
@@ -48,6 +49,7 @@ use crate::gateway::{
 };
 use crate::language::Language;
 use crate::screens::account::{AccountPage, PasswordField};
+use crate::screens::administration::NamedProject;
 use crate::screens::bell::Bell;
 use crate::screens::board::{BoardScope, EpicFilter, IssueAttachmentNotice, IssuePanelTab};
 use crate::screens::bulk::{BulkDialog, ChangeForm};
@@ -68,6 +70,7 @@ use crate::screens::sprints::SprintFormError;
 use crate::screens::timeline::{Day, Zoom};
 use crate::screens::versions::VersionFormError;
 use switching::working_in;
+pub use switching::{Departure, DepartureKind};
 
 /// Where the person asked to go: what the address bar says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,9 +175,10 @@ pub enum Screen {
     Account(Box<AccountPage>),
     Organization(Box<OrganizationPage>),
     Plugins(Box<PluginsPage>),
-    /// Signed in, but expelled from the only organization (E1-7, D32).
+    /// Signed in, but out of the only organization: expelled (E1-7, D32) or
+    /// gone on their own (E18-9). `None` when it is not known which one.
     NotInOrganization {
-        organization: String,
+        departure: Option<Departure>,
     },
 }
 
@@ -254,6 +258,9 @@ pub enum Msg {
     RegenerateTeamCodePressed,
     /// «Cambiar nombre» of the organization (E18-8).
     RenameOrganizationPressed,
+    /// «Salir de la organización» (E18-9), confirmed with
+    /// [`Msg::DialogConfirmed`].
+    LeaveOrganizationPressed,
     OrganizationNameChanged(String),
     CopyPressed(CopyTarget),
 
@@ -562,6 +569,9 @@ pub enum Msg {
     MembersLoaded(Ticket, Result<Vec<OrganizationMember>, GatewayError>),
     TeamCodeLoaded(Ticket, Result<String, GatewayError>),
     OrganizationRenamed(Ticket, Result<NamedOrganization, GatewayError>),
+    /// The projects where the person is the only admin (E18-9).
+    SoleAdminProjectsLoaded(Ticket, Result<Vec<NamedProject>, GatewayError>),
+    OrganizationLeft(Ticket, OrganizationId, Result<(), GatewayError>),
     TeamCodeRegenerated(Ticket, Result<String, GatewayError>),
     ResetCodeIssued(Ticket, Result<IssuedResetCode, GatewayError>),
     Expelled(Ticket, Result<(), GatewayError>),
@@ -841,6 +851,10 @@ pub enum Command {
         name: String,
         seen: String,
     },
+    /// The projects of the organization where the account is the only admin
+    /// who can act (E18-9).
+    LoadSoleAdminProjects(Ticket, OrganizationId, AccountId),
+    LeaveOrganization(Ticket, OrganizationId),
     RegenerateTeamCode(Ticket, OrganizationId),
     IssueResetCode(Ticket, OrganizationId, String),
     Expel(Ticket, OrganizationId, String),
@@ -1137,9 +1151,9 @@ pub struct App {
     ownership: OwnershipPanel,
     /// The latest question of the organizations of the person's menu.
     refreshing_me: Option<Ticket>,
-    /// The organization that was open and expelled the person, until they
-    /// go to another page (E18-3).
-    expelled_from: Option<String>,
+    /// The organization that was open and where the person no longer is,
+    /// until they go to another page (E18-3, E18-9).
+    no_longer_in: Option<Departure>,
     /// The window to join another organization (E18-2), if open.
     joining: Option<JoinOrganizationDialog>,
     /// The window to found an organization (E18-1), if open.
@@ -1187,7 +1201,7 @@ impl App {
             may_found: false,
             just_founded: None,
             refreshing_me: None,
-            expelled_from: None,
+            no_longer_in: None,
             last_opened: None,
             opening: None,
             next_ticket: 0,
@@ -1344,7 +1358,7 @@ impl App {
                 let route = self.allowed(route);
                 self.sign_out_failed = false;
                 self.answers_not_saved = false;
-                self.expelled_from = None;
+                self.no_longer_in = None;
                 self.just_founded = None;
                 self.issue_to_open = None;
                 if let Some(commands) = self.switch_tab(&route) {
@@ -1457,6 +1471,13 @@ impl App {
             Msg::ResetCodePressed(username) => self.open_reset_code(username),
             Msg::RegenerateTeamCodePressed => self.open_regenerate_team_code(),
             Msg::RenameOrganizationPressed => self.open_rename_organization(),
+            Msg::LeaveOrganizationPressed => self.open_leave_organization(),
+            Msg::SoleAdminProjectsLoaded(ticket, answer) => {
+                self.sole_admin_projects_loaded(ticket, answer)
+            }
+            Msg::OrganizationLeft(ticket, organization, answer) => {
+                self.organization_left(ticket, &organization, answer)
+            }
             Msg::OrganizationNameChanged(name) => self.organization_name_typed(name),
             Msg::OrganizationRenamed(ticket, answer) => self.organization_renamed(ticket, answer),
             Msg::Expelled(ticket, answer) => self.expelled(ticket, answer),
@@ -2425,18 +2446,14 @@ impl App {
         let Some((organization, others)) = working_in(&me.organizations, last.as_ref()) else {
             self.session = None;
             self.screen = match me.organizations.first() {
-                Some(organization) => Screen::NotInOrganization {
-                    organization: organization.name.clone(),
+                Some(expelled) => Screen::NotInOrganization {
+                    departure: Some(Departure {
+                        organization: expelled.name.clone(),
+                        kind: DepartureKind::Expelled,
+                    }),
                 },
-                // An answer the interface did not expect: no organization at
-                // all.
-                None => Screen::Login(LoginForm {
-                    notice: Some(LoginNotice::Failed(Failure::System {
-                        request_id: None,
-                        outcome_unknown: false,
-                    })),
-                    ..LoginForm::default()
-                }),
+                // They left the only one they had (E18-9).
+                None => Screen::NotInOrganization { departure: None },
             };
             return Vec::new();
         };
@@ -2482,7 +2499,7 @@ impl App {
         self.session = Some(session);
         self.close_organization_windows();
         self.refreshing_me = None;
-        self.expelled_from = None;
+        self.no_longer_in = None;
         self.just_founded = None;
         // The one remembered belongs to another organization.
         self.last_opened = None;
@@ -2847,6 +2864,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
+    use crate::gateway::Failure;
     use crate::gateway::ProjectRole;
 
     /// Answers the question of who is signed in that is on its way, or a

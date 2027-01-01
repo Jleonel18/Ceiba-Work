@@ -1,6 +1,7 @@
 //! Step definitions: the glue between the Gherkin sentences (Spanish) and
 //! the state of the screens.
 
+use ceiba_ui::app::{Departure, DepartureKind};
 use ceiba_ui::gateway::{ProjectId, ProjectRole, ProjectTemplate};
 use ceiba_ui::screens::create::{CreateDialog, KeyError, NAME_MAX_LENGTH, NameError};
 use ceiba_ui::screens::join::{JoinDialog, JoinNotice};
@@ -399,7 +400,12 @@ fn sees_reset_link(world: &mut UiWorld) {
 fn not_in_organization(world: &mut UiWorld, organization: String) {
     assert_eq!(
         world.app().screen(),
-        &Screen::NotInOrganization { organization }
+        &Screen::NotInOrganization {
+            departure: Some(Departure {
+                organization,
+                kind: DepartureKind::Expelled,
+            }),
+        }
     );
 }
 

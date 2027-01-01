@@ -106,7 +106,7 @@ impl App {
         members.sort_by(|a, b| a.username.cmp(&b.username));
         let mut candidates: Vec<Candidate> = people
             .iter()
-            .filter(|person| person.active && !person.expelled)
+            .filter(|person| person.active && person.is_present())
             .filter(|person| {
                 !memberships
                     .iter()

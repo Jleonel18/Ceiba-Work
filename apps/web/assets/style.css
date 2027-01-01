@@ -1833,6 +1833,16 @@ dialog form.confirm {
   color: var(--ink-2);
   font-size: 14px;
 }
+.section.leave {
+  margin-top: 40px;
+}
+.dlg-body .passing {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.dlg-body > [role="status"]:empty {
+  display: none;
+}
 .deactivate .status .btn {
   margin-top: 12px;
 }

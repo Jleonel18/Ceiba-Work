@@ -5,8 +5,8 @@ use ceiba_ui::gateway::{OrganizationMember, OrganizationRole};
 use ceiba_ui::screens::account::Loadable;
 use ceiba_ui::screens::create::NameError;
 use ceiba_ui::screens::organization::{
-    CopyTarget, MemberFilter, OrganizationDialog, OrganizationNotice, RenameForm, RenameNotice,
-    ResetCodeNotice, RoleRefusal,
+    CopyTarget, LeaveDialog, LeaveNotice, MemberFilter, OrganizationDialog, OrganizationNotice,
+    RenameForm, RenameNotice, ResetCodeNotice, RoleRefusal,
 };
 use ceiba_ui::{Msg, Screen};
 use leptos::ev;
@@ -147,6 +147,13 @@ pub fn OrganizationScreen() -> impl IntoView {
                 };
                 view! { <TextNotice title=title detail=move || t().rename_organization.renamed_detail.to_owned() dot="dot member"/> }.into_any()
             }
+            OrganizationNotice::Expelled(username) => view! { <ExpelledNotice username=username/> }.into_any(),
+            OrganizationNotice::OwnerMustTransfer => view! {
+                <TextNotice
+                    title=move || t().leave_organization.owner.title.to_owned()
+                    detail=move || t().leave_organization.owner_detail_become.to_owned()
+                    dot="dot ro"/>
+            }.into_any(),
             OrganizationNotice::ChangedMeanwhile => view! { <NoticeBox notice=move || t().changed_meanwhile dot="dot signal"/> }.into_any(),
             OrganizationNotice::NotAllowed => view! { <NoticeBox notice=move || t().not_allowed dot="dot signal"/> }.into_any(),
             OrganizationNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
@@ -154,8 +161,22 @@ pub fn OrganizationScreen() -> impl IntoView {
     };
     let rail = move || {
         manages().then(|| {
-            let (active, expelled) = store.organization(|page| page.counts());
             let filter = move || store.organization(|page| Some(page.filter()));
+            let button = move |which: MemberFilter| {
+                let count = store.organization(|page| page.count(which));
+                let label = move || match which {
+                    MemberFilter::Active => t().filter_active,
+                    MemberFilter::Expelled => t().filter_expelled,
+                    MemberFilter::Left => t().leave_organization.filter,
+                };
+                view! {
+                    <button class="filter" type="button"
+                        aria-pressed=move || (filter() == Some(which)).to_string()
+                        on:click=move |_| store.send(Msg::MemberFilterChosen(which))>
+                        <span>{label}</span><span>{count}</span>
+                    </button>
+                }
+            };
             view! {
                 <aside class="side">
                     <CodeBox
@@ -173,16 +194,7 @@ pub fn OrganizationScreen() -> impl IntoView {
                     <div class="block">
                         <h2 class="label" id="state-title">{move || t().status}</h2>
                         <div class="filters" role="group" aria-labelledby="state-title">
-                            <button class="filter" type="button"
-                                aria-pressed=move || (filter() == Some(MemberFilter::Active)).to_string()
-                                on:click=move |_| store.send(Msg::MemberFilterChosen(MemberFilter::Active))>
-                                <span>{move || t().filter_active}</span><span>{active}</span>
-                            </button>
-                            <button class="filter" type="button"
-                                aria-pressed=move || (filter() == Some(MemberFilter::Expelled)).to_string()
-                                on:click=move |_| store.send(Msg::MemberFilterChosen(MemberFilter::Expelled))>
-                                <span>{move || t().filter_expelled}</span><span>{expelled}</span>
-                            </button>
+                            {[MemberFilter::Active, MemberFilter::Left, MemberFilter::Expelled].map(button).collect_view()}
                         </div>
                     </div>
                 </aside>
@@ -246,6 +258,7 @@ pub fn OrganizationScreen() -> impl IntoView {
                 <div class="status" role="status">{notice}</div>
                 {table}
                 <OrganizationProjects/>
+                <Leave/>
             </main>
         </div>
         <RowMenu menu=menu/>
@@ -319,7 +332,7 @@ fn Row(
     };
     let email = member.email.clone().unwrap_or_else(|| "—".to_owned());
     view! {
-        <tr class:mine=mine class:gone=member.expelled>
+        <tr class:mine=mine class:gone=!member.is_present()>
             <th scope="row" class="first name">
                 {username.clone()}
                 {mine.then(|| view! { <span class="you">{move || t().you}</span> })}
@@ -328,12 +341,16 @@ fn Row(
             <td class="wide-only muted">{email}</td>
             <td class="orgrole">{move || t().organization_role(role)}</td>
             <td class="state">
-                <i class=if member.expelled || !member.active { "dot ro" } else { "dot member" }></i>
-                {move || match (member.expelled, member.active) {
-                    (true, _) => t().state_expelled,
-                    (false, true) => t().state_active,
+                <i class=if !member.is_present() || !member.active { "dot ro" } else { "dot member" }></i>
+                {move || if member.expelled {
+                    t().state_expelled
+                } else if member.left {
+                    t().leave_organization.state
+                } else if member.active {
+                    t().state_active
+                } else {
                     // Their own decision, on the whole server (E1-10).
-                    (false, false) => t().state_deactivated,
+                    t().state_deactivated
                 }}
             </td>
             {manages.then(|| view! { <td class="act">{action}</td> })}
@@ -369,6 +386,35 @@ fn RoleChangedNotice(username: String, role: OrganizationRole, mine: bool) -> im
     }
 }
 
+/// Expelled, or kept from coming back: with the team code they may still
+/// sign up with another account, so a new one is offered (E18-9).
+#[component]
+fn ExpelledNotice(username: String) -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let title = move || {
+        let (before, between, after) = t().leave_organization.expelled;
+        format!(
+            "{before}{username}{between}{}{after}",
+            store.organization_name()
+        )
+    };
+    view! {
+        <div class="notice">
+            <i class="dot member"></i>
+            <span>
+                <b>{title}</b>
+                {move || t().leave_organization.expelled_detail}
+                <div class="notice-acts">
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::RegenerateTeamCodePressed)>
+                        {move || t().leave_organization.new_code}
+                    </button>
+                </div>
+            </span>
+        </div>
+    }
+}
+
 #[component]
 fn RoleRefusedNotice(username: String, refusal: RoleRefusal) -> impl IntoView {
     let store = store();
@@ -398,7 +444,8 @@ fn RoleRefusedNotice(username: String, refusal: RoleRefusal) -> impl IntoView {
 }
 
 /// The menu of a row: a one-time code, the admin role (E18-4), the
-/// ownership (E18-5) or expelling the person. One's own row offers only to stop being admin.
+/// ownership (E18-5) or expelling the person; of who left, only keeping them
+/// from coming back (E18-9). One's own row offers only to stop being admin.
 #[component]
 fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
     let store = store();
@@ -415,6 +462,7 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                         page.has_actions(member),
                         page.role_offer(member),
                         page.offers_reset_code(member),
+                        member.left,
                     )
                 })
         })
@@ -424,7 +472,7 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
             .is_some_and(|who| store.with(|app| app.offers_ownership(&who)))
     });
     move || {
-        menu.get().zip(options.get()).map(|((username, top, right), (others, offer, code))| {
+        menu.get().zip(options.get()).map(|((username, top, right), (others, offer, code, left))| {
             let code_for = username.clone();
             let expel = username.clone();
             let role_for = username.clone();
@@ -505,7 +553,11 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
                         store.send(Msg::ExpelPressed(expel.clone()));
                     }>
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="5.5" r="3"/><path d="M1.5 14c.9-2.5 2.6-3.8 4.5-3.8M10.5 10.5l4 4M14.5 10.5l-4 4"/></svg>
-                        {move || format!("{}{}", t().expel_from, store.organization_name())}
+                        {move || if left {
+                            t().leave_organization.keep_out.to_owned()
+                        } else {
+                            format!("{}{}", t().expel_from, store.organization_name())
+                        }}
                     </button>
                 </div>
             }
@@ -519,13 +571,17 @@ fn RowMenu(menu: RwSignal<Option<(String, f64, f64)>>) -> impl IntoView {
 enum Open {
     #[default]
     None,
-    Expel(String),
+    Expel {
+        username: String,
+        left: bool,
+    },
     ResetCode(String),
     ChangeRole(String, OrganizationRole),
     /// By name.
     Administer(String),
     Regenerate,
     Rename,
+    Leave,
 }
 
 #[component]
@@ -533,7 +589,10 @@ fn Dialog() -> impl IntoView {
     let store = store();
     let open = Memo::new(move |_| {
         store.organization(|page| match page.dialog() {
-            Some(OrganizationDialog::Expel { username, .. }) => Open::Expel(username.clone()),
+            Some(OrganizationDialog::Expel { username, left, .. }) => Open::Expel {
+                username: username.clone(),
+                left: *left,
+            },
             Some(OrganizationDialog::ResetCode { username, .. }) => {
                 Open::ResetCode(username.clone())
             }
@@ -545,12 +604,15 @@ fn Dialog() -> impl IntoView {
             }
             Some(OrganizationDialog::RegenerateTeamCode { .. }) => Open::Regenerate,
             Some(OrganizationDialog::Rename(_)) => Open::Rename,
+            Some(OrganizationDialog::Leave(_)) => Open::Leave,
             None => Open::None,
         })
     });
     move || match open.get() {
         Open::None => ().into_any(),
-        Open::Expel(username) => view! { <ExpelDialog username=username/> }.into_any(),
+        Open::Expel { username, left } => {
+            view! { <ExpelDialog username=username left=left/> }.into_any()
+        }
         Open::ResetCode(username) => view! { <ResetCodeDialog username=username/> }.into_any(),
         Open::ChangeRole(username, role) => {
             view! { <RoleDialog username=username role=role/> }.into_any()
@@ -558,6 +620,7 @@ fn Dialog() -> impl IntoView {
         Open::Administer(name) => view! { <AdministerDialog name=name/> }.into_any(),
         Open::Regenerate => view! { <RegenerateDialog/> }.into_any(),
         Open::Rename => view! { <RenameDialog/> }.into_any(),
+        Open::Leave => view! { <LeaveWindow/> }.into_any(),
     }
 }
 
@@ -570,13 +633,21 @@ fn confirm(ev: ev::SubmitEvent) {
     store().send(Msg::DialogConfirmed);
 }
 
+/// Of who `left` already, it keeps them from coming back (E18-9).
 #[component]
-fn ExpelDialog(username: String) -> impl IntoView {
+fn ExpelDialog(username: String, left: bool) -> impl IntoView {
     let store = store();
     let t = move || store.texts();
     let title = {
         let username = username.clone();
-        move || format!("{}{username}", t().expel_title)
+        move || {
+            if left {
+                let (before, after) = t().leave_organization.keep_out_title;
+                format!("{before}{username}{after}")
+            } else {
+                format!("{}{username}", t().expel_title)
+            }
+        }
     };
     view! {
         <Modal title_id="org-title" help_id="org-help">
@@ -585,14 +656,26 @@ fn ExpelDialog(username: String) -> impl IntoView {
                     <div>
                         <h2 id="org-title">{title}</h2>
                         <p id="org-help">{move || {
-                            let (before, after) = t().expel_help;
+                            let (before, after) = if left {
+                                t().leave_organization.keep_out_help
+                            } else {
+                                t().expel_help
+                            };
                             format!("{before}{}{after}", store.organization_name())
                         }}</p>
                     </div>
                     <CloseButton/>
                 </div>
-                <div class="dlg-body"><p class="lead">{move || t().expel_lead}</p></div>
-                <ConfirmFoot label=move || t().expel sending=dialog_sending/>
+                <div class="dlg-body"><p class="lead">{move || if left {
+                    t().leave_organization.keep_out_lead
+                } else {
+                    t().expel_lead
+                }}</p></div>
+                <ConfirmFoot label=move || if left {
+                    t().leave_organization.keep_out
+                } else {
+                    t().expel
+                } sending=dialog_sending/>
             </form>
         </Modal>
     }
@@ -853,6 +936,109 @@ fn RegenerateDialog() -> impl IntoView {
                     format!("{before}{}{after}", store.organization_name())
                 }}</p></div>
                 <ConfirmFoot label=move || t().regenerate sending=dialog_sending/>
+            </form>
+        </Modal>
+    }
+}
+
+/// «Salir de la organización» (E18-9, D109). The owner sees what to do first
+/// in the place of the button.
+#[component]
+fn Leave() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let leaves = Memo::new(move |_| store.organization(|page| page.role().may_leave()));
+    view! {
+        <section class="section leave" aria-labelledby="leave-title">
+            <div class="section-head">
+                <div>
+                    <h2 id="leave-title">{move || t().leave_organization.title}</h2>
+                    <p>{move || t().leave_organization.help}</p>
+                </div>
+                {move || leaves.get().then(|| view! {
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::LeaveOrganizationPressed)>
+                        {move || t().leave_organization.title}
+                    </button>
+                })}
+            </div>
+            {move || (!leaves.get()).then(|| view! {
+                <NoticeBox notice=move || t().leave_organization.owner dot="dot ro"/>
+            })}
+        </section>
+    }
+}
+
+/// What the open window to leave says; nothing when it is not open.
+fn leave_dialog<T: Default>(store: crate::store::Store, read: impl FnOnce(&LeaveDialog) -> T) -> T {
+    store.organization(|page| match page.dialog() {
+        Some(OrganizationDialog::Leave(window)) => read(window),
+        _ => T::default(),
+    })
+}
+
+/// Says what leaving does, and the projects that pass to the owner.
+#[component]
+fn LeaveWindow() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let projects =
+        Memo::new(move |_| leave_dialog(store, |window| Some(window.projects().clone())));
+    let notice = Memo::new(move |_| leave_dialog(store, LeaveDialog::notice));
+    let waiting = move || !leave_dialog(store, LeaveDialog::is_ready);
+    let passing = move || {
+        projects.get().map(|projects| match projects {
+            Loadable::Loading => {
+                view! { <p class="lead">{move || t().leave_organization.checking}</p> }.into_any()
+            }
+            Loadable::Failed => {
+                view! { <p class="lead">{move || t().leave_organization.projects_unknown}</p> }
+                    .into_any()
+            }
+            Loadable::Loaded(projects) if projects.is_empty() => ().into_any(),
+            Loadable::Loaded(projects) => view! {
+                <div>
+                    <p class="lead">{move || t().leave_organization.projects}</p>
+                    <ul class="consequences passing">
+                        {projects.into_iter().map(|project| view! {
+                            <li><b>{project.name}</b>" · "{project.key}</li>
+                        }).collect_view()}
+                    </ul>
+                </div>
+            }
+            .into_any(),
+        })
+    };
+    view! {
+        <Modal title_id="org-title" help_id="org-help">
+            <form class="confirm" novalidate on:submit=confirm>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="org-title">{move || {
+                            let (before, after) = t().leave_organization.window_title;
+                            format!("{before}{}{after}", store.organization_name())
+                        }}</h2>
+                        <p id="org-help">{move || t().leave_organization.window_help}</p>
+                    </div>
+                    <CloseButton/>
+                </div>
+                <div class="dlg-body">
+                    <ul class="consequences">
+                        {move || t().leave_organization.consequences.map(|line| view! { <li>{line}</li> }).collect_view()}
+                        <li>{move || if leave_dialog(store, LeaveDialog::is_the_only_one) {
+                            t().leave_organization.only_one
+                        } else {
+                            t().leave_organization.others
+                        }}</li>
+                    </ul>
+                    <div role="status">{passing}</div>
+                    {move || notice.get().map(|notice| match notice {
+                        LeaveNotice::ChangedMeanwhile => {
+                            view! { <NoticeBox notice=move || t().leave_organization.changed dot="dot signal"/> }.into_any()
+                        }
+                        LeaveNotice::Failed(failure) => view! { <FailureNotice failure=failure/> }.into_any(),
+                    })}
+                </div>
+                <ConfirmFoot label=move || t().leave_organization.title sending=waiting/>
             </form>
         </Modal>
     }

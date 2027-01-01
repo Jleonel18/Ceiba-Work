@@ -735,15 +735,16 @@ fn every_email(world: &mut UiWorld) {
 fn filter_counts(world: &mut UiWorld, active: usize, expelled: usize) {
     let page = organization(world);
     assert!(page.manages());
-    assert_eq!(page.counts(), (active, expelled));
+    let counts = [MemberFilter::Active, MemberFilter::Expelled].map(|one| page.count(one));
+    assert_eq!(counts, [active, expelled]);
 }
 
-#[when(regex = r"^elige el filtro de estado «(Activos|Expulsados)»$")]
+#[when(regex = r"^elige el filtro de estado «(Activos|Expulsados|Salieron)»$")]
 async fn choose_member_filter(world: &mut UiWorld, which: String) {
-    let filter = if which == "Activos" {
-        MemberFilter::Active
-    } else {
-        MemberFilter::Expelled
+    let filter = match which.as_str() {
+        "Activos" => MemberFilter::Active,
+        "Expulsados" => MemberFilter::Expelled,
+        _ => MemberFilter::Left,
     };
     world.send(Msg::MemberFilterChosen(filter)).await;
 }

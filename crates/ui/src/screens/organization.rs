@@ -9,12 +9,14 @@ use crate::screens::administration::{NamedProject, ProjectsSection};
 use crate::screens::create::NameError;
 
 /// Which people the table shows. Only those who may readmit see the
-/// expelled ones; the API leaves them out for everyone else.
+/// expelled ones and who left; the API leaves them out for everyone else.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MemberFilter {
     #[default]
     Active,
     Expelled,
+    /// They left on their own (E18-9).
+    Left,
 }
 
 /// What a «Copiar» button copies.
@@ -49,6 +51,11 @@ pub enum OrganizationNotice {
     },
     /// The organization has the name the person gave it (E18-8).
     Renamed,
+    /// The person cannot come back unless readmitted, but may still have
+    /// the team code: a new one is offered (E18-9).
+    Expelled(String),
+    /// `owner_must_transfer`: the person became the owner meanwhile.
+    OwnerMustTransfer,
     /// `changed_meanwhile`: the list was loaded again.
     ChangedMeanwhile,
     /// `not_allowed`: the role changed meanwhile; the page was loaded again.
@@ -141,12 +148,75 @@ impl RenameForm {
     }
 }
 
+/// Why the person is still in the organization, said inside its window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveNotice {
+    /// Their membership changed meanwhile, and they are still in it.
+    ChangedMeanwhile,
+    /// Anything else, explained by its kind (E19-3).
+    Failed(Failure),
+}
+
+/// The window to leave the organization (E18-9, D109).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaveDialog {
+    /// The projects that pass to the owner: those where the person is the
+    /// only admin who can act.
+    pub(crate) projects: Loadable<Vec<NamedProject>>,
+    pub(crate) loading: Ticket,
+    /// They work in no other: without an admin of theirs, a forgotten
+    /// password has nobody to ask.
+    pub(crate) is_the_only_one: bool,
+    pub(crate) pending: Option<Ticket>,
+    /// Who they are is being asked, to know whether they are out; if they
+    /// are not, this is why.
+    pub(crate) in_doubt: Option<LeaveNotice>,
+    pub(crate) notice: Option<LeaveNotice>,
+}
+
+impl LeaveDialog {
+    pub(crate) fn new(loading: Ticket, is_the_only_one: bool) -> Self {
+        Self {
+            projects: Loadable::Loading,
+            loading,
+            is_the_only_one,
+            pending: None,
+            in_doubt: None,
+            notice: None,
+        }
+    }
+
+    pub fn projects(&self) -> &Loadable<Vec<NamedProject>> {
+        &self.projects
+    }
+
+    pub fn is_the_only_one(&self) -> bool {
+        self.is_the_only_one
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Whether it can be confirmed: once the person could read which
+    /// projects pass to the owner, or that they could not be looked up.
+    pub fn is_ready(&self) -> bool {
+        !self.is_sending() && self.projects != Loadable::Loading
+    }
+
+    pub fn notice(&self) -> Option<LeaveNotice> {
+        self.notice
+    }
+}
+
 /// The dialog open on the page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrganizationDialog {
-    /// Confirm the expulsion of a person.
+    /// Confirm the expulsion of a person; of who left already, that they do
+    /// not come back (E18-9).
     Expel {
         username: String,
+        left: bool,
         pending: Option<Ticket>,
     },
     /// Two steps: explain, then show the code once (E1-6).
@@ -169,6 +239,8 @@ pub enum OrganizationDialog {
     },
     /// Write a new name (E18-8).
     Rename(RenameForm),
+    /// Confirm leaving the organization (E18-9).
+    Leave(LeaveDialog),
     /// Confirm a new team code (E1-8).
     RegenerateTeamCode { pending: Option<Ticket> },
 }
@@ -177,6 +249,7 @@ impl OrganizationDialog {
     pub fn is_sending(&self) -> bool {
         match self {
             Self::Rename(form) => form.is_sending(),
+            Self::Leave(leave) => leave.is_sending(),
             Self::Expel { pending, .. }
             | Self::ResetCode { pending, .. }
             | Self::ChangeRole { pending, .. }
@@ -235,14 +308,13 @@ impl OrganizationPage {
     /// The people of the chosen filter: the owner, the admins and the
     /// members, each by name. The API gives them in no particular order.
     pub fn visible(&self) -> Vec<&OrganizationMember> {
-        let expelled = self.filter == MemberFilter::Expelled;
         let mut visible: Vec<&OrganizationMember> = self
             .members
             .loaded()
             .map(|members| {
                 members
                     .iter()
-                    .filter(|member| member.expelled == expelled)
+                    .filter(|member| filter_of(member) == self.filter)
                     .collect()
             })
             .unwrap_or_default();
@@ -254,11 +326,11 @@ impl OrganizationPage {
         visible
     }
 
-    /// How many people each filter has.
-    pub fn counts(&self) -> (usize, usize) {
+    /// How many people a filter has.
+    pub fn count(&self, filter: MemberFilter) -> usize {
         let members = self.members.loaded().map(Vec::as_slice).unwrap_or_default();
-        let expelled = members.iter().filter(|member| member.expelled).count();
-        (members.len() - expelled, expelled)
+        let of_it = members.iter().filter(|member| filter_of(member) == filter);
+        of_it.count()
     }
 
     pub fn filter(&self) -> MemberFilter {
@@ -296,11 +368,11 @@ impl OrganizationPage {
 
     /// The role the person's row offers to give them (E18-4, D101): the
     /// other one for someone else, and «member» on the own row of an admin,
-    /// who may step down. None for the owner nor for someone expelled; nor
+    /// who may step down. None for the owner nor for who is not in it; nor
     /// is someone who deactivated their account appointed (E1-10).
     pub fn role_offer(&self, member: &OrganizationMember) -> Option<OrganizationRole> {
         let own = member.username == self.me;
-        if member.expelled || !(own && self.manages() || self.has_actions(member)) {
+        if !member.is_present() || !(own && self.manages() || self.has_actions(member)) {
             return None;
         }
         match member.role {
@@ -313,7 +385,7 @@ impl OrganizationPage {
     /// Whether the person's row offers a one-time code: not to someone who
     /// deactivated their account, since only they reactivate it (E1-10).
     pub fn offers_reset_code(&self, member: &OrganizationMember) -> bool {
-        self.has_actions(member) && member.active && !member.expelled
+        self.has_actions(member) && member.active && member.is_present()
     }
 
     pub fn team_code(&self) -> Option<&str> {
@@ -333,6 +405,13 @@ impl OrganizationPage {
         self.dialog.as_ref()
     }
 
+    /// Closes the dialog, unless its request is on its way.
+    pub(crate) fn close_idle_dialog(&mut self) {
+        if self.dialog.as_ref().is_some_and(|it| !it.is_sending()) {
+            self.dialog = None;
+        }
+    }
+
     pub fn notice(&self) -> Option<&OrganizationNotice> {
         self.notice.as_ref()
     }
@@ -342,6 +421,17 @@ impl OrganizationPage {
         self.readmitting
             .as_ref()
             .map(|(_, username)| username.as_str())
+    }
+}
+
+/// The filter that shows the person.
+fn filter_of(member: &OrganizationMember) -> MemberFilter {
+    if member.expelled {
+        MemberFilter::Expelled
+    } else if member.left {
+        MemberFilter::Left
+    } else {
+        MemberFilter::Active
     }
 }
 

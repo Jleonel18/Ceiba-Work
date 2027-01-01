@@ -30,6 +30,7 @@ mod sprints;
 mod timeline;
 mod versions;
 
+use ceiba_ui::app::DepartureKind;
 use ceiba_ui::gateway::{Failure, MyOrganization};
 use ceiba_ui::screens::organization::CopyTarget;
 use ceiba_ui::{Msg, Route, Screen};
@@ -310,16 +311,23 @@ pub fn TopBar() -> impl IntoView {
                 <NoticeBox notice=move || t().plugins.answers_not_saved dot="dot signal"/>
             </div>
         })}
-        {move || store.with(|app| app.expelled_from().map(str::to_owned)).map(|organization| view! {
-            <div class="signout-failed" role="status">
-                <div class="notice">
-                    <i class="dot signal"></i>
-                    <span>
-                        <b>{move || t().expelled.0} {organization.clone()} {move || t().expelled.1}</b>
-                        {move || t().expelled_detail}
-                    </span>
+        {move || store.with(|app| app.no_longer_in().cloned()).map(|departure| {
+            let expelled = departure.kind == DepartureKind::Expelled;
+            view! {
+                <div class="signout-failed" role="status">
+                    <div class="notice">
+                        <i class=if expelled { "dot signal" } else { "dot member" }></i>
+                        <span>
+                            <b>{move || t().departed(&departure)}</b>
+                            {move || if expelled {
+                                t().expelled_detail
+                            } else {
+                                t().leave_organization.left_detail
+                            }}
+                        </span>
+                    </div>
                 </div>
-            </div>
+            }
         })}
         {move || store.with(|app| app.just_founded().map(str::to_owned)).map(|organization| view! {
             <div class="signout-failed" role="status">
@@ -569,23 +577,33 @@ pub fn PlusIcon() -> impl IntoView {
     }
 }
 
-/// Signed in, but expelled from the only organization (D32).
+/// Signed in, but out of the only organization: expelled (D32) or gone on
+/// their own (E18-9).
 #[component]
 fn NotInOrganization() -> impl IntoView {
     let store = store();
     let t = move || store.texts();
-    let organization = move || {
+    let departure = Memo::new(move |_| {
         store.with(|app| match app.screen() {
-            Screen::NotInOrganization { organization } => organization.clone(),
-            _ => String::new(),
+            Screen::NotInOrganization { departure } => departure.clone(),
+            _ => None,
         })
+    });
+    let title = move || match departure.get() {
+        Some(departure) => t().departed(&departure),
+        None => t().leave_organization.none.to_owned(),
+    };
+    let detail = move || match departure.get().map(|departure| departure.kind) {
+        Some(DepartureKind::Expelled) => t().expelled_detail,
+        Some(DepartureKind::Left) => t().leave_organization.left_alone_detail,
+        None => t().leave_organization.none_detail,
     };
     view! {
         <main class="out">
             <Brand/>
             <section>
-                <h1>{move || t().expelled.0} {organization} {move || t().expelled.1}</h1>
-                <p>{move || t().expelled_detail}</p>
+                <h1>{title}</h1>
+                <p>{detail}</p>
                 <div>
                     <button class="btn go" type="button" on:click=move |_| store.send(Msg::JoinOrganizationPressed)>
                         {move || t().join_organization.title}
