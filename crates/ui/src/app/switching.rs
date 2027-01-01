@@ -172,11 +172,11 @@ impl App {
             let same_role = session.organization.role == now.role;
             self.current_name_known(&now.name);
             self.still_in_the_organization();
-            return if same_role {
-                Vec::new()
-            } else {
-                self.follow_own_role(now.role)
-            };
+            let mut commands = self.start_unread();
+            if !same_role {
+                commands.extend(self.follow_own_role(now.role));
+            }
+            return commands;
         }
         let departure = Departure {
             organization: session.organization.name.clone(),

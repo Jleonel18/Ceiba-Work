@@ -47,6 +47,7 @@ pub enum Call {
     ErasePluginData,
     DownloadPlugin,
     Notifications,
+    UnreadNotifications,
     MarkNotificationsRead,
     CompleteReset,
     LogIn,
@@ -323,6 +324,9 @@ pub struct FakeServer {
     pub downloaded: RefCell<Vec<String>>,
     /// The notifications of the person of this browser (E9-1), newest first.
     pub notifications: RefCell<Vec<Notification>>,
+    /// How many unread the server counts in each organization that uses the
+    /// plugin (E9-3), by its name.
+    pub unread_in: RefCell<BTreeMap<String, usize>>,
     /// What the person of this browser chose of the emails (E15-3).
     pub emails: Cell<Option<(bool, ceiba_ui::Language)>>,
     /// The server has a mail server.
@@ -1102,6 +1106,19 @@ impl Gateway for FakeServer {
             return Ok(Some(Vec::new()));
         }
         Ok(on.then(|| self.notifications.borrow().clone()))
+    }
+
+    async fn unread_notifications(&self) -> Result<Vec<(OrganizationId, usize)>, GatewayError> {
+        self.enter(Call::UnreadNotifications)?;
+        let username = self.signed_in()?;
+        let kept = self.unread_in.borrow();
+        let organizations = self.organizations.borrow();
+        let mine = kept
+            .iter()
+            .map(|(name, unread)| (organizations[name].clone(), *unread));
+        Ok(mine
+            .filter(|(id, _)| self.organization_of(&username, id).is_ok())
+            .collect())
     }
 
     async fn mark_notifications_read(

@@ -198,6 +198,17 @@ struct BellBody {
 }
 
 #[derive(Deserialize)]
+struct UnreadBody {
+    organizations: Vec<UnreadInBody>,
+}
+
+#[derive(Deserialize)]
+struct UnreadInBody {
+    id: String,
+    unread: usize,
+}
+
+#[derive(Deserialize)]
 struct NotificationBody {
     id: String,
     reason: String,
@@ -1424,6 +1435,17 @@ impl Gateway for HttpGateway {
             Ok(body
                 .on
                 .then(|| told.filter_map(NotificationBody::notification).collect()))
+        })
+        .await
+    }
+
+    async fn unread_notifications(&self) -> Result<Vec<(OrganizationId, usize)>, GatewayError> {
+        fetch("GET", "/account/notifications", None, |text| {
+            let body: UnreadBody = read(&text)?;
+            let counts = body.organizations.into_iter();
+            Ok(counts
+                .map(|one| (OrganizationId(one.id), one.unread))
+                .collect())
         })
         .await
     }

@@ -142,3 +142,38 @@ fn issue_open(world: &mut UiWorld, key: String) {
     let issue = page.board().issue(panel.issue()).expect("the issue");
     assert_eq!(issue.key, key);
 }
+
+#[given(regex = r#"^que la persona tiene (\d+) avisos? sin leer en "([^"]+)"$"#)]
+#[when(regex = r#"^la persona pasa a tener (\d+) avisos? sin leer en "([^"]+)"$"#)]
+fn unread_in(world: &mut UiWorld, unread: usize, organization: String) {
+    let mut kept = world.server.unread_in.borrow_mut();
+    kept.insert(organization, unread);
+}
+
+#[when("el servidor no puede decir los avisos de cada organización")]
+fn cannot_count(world: &mut UiWorld) {
+    let server = &world.server;
+    server.fail_next(Call::UnreadNotifications, GatewayError::Unreachable);
+}
+
+#[when("el servidor cierra la sesión al preguntar los avisos de cada organización")]
+fn session_ends(world: &mut UiWorld) {
+    let ended = crate::support::refusal("invalid_session".to_owned());
+    world.server.fail_next(Call::UnreadNotifications, ended);
+}
+
+#[then(regex = r#"^el menú muestra (\d+) avisos? sin leer en "([^"]+)"$"#)]
+fn menu_tells(world: &mut UiWorld, unread: usize, organization: String) {
+    let id = world.server.organizations.borrow()[&organization].clone();
+    assert_eq!(world.app().unread_in(&id), unread);
+}
+
+#[then(regex = "^el avatar( no)? lleva un punto$")]
+fn avatar_dot(world: &mut UiWorld, without: String) {
+    assert_eq!(world.app().has_unread_elsewhere(), without.is_empty());
+}
+
+#[then(regex = r"^los avisos de cada organización se pidieron (\d+) ve(?:z|ces)$")]
+fn asked_of_each(world: &mut UiWorld, times: usize) {
+    assert_eq!(world.server.count(Call::UnreadNotifications), times);
+}

@@ -144,6 +144,8 @@ pub struct BellTexts {
     pub title: &'static str,
     /// After how many are unread, for screen readers.
     pub unread: &'static str,
+    /// What the dot of the avatar says to screen readers (E9-3).
+    pub elsewhere: &'static str,
     pub all_read: &'static str,
     pub empty: &'static str,
     // After who did it.
@@ -1919,6 +1921,7 @@ static SPANISH: Texts = Texts {
     bell: BellTexts {
         title: "Avisos",
         unread: "sin leer",
+        elsewhere: "hay avisos sin leer en otra organización",
         all_read: "Marcar todos como leídos",
         empty: "Aquí verás cuando te asignen o te mencionen, y lo que pase en las tareas que sigues.",
         assigned: "te asignó una tarea",
@@ -3859,6 +3862,7 @@ static ENGLISH: Texts = Texts {
     bell: BellTexts {
         title: "Notifications",
         unread: "unread",
+        elsewhere: "there are unread notifications in another organization",
         all_read: "Mark all as read",
         empty: "You will see here when you are assigned or mentioned, and what happens in the issues you watch.",
         assigned: "assigned you an issue",

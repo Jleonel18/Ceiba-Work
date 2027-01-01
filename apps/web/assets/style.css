@@ -1988,6 +1988,38 @@ a.btn {
 }
 .menu.person .orgs .tag {
   flex: none;
+  margin-left: 0;
+}
+/* the unread ones of each organization, as the bell counts them (E9-3) */
+.menu.person .orgs .name {
+  margin-right: auto;
+}
+.menu.person .orgs .unread {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--signal);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+/* some are unread in another organization */
+.who .av {
+  position: relative;
+}
+.who .elsewhere {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--signal);
+  box-shadow: 0 0 0 2px var(--white);
 }
 @media (max-width: 900px) {
   .menu.person {
