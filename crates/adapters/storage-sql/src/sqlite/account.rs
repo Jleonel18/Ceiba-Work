@@ -204,8 +204,8 @@ impl AccountRepository for SqliteAccountRepository {
             .execute(&mut *transaction)
             .await
             .map_err(storage_error)?;
-        let stored: Vec<(String, String, bool)> = sqlx::query_as(
-            "SELECT organization_id, role, expelled_at IS NOT NULL
+        let stored: Vec<(String, String, bool, bool)> = sqlx::query_as(
+            "SELECT organization_id, role, expelled_at IS NOT NULL, left_at IS NOT NULL
              FROM organization_member WHERE account_id = ?1",
         )
         .bind(account.id().as_id().to_string())

@@ -15,8 +15,9 @@ use super::account::{insert_account, insert_events, username_is_taken};
 use super::{timestamp_from_sql, timestamp_to_sql};
 use crate::error::storage_error;
 use crate::organization_row::{
-    check_belongs, check_handover, check_offer_is_between, member_from_columns,
-    organization_from_columns, role_to_text, transfer_from_columns,
+    absence_from_columns, absence_to_columns, check_belongs, check_handover,
+    check_offer_is_between, member_from_columns, organization_from_columns, role_to_text,
+    transfer_from_columns,
 };
 
 /// Organizations in the `organization` table of a PostgreSQL database, their
@@ -97,6 +98,30 @@ async fn insert_member_if_new(
     Ok(result.rows_affected() == 1)
 }
 
+/// Whether someone who left is back: their membership is replaced only if it
+/// is still the one they left, one revision behind.
+async fn take_member_back(
+    transaction: &mut Transaction<'_, Postgres>,
+    member: &OrganizationMember,
+) -> Result<bool, StorageError> {
+    let result = sqlx::query(
+        "UPDATE organization_member
+         SET role = $3, revision = $4, admission_revision = $5, updated_at = $6, left_at = NULL
+         WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $4 - 1
+           AND left_at IS NOT NULL",
+    )
+    .bind(member.organization_id().as_id().to_string())
+    .bind(member.account_id().as_id().to_string())
+    .bind(role_to_text(member.role()))
+    .bind(i64::from(member.revision()))
+    .bind(i64::from(member.admission_revision()))
+    .bind(timestamp_to_sql(member.updated_at()))
+    .execute(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(result.rows_affected() == 1)
+}
+
 /// Whether the organization still has the team code the account was
 /// admitted with. The row is locked for share until the transaction ends:
 /// a regeneration waits for the member to be saved, and a registration
@@ -151,6 +176,7 @@ async fn is_active_member_at(
            AND organization_member.account_id = $2::uuid
            AND organization_member.revision = $3
            AND organization_member.expelled_at IS NULL
+           AND organization_member.left_at IS NULL
            AND account.active
          FOR SHARE",
     )
@@ -409,7 +435,14 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         check_belongs(account, member, None)?;
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
-        // The account first, for share, and the organization after: the lock
+        // The member row they left first, if they are coming back (E18-9).
+        lock_members(
+            &mut transaction,
+            member.organization_id(),
+            &[member.account_id()],
+        )
+        .await?;
+        // The account then, for share, and the organization after: the lock
         // order of `actor_unchanged`. A change of password or a deactivation
         // waits for this transaction, or this one waits for it and finds the
         // account changed.
@@ -436,7 +469,12 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         }
         // Two requests of the same person at once: the second one waits for
         // the first here and adds nothing.
-        if !insert_member_if_new(&mut transaction, member).await? {
+        let admitted = if member.revision() == OrganizationMember::FIRST_REVISION {
+            insert_member_if_new(&mut transaction, member).await?
+        } else {
+            take_member_back(&mut transaction, member).await?
+        };
+        if !admitted {
             return Ok(JoinOutcome::AlreadyMember);
         }
         insert_events(&mut transaction, events).await?;
@@ -531,7 +569,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     ) -> Result<Option<OrganizationMember>, StorageError> {
         let row = sqlx::query(
             "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
-                    role, expelled_at, revision, admission_revision, created_at, updated_at
+                    role, expelled_at, left_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = $1::uuid AND account_id = $2::uuid",
         )
@@ -549,7 +587,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
             "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
-                    role, expelled_at, revision, admission_revision, created_at, updated_at
+                    role, expelled_at, left_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = $1::uuid",
         )
@@ -566,7 +604,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
             "SELECT organization_id::text AS organization_id, account_id::text AS account_id,
-                    role, expelled_at, revision, admission_revision, created_at, updated_at
+                    role, expelled_at, left_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE account_id = $1::uuid",
         )
@@ -608,6 +646,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
             }
         }
 
+        let (expelled_at, left_at) = absence_to_columns(member.absence());
         // One statement, so check and save are atomic: only the stored
         // member one revision behind is updated. Of two updates of one
         // member, the second waits for the first to commit and then finds
@@ -615,7 +654,8 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         // an error.
         let result = sqlx::query(
             "UPDATE organization_member
-             SET role = $3, revision = $4, updated_at = $5, expelled_at = $6, admission_revision = $7
+             SET role = $3, revision = $4, updated_at = $5, expelled_at = $6, admission_revision = $7,
+                 left_at = $8
              WHERE organization_id = $1::uuid AND account_id = $2::uuid AND revision = $4 - 1
                AND (role <> 'owner' OR $3 = 'owner')",
         )
@@ -624,8 +664,9 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         .bind(role_to_text(member.role()))
         .bind(i64::from(member.revision()))
         .bind(timestamp_to_sql(member.updated_at()))
-        .bind(member.expelled_at().map(timestamp_to_sql))
+        .bind(expelled_at.map(timestamp_to_sql))
         .bind(i64::from(member.admission_revision()))
+        .bind(left_at.map(timestamp_to_sql))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
@@ -811,6 +852,8 @@ fn member_from_row(row: &PgRow) -> Result<OrganizationMember, StorageError> {
     let account_id: String = row.try_get("account_id").map_err(storage_error)?;
     let role: String = row.try_get("role").map_err(storage_error)?;
     let expelled_at: Option<OffsetDateTime> = row.try_get("expelled_at").map_err(storage_error)?;
+    let left_at: Option<OffsetDateTime> = row.try_get("left_at").map_err(storage_error)?;
+    let instant = |at: Option<OffsetDateTime>| at.map(timestamp_from_sql).transpose();
     let revision: i64 = row.try_get("revision").map_err(storage_error)?;
     let admission_revision: i64 = row.try_get("admission_revision").map_err(storage_error)?;
     let created_at: OffsetDateTime = row.try_get("created_at").map_err(storage_error)?;
@@ -819,7 +862,7 @@ fn member_from_row(row: &PgRow) -> Result<OrganizationMember, StorageError> {
         &organization_id,
         &account_id,
         &role,
-        expelled_at.map(timestamp_from_sql).transpose()?,
+        absence_from_columns(instant(expelled_at)?, instant(left_at)?)?,
         revision,
         admission_revision,
         timestamp_from_sql(created_at)?,

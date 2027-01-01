@@ -93,6 +93,9 @@ pub enum OrganizationAction {
     RegenerateTeamCode,
     /// Change the name of the organization (E18-8).
     Rename,
+    /// Leave the organization on one's own (E18-9). That the Owner transfers
+    /// the ownership first is [`OrganizationMember::leave`]'s to check.
+    Leave,
     /// Create a project in the organization and become its admin (E2-1).
     /// The projects module asks through `CheckOrganizationPermission` (D24).
     CreateProjects,
@@ -120,7 +123,7 @@ impl OrganizationRole {
     pub fn allows(self, action: OrganizationAction) -> bool {
         use OrganizationAction::{
             AdministerProjects, AnswerOwnershipTransfer, ConfigureAi, CreateProjects, ExpelMembers,
-            IssuePasswordReset, ManageAdmins, ManagePlugins, RegenerateTeamCode, Rename,
+            IssuePasswordReset, Leave, ManageAdmins, ManagePlugins, RegenerateTeamCode, Rename,
             UseProjects, ViewMemberEmails, ViewMembers, ViewTeamCode,
         };
         match self {
@@ -132,6 +135,7 @@ impl OrganizationRole {
                     | ViewTeamCode
                     | RegenerateTeamCode
                     | Rename
+                    | Leave
                     | IssuePasswordReset
                     | ExpelMembers
                     | ManageAdmins
@@ -144,7 +148,7 @@ impl OrganizationRole {
             ),
             Self::Member => matches!(
                 action,
-                ViewMembers | AnswerOwnershipTransfer | CreateProjects | UseProjects
+                ViewMembers | AnswerOwnershipTransfer | CreateProjects | UseProjects | Leave
             ),
         }
     }
@@ -180,6 +184,47 @@ impl OrganizationRole {
             Self::Admin | Self::Member => true,
         }
     }
+
+    /// Whether someone with this role may leave on their own (E18-9). An
+    /// organization always keeps its Owner, who transfers the ownership
+    /// first (E18-5).
+    pub fn may_leave(self) -> bool {
+        match self {
+            Self::Owner => false,
+            Self::Admin | Self::Member => true,
+        }
+    }
+}
+
+/// Why someone who belonged to an organization is not in it now. Their
+/// membership is kept, with its history, but they may do nothing there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Absence {
+    /// The Owner or an Admin expelled them (E1-7): they come back only if one
+    /// of them readmits them.
+    Expelled { since: Timestamp },
+    /// They left on their own (E18-9): they come back with the team code
+    /// whenever they want.
+    Left { since: Timestamp },
+}
+
+/// Why a member did not leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveViolation {
+    /// An organization is never without its Owner, who transfers the
+    /// ownership first (E18-5).
+    IsOwner,
+    /// Expelled, or left already.
+    NotThere,
+}
+
+/// Why someone did not come back with the team code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReturnViolation {
+    WrongTeamCode,
+    /// The code does not undo an expulsion (E1-7).
+    Expelled,
+    AlreadyThere,
 }
 
 /// Why a member was not expelled.
@@ -201,6 +246,8 @@ pub enum ChangeRoleViolation {
     OwnerByTransfer,
     /// An expelled member is readmitted first.
     Expelled,
+    /// Who left has no role to change until they come back (E18-9).
+    Left,
     SameRole,
 }
 
@@ -291,6 +338,33 @@ impl Organization {
         };
         let member = OrganizationMember::new(self.id, account_id, OrganizationRole::Member, now);
         Ok((member, event))
+    }
+
+    /// Someone who left comes back with the team code (E18-9), always as a
+    /// Member, whatever they were before; the event is the same as when
+    /// joining for the first time. Their membership begins a new period:
+    /// nothing granted to them before counts (D25).
+    pub fn take_back_with_code(
+        &self,
+        given: &TeamCode,
+        member: &mut OrganizationMember,
+        event_id: Id,
+        now: Timestamp,
+    ) -> Result<IdentityEvent, ReturnViolation> {
+        if !self.team_code.matches(given) || member.organization_id != self.id {
+            return Err(ReturnViolation::WrongTeamCode);
+        }
+        match member.absence {
+            None => return Err(ReturnViolation::AlreadyThere),
+            Some(Absence::Expelled { .. }) => return Err(ReturnViolation::Expelled),
+            Some(Absence::Left { .. }) => member.begin_new_period(now),
+        }
+        Ok(IdentityEvent::MemberJoinedOrganization {
+            event_id,
+            organization_id: self.id,
+            account_id: member.account_id,
+            occurred_at: now,
+        })
     }
 
     /// Replaces the team code with a new one (E1-8): from then on only the
@@ -402,14 +476,14 @@ impl Organization {
 /// or as a Member when someone joins with the team code. Admin and Owner are
 /// reached later, by a change of role or a transfer.
 ///
-/// An expelled member is kept, with its history, but may do nothing in the
-/// organization until it is readmitted (E1-7).
+/// Who is expelled (E1-7) or leaves (E18-9) is kept, with its history, but
+/// may do nothing in the organization until they come back: see [`Absence`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrganizationMember {
     organization_id: OrganizationId,
     account_id: AccountId,
     role: OrganizationRole,
-    expelled_at: Option<Timestamp>,
+    absence: Option<Absence>,
     revision: u32,
     admission_revision: u32,
     created_at: Timestamp,
@@ -431,7 +505,7 @@ impl OrganizationMember {
             organization_id,
             account_id,
             role,
-            expelled_at: None,
+            absence: None,
             revision: Self::FIRST_REVISION,
             admission_revision: Self::FIRST_REVISION,
             created_at: now,
@@ -445,7 +519,7 @@ impl OrganizationMember {
         organization_id: OrganizationId,
         account_id: AccountId,
         role: OrganizationRole,
-        expelled_at: Option<Timestamp>,
+        absence: Option<Absence>,
         revision: u32,
         admission_revision: u32,
         created_at: Timestamp,
@@ -455,7 +529,7 @@ impl OrganizationMember {
             organization_id,
             account_id,
             role,
-            expelled_at,
+            absence,
             revision,
             admission_revision,
             created_at,
@@ -475,19 +549,50 @@ impl OrganizationMember {
         self.role
     }
 
-    /// When the member was expelled, if they are expelled now.
-    pub fn expelled_at(&self) -> Option<Timestamp> {
-        self.expelled_at
+    /// Why the member is not in the organization now; `None` if it is.
+    pub fn absence(&self) -> Option<Absence> {
+        self.absence
+    }
+
+    /// Whether the member is in the organization now: neither expelled nor
+    /// gone. Only then may it do anything there.
+    pub fn is_present(&self) -> bool {
+        self.absence.is_none()
     }
 
     pub fn is_expelled(&self) -> bool {
-        self.expelled_at.is_some()
+        matches!(self.absence, Some(Absence::Expelled { .. }))
+    }
+
+    pub fn has_left(&self) -> bool {
+        matches!(self.absence, Some(Absence::Left { .. }))
+    }
+
+    /// The member leaves on its own (E18-9): it is kept, with its history,
+    /// and may come back with the team code. The Owner transfers the
+    /// ownership first (E18-5).
+    pub fn leave(&mut self, event_id: Id, now: Timestamp) -> Result<IdentityEvent, LeaveViolation> {
+        if !self.is_present() {
+            return Err(LeaveViolation::NotThere);
+        }
+        if !self.role.may_leave() {
+            return Err(LeaveViolation::IsOwner);
+        }
+        self.absence = Some(Absence::Left { since: now });
+        self.changed(now);
+        Ok(IdentityEvent::MemberLeft {
+            event_id,
+            organization_id: self.organization_id,
+            account_id: self.account_id,
+            occurred_at: now,
+        })
     }
 
     /// Expels the member (E1-7): it is kept, with its history, but may do
-    /// nothing in the organization until it is readmitted. `expelled_by` is
-    /// the Owner or the Admin who expels; whether they may is the use case's
-    /// to check.
+    /// nothing in the organization until it is readmitted. Who left is
+    /// expelled too, so that the team code no longer lets them back (E18-9).
+    /// `expelled_by` is the Owner or the Admin who expels; whether they may
+    /// is the use case's to check.
     pub fn expel(
         &mut self,
         event_id: Id,
@@ -503,7 +608,7 @@ impl OrganizationMember {
         if self.is_expelled() {
             return Err(ExpelViolation::AlreadyExpelled);
         }
-        self.expelled_at = Some(now);
+        self.absence = Some(Absence::Expelled { since: now });
         self.changed(now);
         Ok(IdentityEvent::MemberExpelled {
             event_id,
@@ -532,12 +637,7 @@ impl OrganizationMember {
         if !self.is_expelled() {
             return Err(ReadmitViolation::NotExpelled);
         }
-        self.expelled_at = None;
-        self.role = OrganizationRole::Member;
-        self.changed(now);
-        // A new period in the organization: whatever was granted before it,
-        // in this module or another, no longer counts (D25).
-        self.admission_revision = self.revision;
+        self.begin_new_period(now);
         Ok(IdentityEvent::MemberReadmitted {
             event_id,
             organization_id: self.organization_id,
@@ -545,6 +645,16 @@ impl OrganizationMember {
             readmitted_by,
             occurred_at: now,
         })
+    }
+
+    /// Back in the organization, as a Member. It is a new period: whatever
+    /// was granted before it, in this module or another, no longer counts
+    /// (D25).
+    fn begin_new_period(&mut self, now: Timestamp) {
+        self.absence = None;
+        self.role = OrganizationRole::Member;
+        self.changed(now);
+        self.admission_revision = self.revision;
     }
 
     /// Appoints the member an Admin or removes it as one (E18-4).
@@ -564,8 +674,10 @@ impl OrganizationMember {
         if role == OrganizationRole::Owner {
             return Err(ChangeRoleViolation::OwnerByTransfer);
         }
-        if self.is_expelled() {
-            return Err(ChangeRoleViolation::Expelled);
+        match self.absence {
+            Some(Absence::Expelled { .. }) => return Err(ChangeRoleViolation::Expelled),
+            Some(Absence::Left { .. }) => return Err(ChangeRoleViolation::Left),
+            None => {}
         }
         if role == self.role {
             return Err(ChangeRoleViolation::SameRole);
@@ -618,9 +730,10 @@ impl OrganizationMember {
     }
 
     /// The revision at which the current period of the member in the
-    /// organization began: when it joined, or when it was last readmitted.
+    /// organization began: when it joined, when it was last readmitted or
+    /// when it last came back after leaving.
     /// Other modules keep it with what they grant the member (access to a
-    /// project, D25), so that anything granted before a readmission no
+    /// project, D25), so that anything granted before it came back no
     /// longer counts; changing its role does not change it.
     pub fn admission_revision(&self) -> u32 {
         self.admission_revision
@@ -836,7 +949,7 @@ mod tests {
             organization_id,
             account_id,
             OrganizationRole::Admin,
-            Some(changed),
+            Some(Absence::Expelled { since: changed }),
             3,
             2,
             joined,
@@ -845,7 +958,7 @@ mod tests {
         assert_eq!(member.organization_id(), organization_id);
         assert_eq!(member.account_id(), account_id);
         assert_eq!(member.role(), OrganizationRole::Admin);
-        assert_eq!(member.expelled_at(), Some(changed));
+        assert_eq!(member.absence(), Some(Absence::Expelled { since: changed }));
         assert_eq!(member.revision(), 3);
         assert_eq!(member.admission_revision(), 2);
         assert_eq!(member.created_at(), joined);
@@ -998,7 +1111,7 @@ mod tests {
         let event = member.expel(event_id, owner.account_id(), now).unwrap();
 
         assert!(member.is_expelled());
-        assert_eq!(member.expelled_at(), Some(now));
+        assert_eq!(member.absence(), Some(Absence::Expelled { since: now }));
         assert_eq!(member.role(), OrganizationRole::Member);
         assert_eq!(member.revision(), OrganizationMember::FIRST_REVISION + 1);
         assert_eq!(member.updated_at(), now);
@@ -1057,7 +1170,9 @@ mod tests {
             organization.id(),
             AccountId::new(new_id()),
             OrganizationRole::Admin,
-            Some(at("2026-11-13T10:00:00Z")),
+            Some(Absence::Expelled {
+                since: at("2026-11-13T10:00:00Z"),
+            }),
             4,
             1,
             joined_at,
@@ -1215,5 +1330,102 @@ mod tests {
         let refused = member.readmit(new_id(), owner.account_id(), at("2026-11-13T10:00:00Z"));
         assert_eq!(refused, Err(ReadmitViolation::NotExpelled));
         assert_eq!(member, before);
+    }
+
+    #[test]
+    fn leaving_keeps_the_member_and_announces_it() {
+        let (organization, _, _) = founded();
+        let mut member = joined(&organization, at("2026-11-12T10:00:00Z"));
+        let now = at("2026-11-13T10:00:00Z");
+        let event_id = new_id();
+
+        let event = member.leave(event_id, now).unwrap();
+
+        assert!(member.has_left() && !member.is_expelled() && !member.is_present());
+        assert_eq!(member.absence(), Some(Absence::Left { since: now }));
+        assert_eq!(member.revision(), 2);
+        assert_eq!(member.admission_revision(), 1);
+        assert_eq!(member.updated_at(), now);
+        assert_eq!(
+            event,
+            IdentityEvent::MemberLeft {
+                event_id,
+                organization_id: organization.id(),
+                account_id: member.account_id(),
+                occurred_at: now,
+            }
+        );
+    }
+
+    #[test]
+    fn neither_the_owner_nor_who_is_not_there_leaves() {
+        let (organization, mut owner, _) = founded();
+        let now = at("2026-11-13T10:00:00Z");
+        let before = owner.clone();
+        assert_eq!(owner.leave(new_id(), now), Err(LeaveViolation::IsOwner));
+        assert_eq!(owner, before);
+
+        let mut gone = joined(&organization, now);
+        let mut expelled = joined(&organization, now);
+        gone.leave(new_id(), now).unwrap();
+        expelled.expel(new_id(), owner.account_id(), now).unwrap();
+        for member in [&mut gone, &mut expelled] {
+            let before = member.clone();
+            assert_eq!(member.leave(new_id(), now), Err(LeaveViolation::NotThere));
+            assert_eq!(*member, before);
+        }
+    }
+
+    #[test]
+    fn who_left_comes_back_with_the_code_as_a_member_in_a_new_period() {
+        let (organization, owner, _) = founded();
+        let joined_at = at("2026-11-12T10:00:00Z");
+        let now = at("2026-11-14T10:00:00Z");
+        let mut member = joined(&organization, joined_at);
+        member
+            .change_role(new_id(), OrganizationRole::Admin, owner.account_id(), now)
+            .unwrap();
+        member.leave(new_id(), now).unwrap();
+        let before = member.clone();
+
+        let wrong = TeamCode::parse("AAAA-BBBB-CCCC").unwrap();
+        let refused = organization.take_back_with_code(&wrong, &mut member, new_id(), now);
+        assert_eq!(refused, Err(ReturnViolation::WrongTeamCode));
+        assert_eq!(member, before);
+
+        let event_id = new_id();
+        let event = organization
+            .take_back_with_code(&code(), &mut member, event_id, now)
+            .unwrap();
+        assert!(member.is_present());
+        assert_eq!(member.role(), OrganizationRole::Member);
+        assert_eq!(member.revision(), 4);
+        assert_eq!(member.admission_revision(), 4);
+        assert_eq!(member.created_at(), joined_at);
+        assert_eq!(event.name(), "MemberJoinedOrganization");
+        assert_eq!(event.id(), event_id);
+
+        let refused = organization.take_back_with_code(&code(), &mut member, new_id(), now);
+        assert_eq!(refused, Err(ReturnViolation::AlreadyThere));
+        member.expel(new_id(), owner.account_id(), now).unwrap();
+        let refused = organization.take_back_with_code(&code(), &mut member, new_id(), now);
+        assert_eq!(refused, Err(ReturnViolation::Expelled));
+    }
+
+    #[test]
+    fn who_left_may_be_expelled_so_that_the_code_does_not_let_them_back() {
+        let (organization, owner, _) = founded();
+        let now = at("2026-11-13T10:00:00Z");
+        let mut member = joined(&organization, now);
+        member.leave(new_id(), now).unwrap();
+        let refused = member.readmit(new_id(), owner.account_id(), now);
+        assert_eq!(refused, Err(ReadmitViolation::NotExpelled));
+        let role = OrganizationRole::Admin;
+        let refused = member.change_role(new_id(), role, owner.account_id(), now);
+        assert_eq!(refused, Err(ChangeRoleViolation::Left));
+
+        member.expel(new_id(), owner.account_id(), now).unwrap();
+
+        assert!(member.is_expelled() && !member.has_left());
     }
 }

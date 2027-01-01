@@ -260,6 +260,7 @@ where
             OfferViolation::NotTheOwner => OfferOwnershipError::NotAllowed,
             OfferViolation::AlreadyOwner => OfferOwnershipError::AlreadyOwner,
             OfferViolation::Expelled => OfferOwnershipError::MemberExpelled,
+            OfferViolation::Left => OfferOwnershipError::AccountNotFound,
             OfferViolation::AnotherOrganization => OfferOwnershipError::AccountNotFound,
         })?;
         if !account.is_active() {

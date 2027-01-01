@@ -29,6 +29,8 @@ pub enum OfferViolation {
     AlreadyOwner,
     /// An expelled member is readmitted first.
     Expelled,
+    /// Who left comes back first (E18-9).
+    Left,
     /// The two memberships are of different organizations.
     AnotherOrganization,
 }
@@ -87,6 +89,9 @@ impl OwnershipTransfer {
         if recipient.is_expelled() {
             return Err(OfferViolation::Expelled);
         }
+        if recipient.has_left() {
+            return Err(OfferViolation::Left);
+        }
         let transfer = Self {
             id,
             organization_id: owner.organization_id(),
@@ -144,7 +149,7 @@ impl OwnershipTransfer {
         now < self.expires_at
             && recipient.organization_id() == self.organization_id
             && recipient.account_id() == self.recipient
-            && !recipient.is_expelled()
+            && recipient.is_present()
             && recipient.admission_revision() == self.recipient_admission
             && recipient_credentials == self.recipient_credentials
     }

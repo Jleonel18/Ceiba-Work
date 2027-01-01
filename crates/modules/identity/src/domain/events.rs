@@ -67,7 +67,8 @@ pub enum IdentityEvent {
         account_id: AccountId,
         occurred_at: Timestamp,
     },
-    /// An account joined an organization with its team code, as a Member.
+    /// An account joined an organization with its team code, as a Member:
+    /// for the first time, or again after leaving it (E18-9).
     MemberJoinedOrganization {
         event_id: Id,
         organization_id: OrganizationId,
@@ -81,6 +82,14 @@ pub enum IdentityEvent {
         organization_id: OrganizationId,
         account_id: AccountId,
         expelled_by: AccountId,
+        occurred_at: Timestamp,
+    },
+    /// A member left the organization on its own (E18-9). The membership and
+    /// its history are kept.
+    MemberLeft {
+        event_id: Id,
+        organization_id: OrganizationId,
+        account_id: AccountId,
         occurred_at: Timestamp,
     },
     /// The Owner or an Admin readmitted an expelled member, as a Member
@@ -246,6 +255,7 @@ impl IdentityEvent {
             Self::OrganizationRenamed { .. } => "OrganizationRenamed",
             Self::MemberJoinedOrganization { .. } => "MemberJoinedOrganization",
             Self::MemberExpelled { .. } => "MemberExpelled",
+            Self::MemberLeft { .. } => "MemberLeft",
             Self::MemberReadmitted { .. } => "MemberReadmitted",
             Self::OrganizationRoleChanged { .. } => "OrganizationRoleChanged",
             Self::OwnershipTransferOffered { .. } => "OwnershipTransferOffered",
@@ -276,6 +286,7 @@ impl IdentityEvent {
             | Self::OrganizationRenamed { event_id, .. }
             | Self::MemberJoinedOrganization { event_id, .. }
             | Self::MemberExpelled { event_id, .. }
+            | Self::MemberLeft { event_id, .. }
             | Self::MemberReadmitted { event_id, .. }
             | Self::OrganizationRoleChanged { event_id, .. }
             | Self::OwnershipTransferOffered { event_id, .. }
@@ -306,6 +317,7 @@ impl IdentityEvent {
             | Self::OrganizationRenamed { account_id, .. }
             | Self::MemberJoinedOrganization { account_id, .. }
             | Self::MemberExpelled { account_id, .. }
+            | Self::MemberLeft { account_id, .. }
             | Self::MemberReadmitted { account_id, .. }
             | Self::OrganizationRoleChanged { account_id, .. }
             | Self::OwnershipTransferOffered { account_id, .. }
@@ -335,6 +347,7 @@ impl IdentityEvent {
             | Self::OrganizationRenamed { occurred_at, .. }
             | Self::MemberJoinedOrganization { occurred_at, .. }
             | Self::MemberExpelled { occurred_at, .. }
+            | Self::MemberLeft { occurred_at, .. }
             | Self::MemberReadmitted { occurred_at, .. }
             | Self::OrganizationRoleChanged { occurred_at, .. }
             | Self::OwnershipTransferOffered { occurred_at, .. }
@@ -370,6 +383,9 @@ impl IdentityEvent {
                 organization_id, ..
             }
             | Self::MemberExpelled {
+                organization_id, ..
+            }
+            | Self::MemberLeft {
                 organization_id, ..
             }
             | Self::MemberReadmitted {

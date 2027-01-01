@@ -125,7 +125,7 @@ async fn deactivated_while_joining(world: &mut IdentityWorld, username: String, 
     world.joining = Some(join_meanwhile(world, &username, &code, Meanwhile::Deactivated).await);
 }
 
-async fn join_meanwhile(
+pub(crate) async fn join_meanwhile(
     world: &IdentityWorld,
     username: &str,
     code: &str,

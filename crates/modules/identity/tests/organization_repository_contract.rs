@@ -574,6 +574,36 @@ fn a_password_is_not_reset_after_joining_another_organization() {
 }
 
 #[test]
+fn who_left_comes_back_over_their_membership() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::who_left_comes_back_over_their_membership(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn of_coming_back_and_another_change_exactly_one_is_saved() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::of_coming_back_and_another_change_exactly_one_is_saved(
+            &accounts.organizations(),
+            &accounts,
+        ),
+    );
+}
+
+#[test]
+fn a_password_is_not_reset_after_leaving() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_password_is_not_reset_after_leaving(
+        &accounts.organizations(),
+        &accounts,
+        join_another(&accounts),
+    ));
+}
+
+#[test]
 fn joining_while_the_account_changes_saves_exactly_one() {
     let accounts = InMemoryAccountRepository::default();
     block_on(

@@ -3,7 +3,7 @@ use ceiba_kernel::{Clock, IdGenerator};
 use super::ports::{
     AccountRepository, EventPublisher, JoinOutcome, OrganizationRepository, StorageError,
 };
-use crate::domain::{AccountId, OrganizationId, TeamCode};
+use crate::domain::{AccountId, OrganizationId, OrganizationMember, ReturnViolation, TeamCode};
 
 /// The organization a person has just joined.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,8 +36,19 @@ impl From<StorageError> for JoinOrganizationError {
     }
 }
 
+impl From<ReturnViolation> for JoinOrganizationError {
+    fn from(violation: ReturnViolation) -> Self {
+        match violation {
+            ReturnViolation::WrongTeamCode => Self::InvalidTeamCode,
+            ReturnViolation::Expelled => Self::Expelled,
+            ReturnViolation::AlreadyThere => Self::AlreadyMember,
+        }
+    }
+}
+
 /// Use case: a person with an account joins one more organization with its
-/// team code, always as a Member, and keeps the ones they have (E18-2).
+/// team code, always as a Member, and keeps the ones they have (E18-2). Who
+/// left one comes back to it the same way (E18-9).
 ///
 /// It checks no role: there is none yet in that organization, and what the
 /// person is in the others does not count. The team code is what admits
@@ -91,13 +102,21 @@ where
             .find_by_team_code(&team_code)
             .await?
             .ok_or(JoinOrganizationError::InvalidTeamCode)?;
-        if let Some(refusal) = self.already_there(organization.id(), actor).await? {
-            return Err(refusal);
-        }
-
-        let (member, joined) = organization
-            .admit_with_code(&team_code, actor, self.ids.generate(), self.clock.now())
-            .map_err(|_| JoinOrganizationError::InvalidTeamCode)?;
+        let (event_id, now) = (self.ids.generate(), self.clock.now());
+        let stored = self
+            .organizations
+            .find_member(organization.id(), actor)
+            .await?;
+        let (member, joined) = match stored {
+            Some(mut member) => {
+                let joined =
+                    organization.take_back_with_code(&team_code, &mut member, event_id, now)?;
+                (member, joined)
+            }
+            None => organization
+                .admit_with_code(&team_code, actor, event_id, now)
+                .map_err(|_| JoinOrganizationError::InvalidTeamCode)?,
+        };
         let outcome = self
             .organizations
             .save_joined_member(&account, &member, &team_code, std::slice::from_ref(&joined))
@@ -107,10 +126,14 @@ where
             // Regenerated after it was read: the code no longer admits.
             JoinOutcome::TeamCodeReplaced => return Err(JoinOrganizationError::InvalidTeamCode),
             JoinOutcome::Stale => return Err(JoinOrganizationError::Changed),
-            // Another request of the same person got there first.
+            // Another request of the same person got there first, or they
+            // were kept from coming back.
             JoinOutcome::AlreadyMember => {
-                let refusal = self.already_there(organization.id(), actor).await?;
-                return Err(refusal.unwrap_or(JoinOrganizationError::Changed));
+                let there = self
+                    .organizations
+                    .find_member(organization.id(), actor)
+                    .await?;
+                return Err(why_not(there.as_ref()));
             }
         }
         // Best effort: the event is already stored.
@@ -120,20 +143,14 @@ where
             name: organization.name().as_str().to_owned(),
         })
     }
+}
 
-    /// Why someone who already has a membership there does not join again.
-    async fn already_there(
-        &self,
-        organization: OrganizationId,
-        actor: AccountId,
-    ) -> Result<Option<JoinOrganizationError>, StorageError> {
-        let member = self.organizations.find_member(organization, actor).await?;
-        Ok(member.map(|member| {
-            if member.is_expelled() {
-                JoinOrganizationError::Expelled
-            } else {
-                JoinOrganizationError::AlreadyMember
-            }
-        }))
+/// Why someone whose membership is the stored one does not join.
+fn why_not(there: Option<&OrganizationMember>) -> JoinOrganizationError {
+    match there {
+        Some(member) if member.is_expelled() => JoinOrganizationError::Expelled,
+        Some(member) if member.is_present() => JoinOrganizationError::AlreadyMember,
+        // They joined and left again meanwhile.
+        _ => JoinOrganizationError::Changed,
     }
 }

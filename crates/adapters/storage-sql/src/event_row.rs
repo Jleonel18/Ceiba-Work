@@ -108,6 +108,15 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "organization_id": organization_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
+        IdentityEvent::MemberLeft {
+            organization_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
         IdentityEvent::MemberExpelled {
             organization_id,
             account_id,

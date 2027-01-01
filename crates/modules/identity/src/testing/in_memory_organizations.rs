@@ -258,15 +258,25 @@ impl OrganizationRepository for InMemoryOrganizationRepository {
         if !organization.team_code().matches(team_code) {
             return Ok(JoinOutcome::TeamCodeReplaced);
         }
-        let there = state.members.iter().any(|stored| {
+        let there = state.members.iter().position(|stored| {
             stored.organization_id() == member.organization_id()
                 && stored.account_id() == member.account_id()
         });
-        if there {
-            return Ok(JoinOutcome::AlreadyMember);
+        match there {
+            None => {
+                state.append(events)?;
+                state.members.push(member.clone());
+            }
+            // Who left comes back over the membership that was read.
+            Some(at)
+                if state.members[at].has_left()
+                    && state.members[at].revision().checked_add(1) == Some(member.revision()) =>
+            {
+                state.append(events)?;
+                state.members[at] = member.clone();
+            }
+            Some(_) => return Ok(JoinOutcome::AlreadyMember),
         }
-        state.append(events)?;
-        state.members.push(member.clone());
         Ok(JoinOutcome::Saved)
     }
 

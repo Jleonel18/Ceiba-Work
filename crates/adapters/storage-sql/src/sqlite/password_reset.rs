@@ -71,6 +71,7 @@ impl PasswordResetRepository for SqlitePasswordResetRepository {
                    AND organization_member.account_id = ?4
                    AND organization_member.revision = ?11
                    AND organization_member.expelled_at IS NULL
+                   AND organization_member.left_at IS NULL
                    AND account.active = 1
              )",
         )

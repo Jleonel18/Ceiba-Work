@@ -140,10 +140,11 @@ where
         if account.id() == actor {
             return Err(IssuePasswordResetError::OwnAccount);
         }
-        // An organization that expelled the person no longer counts: it
-        // neither lets this one issue the code nor stops it (E1-7).
+        // An organization that expelled the person, or that they left, no
+        // longer counts: it neither lets this one issue the code nor stops it
+        // (E1-7, E18-9).
         let mut memberships = self.organizations.memberships_of(account.id()).await?;
-        memberships.retain(|member| !member.is_expelled());
+        memberships.retain(|member| member.is_present());
         if !memberships
             .iter()
             .any(|member| member.organization_id() == organization)
@@ -414,17 +415,18 @@ where
     /// organization of the person, and the person works in no other one.
     /// Expelled memberships count only while the person works nowhere:
     /// expelling them does not end a code already issued, but joining
-    /// another organization afterwards does (E18-2).
+    /// another organization afterwards does (E18-2), and so does leaving on
+    /// one's own (E18-9): nobody there has a say on them any more.
     async fn issuer_still_may(
         &self,
         reset: &PasswordReset,
         memberships: &[OrganizationMember],
     ) -> Result<bool, StorageError> {
-        let mut working = memberships.iter().filter(|member| !member.is_expelled());
+        let mut working = memberships.iter().filter(|member| member.is_present());
         let checked: Vec<_> = match (working.next(), working.next()) {
             (Some(_), Some(_)) => return Ok(false),
             (Some(only), None) => vec![only],
-            (None, _) => memberships.iter().collect(),
+            (None, _) => memberships.iter().filter(|m| m.is_expelled()).collect(),
         };
         for member in checked {
             let issuer = member_allowed_to(

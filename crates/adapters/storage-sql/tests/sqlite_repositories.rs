@@ -3857,6 +3857,37 @@ async fn organization_a_password_is_not_reset_after_joining_another_organization
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn organization_who_left_comes_back_over_their_membership() {
+    let database = TestDatabase::create().await;
+    organization_contract::who_left_comes_back_over_their_membership(
+        &database.storage.organizations(),
+        database.stored_event_ids(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_of_coming_back_and_another_change_exactly_one_is_saved() {
+    let database = TestDatabase::create().await;
+    organization_contract::of_coming_back_and_another_change_exactly_one_is_saved(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organization_a_password_is_not_reset_after_leaving() {
+    let database = TestDatabase::create().await;
+    organization_contract::a_password_is_not_reset_after_leaving(
+        &database.storage.organizations(),
+        &database.storage.accounts(),
+        database.join_another_organization(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn organization_joining_while_the_account_changes_saves_exactly_one() {
     let database = TestDatabase::create().await;
     organization_contract::joining_while_the_account_changes_saves_exactly_one(

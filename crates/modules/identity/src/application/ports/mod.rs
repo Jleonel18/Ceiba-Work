@@ -88,7 +88,8 @@ pub trait AccountRepository {
     /// against. The answer is [`SaveOutcome::Stale`] too when the account
     /// has since joined, or was readmitted in, another organization
     /// (E18-2): the code would reach into one it was not issued for. A
-    /// membership expelled in between stops nothing.
+    /// membership expelled in between stops nothing; one the person left on
+    /// their own in between does (E18-9).
     ///
     /// Both checks are part of the same atomic operation: of a reset and an
     /// accepted transfer of the ownership to the same person at the same
@@ -287,7 +288,9 @@ pub trait OrganizationRepository {
     /// Everything is checked in that same atomic operation: the stored
     /// account is active and has the credential version of `account`, the
     /// organization still has `team_code`, and the account has no membership
-    /// there yet. When several answers fit, the first in that order is
+    /// there yet, or it left and `member` is exactly one revision ahead of
+    /// the stored one (E18-9); otherwise the answer is
+    /// [`JoinOutcome::AlreadyMember`]. When several answers fit, the first in that order is
     /// given. A member of another account is an error, and so is an
     /// organization that is not stored.
     fn save_joined_member(

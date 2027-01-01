@@ -20,9 +20,9 @@ use crate::application::ports::{
     TransferOutcome,
 };
 use crate::domain::{
-    Account, AccountId, Email, IdentityEvent, Organization, OrganizationId, OrganizationMember,
-    OrganizationName, OrganizationRole, OwnershipTransfer, OwnershipTransferId, PasswordHash,
-    PasswordResetId, TeamCode, Username,
+    Absence, Account, AccountId, Email, IdentityEvent, Organization, OrganizationId,
+    OrganizationMember, OrganizationName, OrganizationRole, OwnershipTransfer, OwnershipTransferId,
+    PasswordHash, PasswordResetId, TeamCode, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -142,7 +142,7 @@ fn changed(member: &OrganizationMember, role: OrganizationRole) -> OrganizationM
         member.organization_id(),
         member.account_id(),
         role,
-        member.expelled_at(),
+        member.absence(),
         member.revision() + 1,
         member.admission_revision(),
         member.created_at(),
@@ -931,7 +931,10 @@ pub async fn an_expelled_member_is_stored_as_expelled<O: OrganizationRepository>
         .await
         .unwrap();
     assert_eq!(found.as_ref(), Some(&expelled));
-    assert_eq!(found.unwrap().expelled_at(), Some(later()));
+    assert_eq!(
+        found.unwrap().absence(),
+        Some(Absence::Expelled { since: later() })
+    );
     let listed = organizations
         .list_members(ana.organization.id())
         .await
@@ -3078,6 +3081,191 @@ pub async fn a_password_is_not_reset_after_joining_another_organization<
 
     let outcome = organizations.save_member(&expelled, None, &[]).await;
     assert_eq!(outcome, Ok(SaveMemberOutcome::Saved));
+    let outcome = accounts.save_password_reset(&reset, &checked, &[]).await;
+    assert_eq!(outcome, Ok(SaveOutcome::Saved));
+}
+
+/// The member as it is after leaving, saved with its event.
+async fn gone<O: OrganizationRepository>(
+    organizations: &O,
+    member: &OrganizationMember,
+) -> (OrganizationMember, IdentityEvent) {
+    let mut left = member.clone();
+    let event = left.leave(new_id(), later()).unwrap();
+    let outcome = organizations
+        .save_member(&left, Some(member), std::slice::from_ref(&event))
+        .await;
+    assert_eq!(outcome, Ok(SaveMemberOutcome::Saved));
+    (left, event)
+}
+
+/// The member who left, back with the team code and not saved yet.
+fn taken_back(
+    organization: &Organization,
+    left: &OrganizationMember,
+) -> (OrganizationMember, IdentityEvent) {
+    let mut member = left.clone();
+    let event = organization
+        .take_back_with_code(organization.team_code(), &mut member, new_id(), later())
+        .unwrap();
+    (member, event)
+}
+
+/// Who leaves is kept as gone and changes nothing there any more; coming
+/// back replaces that same membership, and only while they are gone (E18-9).
+pub async fn who_left_comes_back_over_their_membership<O: OrganizationRepository>(
+    organizations: &O,
+    stored_event_ids: impl AsyncFn() -> Vec<Id>,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let marta = joined(organizations, &ana, "marta").await;
+    let (left, event) = gone(organizations, &luis.member).await;
+    assert_eq!(stored_member(organizations, &left).await, left);
+    assert!(stored_event_ids().await.contains(&event.id()));
+
+    // Whoever is gone acts on nobody, not even with their own revision.
+    let other = changed(&marta.member, OrganizationRole::Admin);
+    let outcome = organizations.save_member(&other, Some(&left), &[]).await;
+    assert_eq!(outcome, Ok(SaveMemberOutcome::Stale));
+    let mut renamed = ana.organization.clone();
+    renamed.regenerate_team_code(numbered_team_code(1), new_id(), luis.account.id(), later());
+    let outcome = organizations.save_organization(&renamed, &left, &[]).await;
+    assert_eq!(outcome, Ok(SaveOrganizationOutcome::Stale));
+
+    let code = ana.organization.team_code();
+    let before = stored_event_ids().await;
+    // A first membership does not replace the one they have.
+    let (first, joined_event) = admitted(&ana.organization, &luis.account);
+    let outcome = organizations
+        .save_joined_member(&luis.account, &first, code, &[joined_event])
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::AlreadyMember));
+    let (back, event) = taken_back(&ana.organization, &left);
+    let events = std::slice::from_ref(&event);
+    let outcome = organizations
+        .save_joined_member(&luis.account, &back, &numbered_team_code(2), events)
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::TeamCodeReplaced));
+    assert_eq!(stored_member(organizations, &left).await, left);
+    assert_eq!(stored_event_ids().await, before);
+
+    let outcome = organizations
+        .save_joined_member(&luis.account, &back, code, events)
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::Saved));
+    assert_eq!(stored_member(organizations, &back).await, back);
+    assert!(stored_event_ids().await.contains(&event.id()));
+
+    // Already there, or expelled after leaving: nobody comes back.
+    let (again, _) = taken_back(&ana.organization, &left);
+    let outcome = organizations
+        .save_joined_member(&luis.account, &again, code, &[])
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::AlreadyMember));
+    let (left, _) = gone(organizations, &back).await;
+    let (again, _) = taken_back(&ana.organization, &left);
+    let mut expelled = left.clone();
+    expelled.expel(new_id(), ana.account.id(), later()).unwrap();
+    let outcome = organizations
+        .save_member(&expelled, Some(&ana.owner), &[])
+        .await;
+    assert_eq!(outcome, Ok(SaveMemberOutcome::Saved));
+    let outcome = organizations
+        .save_joined_member(&luis.account, &again, code, &[])
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::AlreadyMember));
+    assert_eq!(stored_member(organizations, &left).await, expelled);
+}
+
+/// Of coming back and something else that changes the same person at the
+/// same time (coming back in another request, being kept from it, or
+/// deactivating the account), exactly one is saved and neither waits for the
+/// other forever (E18-9).
+pub async fn of_coming_back_and_another_change_exactly_one_is_saved<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let code = ana.organization.team_code();
+    for round in 0..ROUNDS * 3 {
+        let luis = joined(organizations, &ana, &format!("luis{round}")).await;
+        let (left, _) = gone(organizations, &luis.member).await;
+        let (back, _) = taken_back(&ana.organization, &left);
+        let join = organizations.save_joined_member(&luis.account, &back, code, &[]);
+        let mut expelled = left.clone();
+        expelled.expel(new_id(), ana.account.id(), later()).unwrap();
+        let (off, memberships, _) = deactivated(organizations, &luis.account).await;
+        let change = async {
+            match round % 3 {
+                0 => {
+                    let again = organizations
+                        .save_joined_member(&luis.account, &back, code, &[])
+                        .await;
+                    again.unwrap() == JoinOutcome::Saved
+                }
+                1 => {
+                    let outcome = organizations
+                        .save_member(&expelled, Some(&ana.owner), &[])
+                        .await;
+                    outcome.unwrap() == SaveMemberOutcome::Saved
+                }
+                _ => {
+                    let outcome = accounts.save_activation(&off, &memberships, &[]).await;
+                    outcome.unwrap() == SaveOutcome::Saved
+                }
+            }
+        };
+        // Each one starts first in half of the rounds.
+        let (join, changed) = if round % 2 == 0 {
+            futures::join!(join, change)
+        } else {
+            let (change, join) = futures::join!(change, join);
+            (join, change)
+        };
+        let joined = join.unwrap() == JoinOutcome::Saved;
+        assert!(joined != changed, "round {round}: {joined} and {changed}");
+        let stored = stored_member(organizations, &left).await;
+        assert_eq!(stored.is_present(), joined || round % 3 == 0);
+    }
+}
+
+/// A one-time code never changes the password of whoever left the
+/// organization since it was checked; one they had left before does not
+/// count (E18-9).
+pub async fn a_password_is_not_reset_after_leaving<
+    O: OrganizationRepository,
+    A: AccountRepository,
+>(
+    organizations: &O,
+    accounts: &A,
+    join_another: impl AsyncFn(AccountId) -> OrganizationId,
+) {
+    let ana = founding("ana", "Ceiba", team_code());
+    found(organizations, &ana).await;
+    let luis = joined(organizations, &ana, "luis").await;
+    let (left, _) = gone(organizations, &luis.member).await;
+    let (reset, _) = password_reset(&luis.account);
+    let checked = [luis.member.clone()];
+    let outcome = accounts.save_password_reset(&reset, &checked, &[]).await;
+    assert_eq!(outcome, Ok(SaveOutcome::Stale));
+    assert_eq!(
+        stored_password(accounts, luis.account.id()).await,
+        password_of(&luis.account)
+    );
+
+    let other = another_organization(organizations, &ana, join_another).await;
+    let (member, _) = admitted(&other, &luis.account);
+    let outcome = organizations
+        .save_joined_member(&luis.account, &member, other.team_code(), &[])
+        .await;
+    assert_eq!(outcome, Ok(JoinOutcome::Saved));
+    let checked = [left, member];
     let outcome = accounts.save_password_reset(&reset, &checked, &[]).await;
     assert_eq!(outcome, Ok(SaveOutcome::Saved));
 }

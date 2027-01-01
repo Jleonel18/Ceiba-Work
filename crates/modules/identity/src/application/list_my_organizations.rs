@@ -32,7 +32,7 @@ where
     }
 
     /// `actor` is the account that asks. Every membership is listed, expelled
-    /// ones too, ordered by name and then by identifier, so two
+    /// ones too but not the ones left on one's own (E18-9), ordered by name and then by identifier, so two
     /// organizations with the same name always come in the same order.
     pub async fn execute(
         &self,
@@ -40,7 +40,7 @@ where
     ) -> Result<Vec<OrganizationSummary>, StorageError> {
         let memberships = self.organizations.memberships_of(actor).await?;
         let mut summaries = Vec::with_capacity(memberships.len());
-        for member in memberships {
+        for member in memberships.into_iter().filter(|m| !m.has_left()) {
             let organization = self
                 .organizations
                 .find_by_id(member.organization_id())

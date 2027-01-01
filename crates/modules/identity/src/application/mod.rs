@@ -30,6 +30,7 @@ mod forget_unused_known_devices;
 mod found_another_organization;
 mod found_organization;
 mod join_organization;
+mod leave_organization;
 mod list_members;
 mod list_my_organizations;
 mod list_sessions;
@@ -77,6 +78,7 @@ pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
 };
 pub use join_organization::{JoinOrganization, JoinOrganizationError, JoinedOrganization};
+pub use leave_organization::{LeaveOrganization, LeaveOrganizationError};
 pub use list_members::{ListMembers, ListMembersError, MemberSummary};
 pub use list_my_organizations::{ListMyOrganizations, OrganizationSummary};
 pub use list_sessions::{ListSessions, SessionSummary};

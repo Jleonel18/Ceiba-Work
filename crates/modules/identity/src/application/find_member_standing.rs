@@ -5,15 +5,15 @@ use crate::domain::{AccountId, OrganizationAction, OrganizationId};
 /// revision of its membership that answer comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemberStanding {
-    /// `OrganizationAction::UseProjects`: active account, member, not
-    /// expelled.
+    /// `OrganizationAction::UseProjects`: active account, member, neither
+    /// expelled nor gone.
     pub may_use_projects: bool,
     /// The revision of the membership. It grows with every change of it
-    /// (expelled, readmitted, another role), so of two answers the one with
+    /// (expelled, readmitted, gone, another role), so of two answers the one with
     /// the greater revision is the newer.
     pub revision: u32,
     /// The revision at which the current period of the member began: when
-    /// it joined, or when it was last readmitted. Whatever the projects
+    /// it joined, was last readmitted or last came back. Whatever the projects
     /// module granted before it no longer counts.
     pub admission_revision: u32,
 }
@@ -70,9 +70,8 @@ where
             .find_by_id(account)
             .await?
             .is_some_and(|account| account.is_active());
-        let allowed = active
-            && !member.is_expelled()
-            && member.role().allows(OrganizationAction::UseProjects);
+        let allowed =
+            active && member.is_present() && member.role().allows(OrganizationAction::UseProjects);
         Ok(Some(MemberStanding {
             may_use_projects: allowed,
             revision: member.revision(),
