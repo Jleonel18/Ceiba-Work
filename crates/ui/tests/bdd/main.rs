@@ -25,9 +25,11 @@ mod details;
 mod drag;
 mod email;
 mod errors;
+mod founding;
 mod github;
 mod issues;
 mod joining;
+mod leaving;
 mod list;
 mod local;
 mod notifications;
@@ -35,6 +37,7 @@ mod ownership;
 mod plugins;
 mod project_plugins;
 mod release_notes;
+mod renaming;
 mod reports;
 mod rules;
 mod screens;
@@ -232,7 +235,10 @@ impl UiWorld {
                     | Command::CreateProject(..)
                     | Command::JoinProject(..)
                     | Command::JoinOrganization(..)
+                    | Command::FoundAnother(..)
                     | Command::LogOut(..)
+                    | Command::RenameOrganization { .. }
+                    | Command::LeaveOrganization(..)
                     | Command::ChangeOrganizationRole(..)
                     | Command::AdministerProject(..)
                     | Command::OfferOwnership(..)

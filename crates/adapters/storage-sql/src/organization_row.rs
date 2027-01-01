@@ -3,8 +3,8 @@
 
 use ceiba_identity::application::ports::StorageError;
 use ceiba_identity::domain::{
-    Account, AccountId, Organization, OrganizationId, OrganizationMember, OrganizationName,
-    OrganizationRole, OwnershipTransfer, OwnershipTransferId, TeamCode,
+    Absence, Account, AccountId, Organization, OrganizationId, OrganizationMember,
+    OrganizationName, OrganizationRole, OwnershipTransfer, OwnershipTransferId, TeamCode,
 };
 use ceiba_kernel::Timestamp;
 
@@ -65,13 +65,38 @@ pub(crate) fn organization_from_columns(
     ))
 }
 
+/// Why a member is not in its organization, from its two columns: at most one
+/// of them has a value.
+pub(crate) fn absence_from_columns(
+    expelled_at: Option<Timestamp>,
+    left_at: Option<Timestamp>,
+) -> Result<Option<Absence>, StorageError> {
+    match (expelled_at, left_at) {
+        (None, None) => Ok(None),
+        (Some(since), None) => Ok(Some(Absence::Expelled { since })),
+        (None, Some(since)) => Ok(Some(Absence::Left { since })),
+        (Some(_), Some(_)) => Err(storage_error("a member both expelled and gone")),
+    }
+}
+
+/// What `expelled_at` and `left_at` store of a member.
+pub(crate) fn absence_to_columns(
+    absence: Option<Absence>,
+) -> (Option<Timestamp>, Option<Timestamp>) {
+    match absence {
+        None => (None, None),
+        Some(Absence::Expelled { since }) => (Some(since), None),
+        Some(Absence::Left { since }) => (None, Some(since)),
+    }
+}
+
 /// Rebuilds a member from the values of its row.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn member_from_columns(
     organization_id: &str,
     account_id: &str,
     role: &str,
-    expelled_at: Option<Timestamp>,
+    absence: Option<Absence>,
     revision: i64,
     admission_revision: i64,
     created_at: Timestamp,
@@ -81,7 +106,7 @@ pub(crate) fn member_from_columns(
         OrganizationId::new(id_from_text(organization_id, "organization")?),
         AccountId::new(id_from_text(account_id, "account")?),
         role_from_text(role)?,
-        expelled_at,
+        absence,
         revision_from_column(revision)?,
         revision_from_column(admission_revision)?,
         created_at,

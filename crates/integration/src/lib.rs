@@ -117,6 +117,7 @@ pub const ORGANIZATION_STANDING: Subscription = Subscription {
         "OrganizationFounded",
         "MemberJoinedOrganization",
         "MemberExpelled",
+        "MemberLeft",
         "MemberReadmitted",
         "AccountDeactivated",
         "AccountReactivated",
@@ -228,8 +229,9 @@ where
 /// The subscriber [`ORGANIZATION_STANDING`]: translates the events of
 /// identity into use cases of projects. `OrganizationFounded` and
 /// `MemberJoinedOrganization` refresh the copy of who may work in the
-/// organization; `MemberExpelled` and `MemberReadmitted` remove the account
-/// from the projects where its membership no longer counts (D25).
+/// organization; `MemberExpelled`, `MemberReadmitted` and `MemberLeft` remove
+/// the account from the projects where its membership no longer counts
+/// (D25, D109).
 #[derive(Debug)]
 pub struct OrganizationStandingReaction<P, O, E, C, G> {
     projects: P,
@@ -291,6 +293,12 @@ where
                 organization_id,
                 account_id,
                 readmitted_by: actor,
+                ..
+            }
+            // Who leaves is who removes itself from the projects.
+            | IdentityEvent::MemberLeft {
+                organization_id,
+                account_id: account_id @ actor,
                 ..
             } => RemoveFromOrganizationProjects::new(
                 &self.projects,

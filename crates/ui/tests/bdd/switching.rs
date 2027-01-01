@@ -1,6 +1,6 @@
 //! Step definitions of switching between organizations (E18-3, D106).
 
-use ceiba_ui::app::Session;
+use ceiba_ui::app::{Departure, DepartureKind, Session};
 use ceiba_ui::gateway::{GatewayError, OrganizationId, OrganizationRole, ProjectId};
 use ceiba_ui::screens::project::ProjectView;
 use ceiba_ui::{Msg, Route, Screen};
@@ -117,12 +117,16 @@ fn signs_in_elsewhere(world: &mut UiWorld, username: String) {
 
 #[then(expr = "ve el aviso de que dejó de pertenecer a {string}")]
 fn told_of_the_expulsion(world: &mut UiWorld, organization: String) {
-    assert_eq!(world.app().expelled_from(), Some(organization.as_str()));
+    let expelled = Departure {
+        organization,
+        kind: DepartureKind::Expelled,
+    };
+    assert_eq!(world.app().no_longer_in(), Some(&expelled));
 }
 
 #[then(expr = "ya no ve el aviso de que dejó de pertenecer a una organización")]
 fn no_longer_told(world: &mut UiWorld) {
-    assert_eq!(world.app().expelled_from(), None);
+    assert_eq!(world.app().no_longer_in(), None);
 }
 
 #[when(expr = "{string} abre la interfaz con su sesión en este navegador")]

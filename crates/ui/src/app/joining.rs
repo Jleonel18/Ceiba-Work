@@ -1,9 +1,8 @@
 //! Joining another organization with its team code (E18-2, D105).
 
 use super::{App, Command, Route, Screen, Ticket};
-use crate::gateway::{GatewayError, JoinedOrganization, MyOrganization, OrganizationRole};
+use crate::gateway::{GatewayError, MyOrganization, NamedOrganization, OrganizationRole};
 use crate::screens::join_organization::{JoinOrganizationDialog, JoinOrganizationNotice};
-use crate::screens::login::{LoginForm, LoginNotice};
 
 impl App {
     /// The window to join another organization, over whatever screen.
@@ -70,7 +69,7 @@ impl App {
     pub(super) fn joined_organization(
         &mut self,
         ticket: Ticket,
-        answer: Result<JoinedOrganization, GatewayError>,
+        answer: Result<NamedOrganization, GatewayError>,
     ) -> Vec<Command> {
         if let Err(error) = &answer
             && self.ended(ticket, error)
@@ -119,12 +118,7 @@ impl App {
             Some("expelled_from_organization") => JoinOrganizationNotice::Expelled,
             // The screen of the expelled has no session for `ended`.
             Some("invalid_session") if self.session.is_none() => {
-                self.joining = None;
-                self.route = Route::Login;
-                self.screen = Screen::Login(LoginForm {
-                    notice: Some(LoginNotice::SessionEnded),
-                    ..LoginForm::default()
-                });
+                self.sign_in_again();
                 return Vec::new();
             }
             _ => JoinOrganizationNotice::Failed(error.failure()),

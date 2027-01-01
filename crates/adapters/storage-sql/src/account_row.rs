@@ -71,19 +71,21 @@ pub(crate) fn ensure_memberships_of(
 }
 
 /// Whether a one-time code may still set the password of an account whose
-/// memberships are now `stored` (organization, role, whether expelled) and
+/// memberships are now `stored` (organization, role, whether expelled,
+/// whether gone) and
 /// were `checked` when the code was: nobody else resets an Owner's (D22),
 /// and the person must not work now in an organization they did not then
-/// (E18-2).
+/// (E18-2), nor have left one since (E18-9).
 pub(crate) fn may_reset_password(
-    stored: &[(String, String, bool)],
+    stored: &[(String, String, bool, bool)],
     checked: &[OrganizationMember],
 ) -> bool {
     let owner = role_to_text(OrganizationRole::Owner);
-    stored.iter().all(|(organization, role, expelled)| {
+    stored.iter().all(|(organization, role, expelled, left)| {
         let known = checked.iter().any(|member| {
-            !member.is_expelled() && member.organization_id().as_id().to_string() == *organization
+            member.is_present() && member.organization_id().as_id().to_string() == *organization
         });
-        role != owner && (*expelled || known)
+        let stands = if *left { !known } else { *expelled || known };
+        role != owner && stands
     })
 }

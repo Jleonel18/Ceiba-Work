@@ -232,6 +232,15 @@ fn simultaneous_saves_of_one_organization_save_exactly_one() {
 }
 
 #[test]
+fn a_renaming_never_undoes_another_change() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_renaming_never_undoes_another_change(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
 fn an_organization_change_by_an_actor_that_changed_is_refused() {
     let accounts = InMemoryAccountRepository::default();
     block_on(
@@ -509,8 +518,7 @@ fn accepting_while_the_account_is_deactivated_saves_exactly_one() {
     );
 }
 
-/// Another organization, with `account` in it, stored behind the ports
-/// (E18-1).
+/// Another organization, with `account` in it, stored behind the ports.
 fn join_another(accounts: &InMemoryAccountRepository) -> impl AsyncFn(AccountId) -> OrganizationId {
     async |account| {
         let now = Timestamp::UNIX_EPOCH;
@@ -566,6 +574,36 @@ fn a_password_is_not_reset_after_joining_another_organization() {
 }
 
 #[test]
+fn who_left_comes_back_over_their_membership() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::who_left_comes_back_over_their_membership(
+        &accounts.organizations(),
+        stored_event_ids(&accounts),
+    ));
+}
+
+#[test]
+fn of_coming_back_and_another_change_exactly_one_is_saved() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::of_coming_back_and_another_change_exactly_one_is_saved(
+            &accounts.organizations(),
+            &accounts,
+        ),
+    );
+}
+
+#[test]
+fn a_password_is_not_reset_after_leaving() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::a_password_is_not_reset_after_leaving(
+        &accounts.organizations(),
+        &accounts,
+        join_another(&accounts),
+    ));
+}
+
+#[test]
 fn joining_while_the_account_changes_saves_exactly_one() {
     let accounts = InMemoryAccountRepository::default();
     block_on(
@@ -573,6 +611,37 @@ fn joining_while_the_account_changes_saves_exactly_one() {
             &accounts.organizations(),
             &accounts,
             join_another(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn founding_another_organization_is_saved_whole_or_not_at_all() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::founding_another_organization_is_saved_whole_or_not_at_all(
+            &accounts.organizations(),
+            &accounts,
+            stored_event_ids(&accounts),
+        ),
+    );
+}
+
+#[test]
+fn founding_never_passes_the_limit() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(contract::founding_never_passes_the_limit(
+        &accounts.organizations(),
+    ));
+}
+
+#[test]
+fn founding_another_while_the_account_changes_saves_exactly_one() {
+    let accounts = InMemoryAccountRepository::default();
+    block_on(
+        contract::founding_another_while_the_account_changes_saves_exactly_one(
+            &accounts.organizations(),
+            &accounts,
         ),
     );
 }

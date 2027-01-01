@@ -5,6 +5,7 @@
 use ceiba_ui::Msg;
 use ceiba_ui::gateway::ProjectTemplate;
 use ceiba_ui::screens::create::{CreateNotice, KeyError, NAME_MAX_LENGTH, NameError};
+use ceiba_ui::screens::found_organization::FoundOrganizationNotice;
 use ceiba_ui::screens::join::JoinNotice;
 use ceiba_ui::screens::join_organization::JoinOrganizationNotice;
 use leptos::ev;
@@ -100,6 +101,87 @@ pub fn CloseButton(#[prop(optional)] close: Option<Msg>) -> impl IntoView {
                 <path d="m2 2 10 10M12 2 2 12"/>
             </svg>
         </button>
+    }
+}
+
+/// Found one's own organization (E18-1).
+#[component]
+pub fn FoundOrganizationDialog() -> impl IntoView {
+    let store = store();
+    let t = move || store.texts();
+    let sending = move || store.found_organization(|dialog| dialog.is_sending());
+    let name_error = move || store.found_organization(|dialog| dialog.name_error());
+    let notice = move || {
+        store
+            .found_organization(|dialog| dialog.notice())
+            .map(|notice| {
+                if let FoundOrganizationNotice::Failed(failure) = notice {
+                    return view! { <FailureNotice failure=failure/> }.into_any();
+                }
+                view! {
+                    <NoticeBox notice=move || t().found_organization_notice(notice) dot="dot signal"/>
+                }
+                .into_any()
+            })
+    };
+    view! {
+        <Modal title_id="found-org-title" help_id="found-org-help" close=Msg::FoundOrganizationClosed>
+            <form class="join" novalidate on:submit=move |ev: ev::SubmitEvent| {
+                ev.prevent_default();
+                store.send(Msg::FoundOrganizationSubmitted);
+            }>
+                <div class="dlg-head">
+                    <div>
+                        <h2 id="found-org-title">{move || t().found_organization.title}</h2>
+                        <p id="found-org-help">{move || t().found_organization.help}</p>
+                    </div>
+                    <CloseButton close=Msg::FoundOrganizationClosed/>
+                </div>
+                <div class="dlg-body">
+                    <div class="field">
+                        <label class="label" for="org-name">{move || t().organization_name}</label>
+                        <input
+                            id="org-name"
+                            class="input"
+                            autocomplete="organization"
+                            autocapitalize="words"
+                            placeholder=move || t().organization_placeholder
+                            autofocus
+                            aria-invalid=move || name_error().is_some().to_string()
+                            aria-describedby="org-name-msg found-org-warns"
+                            readonly=sending
+                            prop:value=move || store.found_organization(|dialog| dialog.name().to_owned())
+                            on:input=move |ev| store.send(Msg::FoundOrganizationNameChanged(event_target_value(&ev)))
+                        />
+                        <div id="org-name-msg">
+                            {move || name_error().map(|error| {
+                                let message = match error {
+                                    NameError::Missing => t().organization_missing,
+                                    NameError::TooLong => t().organization_name_too_long,
+                                };
+                                view! { <p class="err"><i class="dot sm signal"></i>{message}</p> }
+                            })}
+                        </div>
+                    </div>
+                    <ul id="found-org-warns" class="consequences">
+                        <li>{move || t().found_organization.no_reset}</li>
+                        <li>{move || t().found_organization.no_deactivation}</li>
+                        <li>{move || t().found_organization.no_deletion}</li>
+                    </ul>
+                    {notice}
+                </div>
+                <div class="dlg-foot">
+                    <button class="btn second" type="button" on:click=move |_| store.send(Msg::FoundOrganizationClosed)>{move || t().cancel}</button>
+                    <button class="btn go" type="submit" aria-disabled=move || sending().to_string()>
+                        {move || if sending() {
+                            view! { <Spinner/> {t().creating} }.into_any()
+                        } else {
+                            t().found_organization.create.into_any()
+                        }}
+                    </button>
+                </div>
+            </form>
+        </Modal>
     }
 }
 

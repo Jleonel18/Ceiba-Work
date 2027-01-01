@@ -2,7 +2,8 @@
 
 use crate::app::{Command, Msg};
 use crate::clipboard::Clipboard;
-use crate::gateway::{Gateway, GatewayError, OrganizationId, ProjectId};
+use crate::gateway::{AccountId, Gateway, GatewayError, OrganizationId, ProjectId, ProjectRole};
+use crate::screens::administration::NamedProject;
 use crate::storage::Storage;
 
 /// Runs one command and answers the message that reports its outcome, if
@@ -151,6 +152,23 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         Command::LoadTeamCode(ticket, organization) => {
             Msg::TeamCodeLoaded(ticket, gateway.team_code(&organization).await)
         }
+        Command::RenameOrganization {
+            ticket,
+            organization,
+            name,
+            seen,
+        } => {
+            let answer = gateway.rename_organization(&organization, &name, &seen);
+            Msg::OrganizationRenamed(ticket, answer.await)
+        }
+        Command::LoadSoleAdminProjects(ticket, organization, account) => {
+            let answer = sole_admin_projects(gateway, &organization, &account).await;
+            Msg::SoleAdminProjectsLoaded(ticket, answer)
+        }
+        Command::LeaveOrganization(ticket, organization) => {
+            let answer = gateway.leave_organization(&organization).await;
+            Msg::OrganizationLeft(ticket, organization, answer)
+        }
         Command::RegenerateTeamCode(ticket, organization) => {
             Msg::TeamCodeRegenerated(ticket, gateway.regenerate_team_code(&organization).await)
         }
@@ -289,6 +307,9 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
         ),
         Command::JoinProject(ticket, organization, code) => {
             Msg::Joined(ticket, gateway.join_project(&organization, &code).await)
+        }
+        Command::FoundAnother(ticket, name) => {
+            Msg::FoundedAnother(ticket, gateway.found_another(&name).await)
         }
         Command::JoinOrganization(ticket, code) => {
             Msg::JoinedOrganization(ticket, gateway.join_organization(&code).await)
@@ -636,6 +657,46 @@ pub async fn perform<G: Gateway, S: Storage, C: Clipboard>(
 
 /// The first of `organizations` where the person can open `project`. If none
 /// has it but one could not be asked, that is the answer: it may be there.
+/// The projects of the organization where `account` is the only admin who can
+/// act now: those the owner takes if they leave (E18-9). Someone who
+/// deactivated their account is an admin who cannot (E1-10).
+async fn sole_admin_projects<G: Gateway>(
+    gateway: &G,
+    organization: &OrganizationId,
+    account: &AccountId,
+) -> Result<Vec<NamedProject>, GatewayError> {
+    let mut administered = gateway.list_projects(organization).await?;
+    administered.retain(|project| project.role == ProjectRole::Admin);
+    if administered.is_empty() {
+        return Ok(Vec::new());
+    }
+    let people = gateway.list_members(organization).await?;
+    let can_act = |id: &AccountId| {
+        people
+            .iter()
+            .any(|person| person.account_id == *id && person.active && person.is_present())
+    };
+    let mut alone = Vec::new();
+    for project in administered {
+        let members = gateway
+            .list_project_members(organization, &project.id)
+            .await?;
+        let another = members.iter().any(|member| {
+            member.role == ProjectRole::Admin
+                && member.account_id != *account
+                && can_act(&member.account_id)
+        });
+        if !another {
+            alone.push(NamedProject {
+                id: project.id,
+                key: project.key,
+                name: project.name,
+            });
+        }
+    }
+    Ok(alone)
+}
+
 async fn find_project<G: Gateway>(
     gateway: &G,
     organizations: Vec<OrganizationId>,

@@ -4,6 +4,7 @@
 use ceiba_ui::screens::account::AccountPage;
 use ceiba_ui::screens::create::CreateDialog;
 use ceiba_ui::screens::entry::EntryForm;
+use ceiba_ui::screens::found_organization::FoundOrganizationDialog;
 use ceiba_ui::screens::join::JoinDialog;
 use ceiba_ui::screens::join_organization::JoinOrganizationDialog;
 use ceiba_ui::screens::login::LoginForm;
@@ -140,6 +141,13 @@ impl Store {
         read: impl FnOnce(&JoinOrganizationDialog) -> R,
     ) -> R {
         self.with(|app| app.join_organization().map(read).unwrap_or_default())
+    }
+
+    pub fn found_organization<R: Default>(
+        self,
+        read: impl FnOnce(&FoundOrganizationDialog) -> R,
+    ) -> R {
+        self.with(|app| app.found_organization().map(read).unwrap_or_default())
     }
 
     pub fn create<R: Default>(self, read: impl FnOnce(&CreateDialog) -> R) -> R {

@@ -86,7 +86,29 @@ pub(crate) fn event_row(event: &IdentityEvent) -> EventRow {
             "organization_id": organization_id.as_id().to_string(),
             "account_id": account_id.as_id().to_string(),
         }),
+        IdentityEvent::OrganizationRenamed {
+            organization_id,
+            previous_name,
+            name,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "previous_name": previous_name.as_str(),
+            "name": name.as_str(),
+            "account_id": account_id.as_id().to_string(),
+        }),
         IdentityEvent::MemberJoinedOrganization {
+            organization_id,
+            account_id,
+            event_id: _,
+            occurred_at: _,
+        } => json!({
+            "organization_id": organization_id.as_id().to_string(),
+            "account_id": account_id.as_id().to_string(),
+        }),
+        IdentityEvent::MemberLeft {
             organization_id,
             account_id,
             event_id: _,
@@ -1300,10 +1322,38 @@ pub(crate) fn decode_issue_event(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use ceiba_identity::domain::{AccountId, KnownDevice, KnownDeviceId, SessionTokenHash};
+    use ceiba_identity::domain::{
+        AccountId, KnownDevice, KnownDeviceId, OrganizationId, OrganizationName, SessionTokenHash,
+    };
     use ceiba_kernel::Id;
 
     use super::*;
+
+    #[test]
+    fn a_renaming_keeps_both_names_and_who_did_it() {
+        let now = Timestamp::parse_rfc3339("2027-01-02T15:00:00.123Z").unwrap();
+        let organization_id = OrganizationId::new(Id::new_v7(now));
+        let account_id = AccountId::new(Id::new_v7(now));
+        let row = event_row(&IdentityEvent::OrganizationRenamed {
+            event_id: Id::new_v7(now),
+            organization_id,
+            previous_name: OrganizationName::new("Taller").unwrap(),
+            name: OrganizationName::new("Taller Norte").unwrap(),
+            account_id,
+            occurred_at: now,
+        });
+        assert_eq!(row.kind, "OrganizationRenamed");
+        let payload: serde_json::Value = serde_json::from_str(&row.payload).unwrap();
+        assert_eq!(
+            payload,
+            json!({
+                "organization_id": organization_id.as_id().to_string(),
+                "previous_name": "Taller",
+                "name": "Taller Norte",
+                "account_id": account_id.as_id().to_string(),
+            })
+        );
+    }
 
     #[test]
     fn a_known_device_event_names_the_device_and_the_account_never_its_mark() {

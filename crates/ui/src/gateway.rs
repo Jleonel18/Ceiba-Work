@@ -41,6 +41,12 @@ impl OrganizationRole {
         matches!(self, Self::Owner | Self::Admin)
     }
 
+    /// The owner has to transfer the ownership before leaving (E18-9). As
+    /// above, the rule lives in the domain.
+    pub fn may_leave(self) -> bool {
+        !matches!(self, Self::Owner)
+    }
+
     /// The same people choose the plugins (E11-4).
     pub fn manages_plugins(self) -> bool {
         self.manages_members()
@@ -71,6 +77,8 @@ pub struct Me {
     /// Only the person themselves sees it here.
     pub email: Option<String>,
     pub organizations: Vec<MyOrganization>,
+    /// The server lets people found organizations (E18-1).
+    pub may_found_organizations: bool,
 }
 
 /// An organization the account belongs to.
@@ -84,9 +92,10 @@ pub struct MyOrganization {
     pub expelled: bool,
 }
 
-/// The organization one has just joined (E18-2).
+/// The organization one has just joined (E18-2), founded (E18-1) or renamed
+/// (E18-8), with its name as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JoinedOrganization {
+pub struct NamedOrganization {
     pub id: OrganizationId,
     pub name: String,
 }
@@ -614,8 +623,18 @@ pub struct OrganizationMember {
     /// Whether their account works; the person deactivates it (E1-10).
     pub active: bool,
     pub expelled: bool,
+    /// They left on their own (E18-9): only the owner and the admins know,
+    /// and without the email.
+    pub left: bool,
     /// Only to the person themselves, the owner and the admins.
     pub email: Option<String>,
+}
+
+impl OrganizationMember {
+    /// Neither expelled nor gone on their own.
+    pub fn is_present(&self) -> bool {
+        !self.expelled && !self.left
+    }
 }
 
 /// Identifier of a transfer of the ownership, as the API gives it. Opaque
@@ -1619,8 +1638,12 @@ pub trait Gateway {
     /// `POST /organizations` (E1-1). It creates no session.
     async fn found_organization(&self, organization: &NewOrganization) -> Result<(), GatewayError>;
 
+    /// `POST /account/organizations` (E18-1): one more, and one is its
+    /// owner.
+    async fn found_another(&self, name: &str) -> Result<NamedOrganization, GatewayError>;
+
     /// `POST /organizations/join` (E18-2): one more, with its team code.
-    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError>;
+    async fn join_organization(&self, code: &str) -> Result<NamedOrganization, GatewayError>;
 
     /// `GET /plugins` (E11-4): the catalogue. No session needed.
     async fn plugin_catalogue(&self) -> Result<Vec<PluginInfo>, GatewayError>;
@@ -1750,6 +1773,18 @@ pub trait Gateway {
         &self,
         organization: &OrganizationId,
     ) -> Result<Vec<OrganizationMember>, GatewayError>;
+
+    /// `PUT /organizations/{org}/name` (E18-8, D108): `seen` is the name on
+    /// screen.
+    async fn rename_organization(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        seen: &str,
+    ) -> Result<NamedOrganization, GatewayError>;
+
+    /// `POST /organizations/{org}/departure` (E18-9).
+    async fn leave_organization(&self, organization: &OrganizationId) -> Result<(), GatewayError>;
 
     /// `GET /organizations/{org}/team-code` (E1-8).
     async fn team_code(&self, organization: &OrganizationId) -> Result<String, GatewayError>;

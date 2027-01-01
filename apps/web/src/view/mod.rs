@@ -30,6 +30,7 @@ mod sprints;
 mod timeline;
 mod versions;
 
+use ceiba_ui::app::DepartureKind;
 use ceiba_ui::gateway::{Failure, MyOrganization};
 use ceiba_ui::screens::organization::CopyTarget;
 use ceiba_ui::{Msg, Route, Screen};
@@ -100,9 +101,11 @@ pub fn Root() -> impl IntoView {
         Kind::NotInOrganization => view! { <NotInOrganization/> }.into_any(),
     };
     let joining = Memo::new(move |_| store.with(|app| app.join_organization().is_some()));
+    let founding = Memo::new(move |_| store.with(|app| app.found_organization().is_some()));
     view! {
         {screen}
         {move || joining.get().then(|| view! { <dialogs::JoinOrganizationDialog/> })}
+        {move || founding.get().then(|| view! { <dialogs::FoundOrganizationDialog/> })}
     }
 }
 
@@ -279,6 +282,16 @@ pub fn TopBar() -> impl IntoView {
                             {move || t().join_organization.title}
                         </button>
                     })}
+                    {move || store.with(|app| app.offers_founding()).then(|| view! {
+                        <button role="menuitem" type="button" on:click=move |_| {
+                            open.set(false);
+                            focus(".who");
+                            store.send(Msg::FoundOrganizationPressed);
+                        }>
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+                            {move || t().found_organization.title}
+                        </button>
+                    })}
                     <div class="lang-row"><span>{move || t().language}</span><LanguageSwitch/></div>
                     {move || (!local()).then(|| view! { <hr/> })}
                     {move || (!local()).then(|| view! {
@@ -298,13 +311,36 @@ pub fn TopBar() -> impl IntoView {
                 <NoticeBox notice=move || t().plugins.answers_not_saved dot="dot signal"/>
             </div>
         })}
-        {move || store.with(|app| app.expelled_from().map(str::to_owned)).map(|organization| view! {
+        {move || store.with(|app| app.no_longer_in().cloned()).map(|departure| {
+            let expelled = departure.kind == DepartureKind::Expelled;
+            view! {
+                <div class="signout-failed" role="status">
+                    <div class="notice">
+                        <i class=if expelled { "dot signal" } else { "dot member" }></i>
+                        <span>
+                            <b>{move || t().departed(&departure)}</b>
+                            {move || if expelled {
+                                t().expelled_detail
+                            } else {
+                                t().leave_organization.left_detail
+                            }}
+                        </span>
+                    </div>
+                </div>
+            }
+        })}
+        {move || store.with(|app| app.just_founded().map(str::to_owned)).map(|organization| view! {
             <div class="signout-failed" role="status">
                 <div class="notice">
-                    <i class="dot signal"></i>
+                    <i class="dot member"></i>
                     <span>
-                        <b>{move || t().expelled.0} {organization.clone()} {move || t().expelled.1}</b>
-                        {move || t().expelled_detail}
+                        <b>{move || t().found_organization.founded.0} {organization.clone()} {move || t().found_organization.founded.1}</b>
+                        {move || t().found_organization.founded_detail}
+                        <div class="notice-acts">
+                            <a class="btn second" href="/organization" on:click=tab(Route::Organization)>
+                                {move || t().found_organization.see_code}
+                            </a>
+                        </div>
                     </span>
                 </div>
             </div>
@@ -541,27 +577,42 @@ pub fn PlusIcon() -> impl IntoView {
     }
 }
 
-/// Signed in, but expelled from the only organization (D32).
+/// Signed in, but out of the only organization: expelled (D32) or gone on
+/// their own (E18-9).
 #[component]
 fn NotInOrganization() -> impl IntoView {
     let store = store();
     let t = move || store.texts();
-    let organization = move || {
+    let departure = Memo::new(move |_| {
         store.with(|app| match app.screen() {
-            Screen::NotInOrganization { organization } => organization.clone(),
-            _ => String::new(),
+            Screen::NotInOrganization { departure } => departure.clone(),
+            _ => None,
         })
+    });
+    let title = move || match departure.get() {
+        Some(departure) => t().departed(&departure),
+        None => t().leave_organization.none.to_owned(),
+    };
+    let detail = move || match departure.get().map(|departure| departure.kind) {
+        Some(DepartureKind::Expelled) => t().expelled_detail,
+        Some(DepartureKind::Left) => t().leave_organization.left_alone_detail,
+        None => t().leave_organization.none_detail,
     };
     view! {
         <main class="out">
             <Brand/>
             <section>
-                <h1>{move || t().expelled.0} {organization} {move || t().expelled.1}</h1>
-                <p>{move || t().expelled_detail}</p>
+                <h1>{title}</h1>
+                <p>{detail}</p>
                 <div>
                     <button class="btn go" type="button" on:click=move |_| store.send(Msg::JoinOrganizationPressed)>
                         {move || t().join_organization.title}
                     </button>
+                    {move || store.with(|app| app.offers_founding()).then(|| view! {
+                        <button class="btn second" type="button" on:click=move |_| store.send(Msg::FoundOrganizationPressed)>
+                            {move || t().found_organization.title}
+                        </button>
+                    })}
                 </div>
             </section>
             <LanguageSwitch/>

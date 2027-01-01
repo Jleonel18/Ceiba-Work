@@ -58,8 +58,9 @@ pub use ceiba_wiring::{
 pub use config::{
     AI_API_URL, ALLOWED_ORIGINS, ATTACHMENTS_MAX_MIB, BACKUP_DIR, BACKUP_KEEP, CLIENT_IP_HEADER,
     ConfigError, DATABASE_URL, DEFAULT_LISTEN, DatabaseUrl, GITHUB_API_URL, GITHUB_SYNC_MINUTES,
-    INSECURE_COOKIES, LISTEN, MAIL_FROM, MAX_PASSWORD_CHECKS, METRICS_TOKEN, MailConfig,
-    PUBLIC_URL, SECRET_KEY, SMTP_URL, ServerConfig, WEB_DIR, config_from,
+    INSECURE_COOKIES, LISTEN, MAIL_FROM, MAX_OWNED_ORGANIZATIONS, MAX_PASSWORD_CHECKS,
+    METRICS_TOKEN, MailConfig, PUBLIC_URL, SECRET_KEY, SMTP_URL, ServerConfig, WEB_DIR,
+    config_from,
 };
 
 /// The server's ports use PostgreSQL, the server's only storage engine (D5).
@@ -96,6 +97,9 @@ pub fn http_config(config: &ServerConfig) -> HttpConfig {
         attachment_bytes_per_organization: config
             .attachment_bytes_per_organization
             .or(defaults.attachment_bytes_per_organization),
+        max_owned_organizations: config
+            .max_owned_organizations
+            .unwrap_or(defaults.max_owned_organizations),
         ..defaults
     }
 }

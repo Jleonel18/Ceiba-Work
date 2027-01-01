@@ -284,3 +284,53 @@ Característica: Entregar los eventos de un módulo a otro sin perderlos
     Y se entregan los eventos pendientes
     Entonces "marta" es admin del proyecto "APP"
     Y el proyecto "APP" tiene 2 miembros
+
+  # --- Salir de la organización por cuenta propia (E18-9, D109) ---
+
+  @E18-9
+  Escenario: Quien sale deja sus proyectos al entregarse
+    Cuando "luis" sale de "Acme"
+    Entonces hay 1 evento pendiente para "projects.organization-standing"
+    Y "luis" no puede abrir el proyecto "APP"
+    Cuando se entregan los eventos pendientes
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y se emite el evento "MemberRemoved" del proyecto "APP" por "luis" para "luis"
+    Y no queda ningún evento pendiente para "projects.organization-standing"
+
+  @E18-9
+  Escenario: Si quien sale era el único admin, el owner queda como admin
+    Cuando "marta" sale de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces "marta" no es miembro del proyecto "APP"
+    Y "ana" es admin del proyecto "APP"
+
+  @E18-9
+  Escenario: Al volver no recupera sus proyectos
+    Cuando "luis" sale de "Acme"
+    Y se entregan los eventos pendientes
+    Y "luis" vuelve a "Acme" con el código del equipo
+    Y se entregan los eventos pendientes
+    Entonces "luis" no es miembro del proyecto "APP"
+    Y la copia de projects dice que "luis" puede trabajar en "Acme"
+
+  @E18-9
+  Escenario: Tampoco si vuelve antes de que se entreguen los eventos
+    Cuando "marta" sale de "Acme"
+    Y "marta" vuelve a "Acme" con el código del equipo
+    Y se entregan los eventos pendientes
+    Entonces "marta" no es miembro del proyecto "APP"
+    Y "ana" es admin del proyecto "APP"
+    Y la copia de projects dice que "marta" puede trabajar en "Acme"
+    Y no queda ningún evento pendiente para "projects.organization-standing"
+
+  @E18-9
+  Escenario: Si lo añaden de nuevo al volver, el aviso atrasado de su salida no lo saca
+    Dado que el almacenamiento de projects falla
+    Cuando "luis" sale de "Acme"
+    Y se entregan los eventos pendientes
+    Entonces la entrega informa 1 evento fallido
+    Cuando el almacenamiento de projects vuelve a funcionar
+    Y "luis" vuelve a "Acme" con el código del equipo
+    Y "marta" añade a "luis" al proyecto "APP" como miembro
+    Y se entregan los eventos pendientes
+    Entonces "luis" sigue siendo miembro del proyecto "APP", no admin

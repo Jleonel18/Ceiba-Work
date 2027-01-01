@@ -1929,6 +1929,47 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **El modo local** no cambia: tiene una organización. No cambia la API ni hay migración.
 - **Fuera:** la clave propia de la organización en la dirección, `NORTE/CEI` (E18-10); una campana que sume los avisos de todas (el número de avisos sin leer de cada una en el menú es E9-3); fundar otra (E18-1) y salir de una (E18-9).
 
+## D107 · Crear mi propia organización (E18-1)
+
+- **Decisión (aprobada por el product owner, 2026-12-31):** cualquier cuenta activa crea organizaciones y queda como su owner, como preveía D22. También quien fue expulsado de la única que tenía, desde la pantalla que se lo dice. Crear una cuenta sin código sigue cerrado (E18-7).
+- **Máximo:** para crear otra, cada persona puede ser owner de 5 como mucho. Quien opera el servidor lo cambia con `CEIBA_MAX_OWNED_ORGANIZATIONS`; con 0 nadie crea más que la primera, y la interfaz no lo ofrece (`GET /me` lo dice con `may_found_organizations`). Recibir una por transferencia (D102) no se bloquea, pero cuenta.
+- **De qué avisa la ventana,** antes de crearla: ningún admin puede dar un código al owner si olvida la contraseña (D22), no puede desactivar su cuenta sin transferirla antes (D103) y por ahora no se puede eliminar (E18-6).
+- **Nombre:** lo único que se pide. Dos organizaciones pueden tener el mismo, porque se distinguen por su identificador.
+- **Al crearla:** se abre en «Mis proyectos», con un aviso que lleva a «Organización», donde está su código del equipo, generado solo.
+- **Si se pierde la respuesta:** la ventana dice que quizá se creó y pide recargar antes de volver a intentarlo, porque repetir crearía otra con el mismo nombre.
+- **A la vez:** el máximo, la cuenta activa y su versión de credencial se comprueban en la misma operación que guarda. En PostgreSQL las ordena la fila de la cuenta, así que dos peticiones a la vez nunca pasan del máximo, y de crear y desactivar la cuenta solo se guarda una cosa.
+- **API:** `POST /account/organizations` con `{organization_name}`, que responde 201 con `{organization_id, name}`. Errores: los del nombre (422), `organization_limit_reached` y `changed_meanwhile` (409), `not_allowed` (403). `POST /organizations` queda para la primera persona del servidor. No existe en modo local, y MCP no la ofrece.
+- **Rastro:** `OrganizationFounded`, el evento de la primera (E1-1). Sin migración.
+- **Fuera:** eliminarla (E18-6), cambiar su nombre (E18-8), su clave propia en las direcciones (E18-10) y el registro abierto (E18-7).
+
+## D108 · Cambiar el nombre de la organización (E18-8)
+
+- **Decisión (aprobada por el product owner, 2026-12-31):** el owner y los admins cambian el nombre en «Organización», con «Cambiar nombre» junto al título. Los miembros no ven el botón. Las reglas del nombre son las de siempre: de 1 a 80 caracteres, y dos organizaciones pueden tener el mismo. Ponerle el que ya tiene no cambia nada ni emite nada.
+- **A la vez:** la petición dice qué nombre estaba viendo la persona. Si ya no es ese, un admin recibe `changed_meanwhile`: la ventana dice cómo se llama ahora, conserva lo que escribió y le deja guardar otra vez. **El nombre del owner siempre queda**, llegue antes o después que el del admin: antes, al admin se le avisa; después, lo reemplaza sin preguntar. Un admin que ya vio el nombre del owner puede cambiarlo más adelante.
+- **Lo que no estorba:** regenerar el código del equipo a la vez (E1-8) conserva los dos cambios. A quien expulsan, deja de ser admin o desactiva su cuenta mientras tanto se le responde `not_allowed`.
+- **Si se pierde la respuesta:** guardar otra vez es seguro, porque ya tiene ese nombre.
+- **Quién lo ve:** quien lo cambió, al momento; los demás, al abrir su menú o al recargar. No hay avisos ni historial en pantalla.
+- **API:** `PUT /organizations/{org}/name` con `{name, current_name}`, que responde 200 con `{organization_id, name}`. Errores: los del nombre (422), `not_allowed` (403) y `changed_meanwhile` (409). No existe en modo local, y MCP no la ofrece.
+- **Rastro:** `OrganizationRenamed`, con el nombre anterior, el nuevo y quién lo cambió. Sin migración.
+- **Nombres largos:** uno de una sola palabra larga se parte en el título y se recorta en la barra, en vez de ensanchar la página.
+- **Fuera:** una clave propia en las direcciones (E18-10) y cambiar el nombre en modo local.
+
+## D109 · Salir de la organización por cuenta propia (E18-9)
+
+- **Decisión (aprobada por el product owner, 2026-12-31):** cualquier miembro o admin sale con «Salir de la organización», al final de «Organización». Conserva su cuenta, sus sesiones, sus otras organizaciones y el historial de lo que hizo. El owner no puede: se le dice que antes transfiera la propiedad (D102).
+- **Salir no es ser expulsado:** quien salió vuelve con el código del equipo, siempre como `Member`. A quien expulsaron no le sirve: solo lo readmite el owner o un admin (D22).
+- **Proyectos:** sale de todos los de la organización, como en una expulsión, y donde era el único admin pasa a serlo el owner (D25, D26). Al volver no recupera ninguno. Que el admin de un proyecto lo quitara sigue valiendo aunque salga y vuelva: el código de ese proyecto no le deja entrar (D33). Las tareas que tenía asignadas siguen asignadas.
+- **De qué avisa la ventana,** sin pedir la contraseña: lo que pierde, los nombres de los proyectos donde es el único admin, cuyas tareas verá el owner, y, si es su única organización, que nadie podrá darle un código si olvida la contraseña.
+- **Quién salió, en la lista:** los miembros no lo ven. El owner y los admins sí, en el filtro «Salieron», con su nombre de usuario y sin su correo. Desde ahí pueden **impedir que vuelva**, que es expulsarlo: desde entonces está en «Expulsados».
+- **Un recordatorio sobre el código del equipo:** tras expulsar a alguien o impedir que vuelva, la interfaz dice que podría registrarse con otra cuenta si conserva el código del equipo, y ofrece regenerarlo. No se hace solo, porque el código lo comparte todo el equipo.
+- **Contraseñas:** los admins de una organización de la que la persona salió no pueden darle un código para restablecerla, y uno pendiente deja de servir mientras esté fuera.
+- **Después:** se abre otra de sus organizaciones, con un aviso; si no le queda ninguna, una pantalla para unirse a una o crear la suya. Sus otras pestañas dicen que salió, no que lo expulsaron: una organización que ya no está en `GET /me` es una de la que salió, y la que lo expulsó sigue ahí, con `expelled`.
+- **A la vez:** de salir y ser expulsado, o de salir y aceptar la propiedad, solo se guarda una cosa; la otra recibe `changed_meanwhile`. Una propiedad ofrecida a quien salió deja de valer. Si se pierde la respuesta, la interfaz pregunta quién es la persona y averigua si ya está fuera, en vez de mostrar un error.
+- **API:** `POST /organizations/{org}/departure`, sin cuerpo, que responde 204. Errores: `owner_must_transfer` y `changed_meanwhile` (409), `not_allowed` (403). Impedir que alguien vuelva es `POST /organizations/{org}/members/{username}/expulsion`, el de expulsar, y cada miembro de la lista lleva `left`. No existe en modo local, y MCP no la ofrece.
+- **Rastro:** `MemberLeft`, con quién y cuándo. El módulo `projects` reacciona como a una expulsión, con quien salió como actor.
+- **Almacenamiento:** migración `0054_member_departure`: `ORGANIZATION_MEMBER.left_at`. Deshacerla deja como expulsado a quien había salido, para que nadie vuelva a entrar por retroceder de versión.
+- **Límites aceptados:** un owner que está solo no puede salir hasta que se pueda eliminar la organización (E18-6). Los tokens personales no funcionan mientras la persona está fuera y vuelven a funcionar si regresa. Una cuenta desactivada hay que reactivarla antes de salir.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

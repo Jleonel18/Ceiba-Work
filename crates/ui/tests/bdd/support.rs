@@ -9,7 +9,7 @@ use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, EmailSettings,
     FilterDraft, Gateway, GatewayError, GitHubItem, GitHubItemKind, GitHubProblem,
     GitHubRepository, IssueGitHub, IssueHistoryEntry, IssueHistoryKind, IssueHistoryPage,
-    IssueWatcher, IssuedResetCode, JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken,
+    IssueWatcher, IssuedResetCode, Me, Mode, MyOrganization, NamedOrganization, NewAccessToken,
     NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification, OpenedProject,
     OrganizationId, OrganizationMember, OrganizationPlugins, OrganizationProject, OrganizationRole,
     OwnershipTransfer, OwnershipTransferId, PluginChoice, PluginInfo, ProjectEdit, ProjectGitHub,
@@ -65,6 +65,8 @@ pub enum Call {
     ListMembers,
     TeamCode,
     RegenerateTeamCode,
+    RenameOrganization,
+    LeaveOrganization,
     IssueResetCode,
     Expel,
     ChangeOrganizationRole,
@@ -82,6 +84,7 @@ pub enum Call {
     CreateProject,
     JoinProject,
     JoinOrganization,
+    FoundAnother,
     ListProjectMembers,
     AddProjectMember,
     ChangeProjectRole,
@@ -327,10 +330,14 @@ pub struct FakeServer {
     /// The personal tokens of the person of this browser (E1-12).
     pub access_tokens: RefCell<Vec<AccessTokenInfo>>,
     pub organizations: RefCell<BTreeMap<String, OrganizationId>>,
+    /// The server lets nobody found one more (E18-1).
+    pub no_founding: Cell<bool>,
     pub team_codes: RefCell<BTreeMap<String, String>>,
     /// The role of an account in one organization, by username and name,
     /// where it is not the one of the account (E18-3).
     pub roles: RefCell<HashMap<(String, String), OrganizationRole>>,
+    /// Who left an organization on their own, by username and name (E18-9).
+    pub gone: RefCell<HashSet<(String, String)>>,
     /// The organization whose next answer about a project fails (E18-3).
     pub fails_in: RefCell<Option<String>>,
     /// The only organization the notifications are of; any, by default.
@@ -515,6 +522,37 @@ impl FakeServer {
         let id = self.next_id.get() + 1;
         self.next_id.set(id);
         format!("0190f000-0000-7000-8000-{id:012}")
+    }
+
+    /// The organization goes by another name: what is kept by its name moves.
+    pub fn rename(&self, before: &str, after: &str) {
+        fn moved<V>(kept: &RefCell<BTreeMap<String, V>>, before: &str, after: &str) {
+            let mut kept = kept.borrow_mut();
+            if let Some(value) = kept.remove(before) {
+                kept.insert(after.to_owned(), value);
+            }
+        }
+        moved(&self.organizations, before, after);
+        moved(&self.team_codes, before, after);
+        for account in self.accounts.borrow_mut().values_mut() {
+            if let Some(expelled) = account.organizations.remove(before) {
+                account.organizations.insert(after.to_owned(), expelled);
+            }
+        }
+    }
+
+    /// `username` leaves it on their own, and its projects with it (E18-9).
+    pub fn leave(&self, username: &str, organization: &str) {
+        self.with_account(username, |account| {
+            account.organizations.remove(organization)
+        });
+        let place = (username.to_owned(), organization.to_owned());
+        self.gone.borrow_mut().insert(place);
+        for project in self.projects.borrow_mut().iter_mut() {
+            if project.organization == organization {
+                project.members.remove(username);
+            }
+        }
     }
 
     pub fn add_organization(&self, name: &str) {
@@ -1205,6 +1243,7 @@ impl Gateway for FakeServer {
                     expelled: *expelled,
                 })
                 .collect(),
+            may_found_organizations: !self.no_founding.get() && !self.local.get(),
         })
     }
 
@@ -1393,14 +1432,21 @@ impl Gateway for FakeServer {
             .borrow()
             .iter()
             .filter_map(|(username, account)| {
-                let expelled = *account.organizations.get(&name)?;
-                (manages || !expelled).then(|| OrganizationMember {
+                let gone = self.gone.borrow();
+                let left = gone.contains(&(username.clone(), name.clone()));
+                let expelled = match account.organizations.get(&name) {
+                    Some(expelled) => *expelled,
+                    None if left => false,
+                    None => return None,
+                };
+                (manages || !expelled && !left).then(|| OrganizationMember {
                     account_id: account_of(username),
                     username: username.clone(),
                     role: account.role,
                     active: !account.deactivated,
                     expelled,
-                    email: (manages || *username == me).then(|| account.email.clone()),
+                    left,
+                    email: (manages && !left || *username == me).then(|| account.email.clone()),
                 })
             })
             .collect())
@@ -1427,6 +1473,39 @@ impl Gateway for FakeServer {
         let code = Self::generated(&self.next_team_code, "ZZZZ-YYYY-XXXX".to_owned());
         self.team_codes.borrow_mut().insert(name, code.clone());
         Ok(code)
+    }
+
+    async fn rename_organization(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        seen: &str,
+    ) -> Result<NamedOrganization, GatewayError> {
+        self.enter(Call::RenameOrganization)?;
+        self.managing(organization)?;
+        let (_, before, role) = self.acting(organization)?;
+        if before != name {
+            // The owner's stays, whatever was seen (D108).
+            if before != seen && role != OrganizationRole::Owner {
+                return Err(Self::code("changed_meanwhile"));
+            }
+            self.rename(&before, name);
+        }
+        self.answer(Call::RenameOrganization)?;
+        Ok(NamedOrganization {
+            id: organization.clone(),
+            name: name.to_owned(),
+        })
+    }
+
+    async fn leave_organization(&self, organization: &OrganizationId) -> Result<(), GatewayError> {
+        self.enter(Call::LeaveOrganization)?;
+        let (username, name, role) = self.acting(organization)?;
+        if role == OrganizationRole::Owner {
+            return Err(Self::code("owner_must_transfer"));
+        }
+        self.leave(&username, &name);
+        self.answer(Call::LeaveOrganization)
     }
 
     async fn issue_reset_code(
@@ -1456,6 +1535,8 @@ impl Gateway for FakeServer {
         self.with_account(username, |account| {
             account.organizations.insert(name.clone(), true)
         });
+        let place = (username.to_owned(), name.clone());
+        self.gone.borrow_mut().remove(&place);
         self.transfers
             .borrow_mut()
             .retain(|_, transfer| transfer.recipient != username);
@@ -1787,7 +1868,26 @@ impl Gateway for FakeServer {
         Ok(id)
     }
 
-    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError> {
+    async fn found_another(&self, name: &str) -> Result<NamedOrganization, GatewayError> {
+        self.enter(Call::FoundAnother)?;
+        let username = self.signed_in()?;
+        self.add_organization(name);
+        self.with_account(&username, |account| {
+            account.organizations.insert(name.to_owned(), false)
+        });
+        let place = (username, name.to_owned());
+        self.roles
+            .borrow_mut()
+            .insert(place, OrganizationRole::Owner);
+        let id = self.organizations.borrow()[name].clone();
+        self.answer(Call::FoundAnother)?;
+        Ok(NamedOrganization {
+            id,
+            name: name.to_owned(),
+        })
+    }
+
+    async fn join_organization(&self, code: &str) -> Result<NamedOrganization, GatewayError> {
         self.enter(Call::JoinOrganization)?;
         let username = self.signed_in()?;
         let wanted = normalized_code(code);
@@ -1807,9 +1907,15 @@ impl Gateway for FakeServer {
         self.with_account(&username, |account| {
             account.organizations.insert(name.clone(), false)
         });
+        // Whoever had left comes back as a member (E18-9).
+        let place = (username, name.clone());
+        self.gone.borrow_mut().remove(&place);
+        self.roles
+            .borrow_mut()
+            .insert(place, OrganizationRole::Member);
         let id = self.organizations.borrow()[&name].clone();
         self.answer(Call::JoinOrganization)?;
-        Ok(JoinedOrganization { id, name })
+        Ok(NamedOrganization { id, name })
     }
 
     async fn join_project(

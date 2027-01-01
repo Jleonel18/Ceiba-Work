@@ -233,8 +233,8 @@ impl AccountRepository for PostgresAccountRepository {
         lock_account(&mut transaction, account).await?;
         // Read with everything locked: a membership added while this waited
         // for the account is seen (E18-2).
-        let stored: Vec<(String, String, bool)> = sqlx::query_as(
-            "SELECT organization_id::text, role, expelled_at IS NOT NULL
+        let stored: Vec<(String, String, bool, bool)> = sqlx::query_as(
+            "SELECT organization_id::text, role, expelled_at IS NOT NULL, left_at IS NOT NULL
              FROM organization_member WHERE account_id = $1::uuid",
         )
         .bind(account.id().as_id().to_string())

@@ -22,7 +22,7 @@ Frente a Jira, quien lo usa debe notar tres cosas: es rápido y liviano (abre al
 
 ## Operating Context
 
-- Cada servidor aloja cuentas y organizaciones; una persona puede pertenecer a varias y cambiar de una a otra. Por ahora, solo la primera persona de un servidor puede fundar una (E18-1 dejará que lo haga cualquiera).
+- Cada servidor aloja cuentas y organizaciones; una persona puede pertenecer a varias, cambiar de una a otra o crear la suya.
 - Entrar: inicio de sesión con nombre de usuario y contraseña (E1-3), sesión de 30 días. Registro con el código del equipo (E1-2). Fundar la primera organización en un servidor nuevo (E1-1). Sin recuperación por correo: un owner o admin genera un código de un solo uso (E1-6).
 - Límites de inicio de sesión (E1-11, D28): esperas que crecen tras 5 fallos (429 `too_many_attempts`, con `Retry-After`), límite por dirección (`too_many_requests`) y servidor ocupado (503 `server_busy`). La interfaz debe explicar cada uno.
 - Página principal tras entrar: **Mis proyectos** (E2-2), cambiar de uno a otro y crear uno desde una plantilla (E2-1; en el MVP solo Scrum). Cada proyecto tiene clave (por ejemplo `CEI`), nombre y el rol de la persona en él.

@@ -15,8 +15,8 @@ use crate::application::ports::{
     SaveMemberOutcome, SaveOutcome,
 };
 use crate::domain::{
-    Account, AccountId, Email, IdentityEvent, OrganizationId, OrganizationMember, OrganizationRole,
-    PasswordHash, PasswordReset, PasswordResetId, SessionTokenHash, Username,
+    Absence, Account, AccountId, Email, IdentityEvent, OrganizationId, OrganizationMember,
+    OrganizationRole, PasswordHash, PasswordReset, PasswordResetId, SessionTokenHash, Username,
 };
 
 /// An instant with milliseconds, to catch a storage that drops them.
@@ -207,7 +207,7 @@ fn next(member: &OrganizationMember, role: OrganizationRole, expelled: bool) -> 
         member.organization_id(),
         member.account_id(),
         role,
-        expelled.then(later),
+        expelled.then(|| Absence::Expelled { since: later() }),
         member.revision() + 1,
         member.admission_revision(),
         member.created_at(),
@@ -269,7 +269,21 @@ pub async fn a_code_issued_by_someone_who_changed_is_not_stored<R, O>(
         .await
         .unwrap();
     assert_eq!(outcome, SaveMemberOutcome::Saved);
+    // Another Admin, who left before the save (E18-9).
+    let pedro = account(organizations, "pedro").await;
+    let member = membership(organizations, pedro).await;
+    let mut gone = next(&member, OrganizationRole::Admin, false);
+    let outcome = organizations.save_member(&gone, None, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
+    gone.leave(Id::new_v7(now()), later()).unwrap();
+    let outcome = organizations.save_member(&gone, None, &[]).await.unwrap();
+    assert_eq!(outcome, SaveMemberOutcome::Saved);
     let before = stored_event_ids().await;
+
+    let (reset, event) = issued_by(&gone, luis, "hash-1");
+    let events = std::slice::from_ref(&event);
+    let outcome = resets.save_issued(&reset, &gone, events).await.unwrap();
+    assert_eq!(outcome, SaveIssuedResetOutcome::Stale);
 
     let (reset, event) = issued_by(&admin, luis, "hash-1");
     let events = std::slice::from_ref(&event);

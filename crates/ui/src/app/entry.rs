@@ -427,7 +427,7 @@ impl App {
 
     pub(super) fn logged_out(&mut self) -> Vec<Command> {
         self.session = None;
-        self.joining = None;
+        self.close_organization_windows();
         self.signing_out = None;
         self.last_opened = None;
         self.opening = None;

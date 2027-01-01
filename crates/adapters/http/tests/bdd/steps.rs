@@ -656,7 +656,7 @@ async fn is_admin(world: &mut HttpWorld, username: String) {
         member.organization_id(),
         member.account_id(),
         OrganizationRole::Admin,
-        member.expelled_at(),
+        member.absence(),
         member.revision() + 1,
         member.admission_revision(),
         member.created_at(),

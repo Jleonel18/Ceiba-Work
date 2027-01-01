@@ -12,6 +12,7 @@ pub mod create;
 pub mod csv;
 pub mod email;
 pub mod entry;
+pub mod found_organization;
 pub mod github;
 pub mod join;
 pub mod join_organization;

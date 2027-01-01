@@ -1,6 +1,7 @@
 use ceiba_identity::application::ports::{
-    FoundingOutcome, JoinOutcome, OrganizationRepository, RegisterMemberOutcome, SaveMemberOutcome,
-    SaveOrganizationOutcome, StorageError, TransferOutcome,
+    FoundAnotherOutcome, FoundingOutcome, JoinOutcome, OrganizationRepository,
+    RegisterMemberOutcome, SaveMemberOutcome, SaveOrganizationOutcome, StorageError,
+    TransferOutcome,
 };
 use ceiba_identity::domain::{
     Account, AccountId, IdentityEvent, Organization, OrganizationId, OrganizationMember,
@@ -13,8 +14,9 @@ use super::account::{insert_account, insert_events, username_is_taken};
 use super::{timestamp_from_text, timestamp_to_text};
 use crate::error::storage_error;
 use crate::organization_row::{
-    check_belongs, check_handover, check_offer_is_between, member_from_columns,
-    organization_from_columns, role_to_text, transfer_from_columns,
+    absence_from_columns, absence_to_columns, check_belongs, check_handover,
+    check_offer_is_between, member_from_columns, organization_from_columns, role_to_text,
+    transfer_from_columns,
 };
 
 /// Organizations in the `organization` table of a SQLite database, their
@@ -95,6 +97,30 @@ async fn insert_member_if_new(
     Ok(result.rows_affected() == 1)
 }
 
+/// Whether someone who left is back: their membership is replaced only if it
+/// is still the one they left, one revision behind.
+async fn take_member_back(
+    transaction: &mut Transaction<'_, Sqlite>,
+    member: &OrganizationMember,
+) -> Result<bool, StorageError> {
+    let result = sqlx::query(
+        "UPDATE organization_member
+         SET role = ?3, revision = ?4, admission_revision = ?5, updated_at = ?6, left_at = NULL
+         WHERE organization_id = ?1 AND account_id = ?2 AND revision = ?4 - 1
+           AND left_at IS NOT NULL",
+    )
+    .bind(member.organization_id().as_id().to_string())
+    .bind(member.account_id().as_id().to_string())
+    .bind(role_to_text(member.role()))
+    .bind(i64::from(member.revision()))
+    .bind(i64::from(member.admission_revision()))
+    .bind(timestamp_to_text(member.updated_at()))
+    .execute(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(result.rows_affected() == 1)
+}
+
 /// Whether the organization still has the team code the account was
 /// admitted with. A no-op write, so it takes SQLite's single write lock
 /// first: a regeneration cannot commit between this check and the save of
@@ -139,6 +165,7 @@ async fn is_active_member_at(
            AND organization_member.account_id = ?2
            AND organization_member.revision = ?3
            AND organization_member.expelled_at IS NULL
+           AND organization_member.left_at IS NULL
            AND account.active = 1",
     )
     .bind(member.organization_id().as_id().to_string())
@@ -222,6 +249,31 @@ async fn hand_over(
     Ok(result.rows_affected() == 1)
 }
 
+/// Whether the stored account is active and has the credential version of
+/// this copy, with SQLite's single write lock taken: nothing changes until
+/// the transaction ends.
+async fn lock_unchanged_account(
+    transaction: &mut Transaction<'_, Sqlite>,
+    account: &Account,
+) -> Result<bool, StorageError> {
+    // A write goes first, because it is what takes the lock. It changes
+    // nothing.
+    sqlx::query("UPDATE account SET active = active WHERE id = ?1")
+        .bind(account.id().as_id().to_string())
+        .execute(&mut **transaction)
+        .await
+        .map_err(storage_error)?;
+    let same_account: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM account WHERE id = ?1 AND active = 1 AND credential_version = ?2",
+    )
+    .bind(account.id().as_id().to_string())
+    .bind(i64::from(account.credential_version()))
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(storage_error)?;
+    Ok(same_account.is_some())
+}
+
 impl OrganizationRepository for SqliteOrganizationRepository {
     async fn save_founding(
         &self,
@@ -296,6 +348,50 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         Ok(RegisterMemberOutcome::Saved)
     }
 
+    async fn save_another_founding(
+        &self,
+        account: &Account,
+        organization: &Organization,
+        owner: &OrganizationMember,
+        max_owned: u32,
+        events: &[IdentityEvent],
+    ) -> Result<FoundAnotherOutcome, StorageError> {
+        check_belongs(account, owner, Some(organization.id()))?;
+        // Leaving this function before `commit` rolls everything back.
+        let mut transaction = self.pool.begin().await.map_err(storage_error)?;
+        if !lock_unchanged_account(&mut transaction, account).await? {
+            return Ok(FoundAnotherOutcome::Stale);
+        }
+        let owned: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM organization_member
+             WHERE account_id = ?1 AND role = 'owner'",
+        )
+        .bind(account.id().as_id().to_string())
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        if owned >= i64::from(max_owned) {
+            return Ok(FoundAnotherOutcome::TooMany);
+        }
+        sqlx::query(
+            "INSERT INTO organization (id, name, team_code, revision, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(organization.id().as_id().to_string())
+        .bind(organization.name().as_str())
+        .bind(organization.team_code().to_string())
+        .bind(i64::from(organization.revision()))
+        .bind(timestamp_to_text(organization.created_at()))
+        .bind(timestamp_to_text(organization.updated_at()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage_error)?;
+        insert_member(&mut transaction, owner).await?;
+        insert_events(&mut transaction, events).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(FoundAnotherOutcome::Saved)
+    }
+
     async fn save_joined_member(
         &self,
         account: &Account,
@@ -306,22 +402,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         check_belongs(account, member, None)?;
         // Leaving this function before `commit` rolls everything back.
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
-        // A write goes first: it takes SQLite's single write lock, so nothing
-        // changes between the checks and the save. It changes nothing.
-        sqlx::query("UPDATE account SET active = active WHERE id = ?1")
-            .bind(account.id().as_id().to_string())
-            .execute(&mut *transaction)
-            .await
-            .map_err(storage_error)?;
-        let same_account: Option<bool> = sqlx::query_scalar(
-            "SELECT true FROM account WHERE id = ?1 AND active = 1 AND credential_version = ?2",
-        )
-        .bind(account.id().as_id().to_string())
-        .bind(i64::from(account.credential_version()))
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(storage_error)?;
-        if same_account.is_none() {
+        if !lock_unchanged_account(&mut transaction, account).await? {
             return Ok(JoinOutcome::Stale);
         }
         if !still_has_team_code(&mut transaction, member.organization_id(), team_code).await? {
@@ -332,7 +413,12 @@ impl OrganizationRepository for SqliteOrganizationRepository {
                 Err(storage_error("the organization is not stored"))
             };
         }
-        if !insert_member_if_new(&mut transaction, member).await? {
+        let admitted = if member.revision() == OrganizationMember::FIRST_REVISION {
+            insert_member_if_new(&mut transaction, member).await?
+        } else {
+            take_member_back(&mut transaction, member).await?
+        };
+        if !admitted {
             return Ok(JoinOutcome::AlreadyMember);
         }
         insert_events(&mut transaction, events).await?;
@@ -388,6 +474,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
                      AND organization_member.account_id = ?6
                      AND organization_member.revision = ?7
                      AND organization_member.expelled_at IS NULL
+                     AND organization_member.left_at IS NULL
                      AND account.active = 1
                )",
         )
@@ -432,7 +519,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         account_id: AccountId,
     ) -> Result<Option<OrganizationMember>, StorageError> {
         let row = sqlx::query(
-            "SELECT organization_id, account_id, role, expelled_at, revision, admission_revision, created_at, updated_at
+            "SELECT organization_id, account_id, role, expelled_at, left_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = ?1 AND account_id = ?2",
         )
@@ -449,7 +536,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         organization_id: OrganizationId,
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
-            "SELECT organization_id, account_id, role, expelled_at, revision, admission_revision, created_at, updated_at
+            "SELECT organization_id, account_id, role, expelled_at, left_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE organization_id = ?1",
         )
@@ -465,7 +552,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         account_id: AccountId,
     ) -> Result<Vec<OrganizationMember>, StorageError> {
         let rows = sqlx::query(
-            "SELECT organization_id, account_id, role, expelled_at, revision, admission_revision, created_at, updated_at
+            "SELECT organization_id, account_id, role, expelled_at, left_at, revision, admission_revision, created_at, updated_at
              FROM organization_member
              WHERE account_id = ?1",
         )
@@ -489,6 +576,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         }
         let mut transaction = self.pool.begin().await.map_err(storage_error)?;
 
+        let (expelled_at, left_at) = absence_to_columns(member.absence());
         // One statement, so check and save are atomic: only the stored
         // member one revision behind is updated, and only while the actor's
         // membership is the one it was authorized with and its account is
@@ -498,7 +586,8 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         // error.
         let result = sqlx::query(
             "UPDATE organization_member
-             SET role = ?3, revision = ?4, updated_at = ?5, expelled_at = ?6, admission_revision = ?7
+             SET role = ?3, revision = ?4, updated_at = ?5, expelled_at = ?6, admission_revision = ?7,
+                 left_at = ?10
              WHERE organization_id = ?1 AND account_id = ?2 AND revision = ?4 - 1
                AND (role <> 'owner' OR ?3 = 'owner')
                AND (?8 IS NULL OR EXISTS (
@@ -508,6 +597,7 @@ impl OrganizationRepository for SqliteOrganizationRepository {
                      AND acting.account_id = ?8
                      AND acting.revision = ?9
                      AND acting.expelled_at IS NULL
+                     AND acting.left_at IS NULL
                      AND account.active = 1
                ))",
         )
@@ -516,10 +606,11 @@ impl OrganizationRepository for SqliteOrganizationRepository {
         .bind(role_to_text(member.role()))
         .bind(i64::from(member.revision()))
         .bind(timestamp_to_text(member.updated_at()))
-        .bind(member.expelled_at().map(timestamp_to_text))
+        .bind(expelled_at.map(timestamp_to_text))
         .bind(i64::from(member.admission_revision()))
         .bind(actor.map(|actor| actor.account_id().as_id().to_string()))
         .bind(actor.map(|actor| i64::from(actor.revision())))
+        .bind(left_at.map(timestamp_to_text))
         .execute(&mut *transaction)
         .await
         .map_err(storage_error)?;
@@ -693,6 +784,8 @@ fn member_from_row(row: &SqliteRow) -> Result<OrganizationMember, StorageError> 
     let account_id: String = row.try_get("account_id").map_err(storage_error)?;
     let role: String = row.try_get("role").map_err(storage_error)?;
     let expelled_at: Option<String> = row.try_get("expelled_at").map_err(storage_error)?;
+    let left_at: Option<String> = row.try_get("left_at").map_err(storage_error)?;
+    let instant = |text: Option<String>| text.as_deref().map(timestamp_from_text).transpose();
     let revision: i64 = row.try_get("revision").map_err(storage_error)?;
     let admission_revision: i64 = row.try_get("admission_revision").map_err(storage_error)?;
     let created_at: String = row.try_get("created_at").map_err(storage_error)?;
@@ -701,10 +794,7 @@ fn member_from_row(row: &SqliteRow) -> Result<OrganizationMember, StorageError> 
         &organization_id,
         &account_id,
         &role,
-        expelled_at
-            .as_deref()
-            .map(timestamp_from_text)
-            .transpose()?,
+        absence_from_columns(instant(expelled_at)?, instant(left_at)?)?,
         revision,
         admission_revision,
         timestamp_from_text(&created_at)?,

@@ -8,7 +8,7 @@ An open source, Jira-style project and issue tracker written in Rust. Built to b
 - **Server for teams**, self-hosted or in the cloud, with PostgreSQL and real-time changes.
 - **Browser**, as a client of the server.
 
-Each server hosts accounts and organizations: a person has a single account on the server and works in the organizations they belong to. They can join several and switch between them. For now, only the first person on a server can found an organization; creating more will come with E18-1.
+Each server hosts accounts and organizations: a person has a single account on the server and works in the organizations they belong to. They can join several, switch between them and create their own.
 
 GitHub, artificial intelligence and email are integrated as plugins.
 
@@ -57,6 +57,7 @@ The API is served at `http://127.0.0.1:8080/api/v1` (decision D27). Environment 
 | `CEIBA_BACKUP_DIR`          | Folder where the server leaves a backup of its database every day (D68).                                           | no backups       |
 | `CEIBA_BACKUP_KEEP`         | How many daily backups are kept.                                                                                   | `7`              |
 | `CEIBA_ATTACHMENTS_MAX_MIB` | How many MiB the files attached in each organization may weigh together (D82).                                     | `1024`           |
+| `CEIBA_MAX_OWNED_ORGANIZATIONS` | How many organizations a person may own to found one more (D107); with `0`, nobody founds any besides the first one. | `5` |
 
 An invalid value stops the server at startup with a message saying which variable is wrong.
 

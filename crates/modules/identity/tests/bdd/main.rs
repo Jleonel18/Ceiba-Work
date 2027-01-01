@@ -7,8 +7,11 @@
 
 mod access_tokens;
 mod activation;
+mod founding;
 mod joining;
+mod leaving;
 mod ownership;
+mod renaming;
 mod steps;
 mod support;
 
@@ -103,6 +106,21 @@ pub struct IdentityWorld {
     pub other_organization: Option<OrganizationId>,
     pub joining: Option<Result<(), ceiba_identity::application::JoinOrganizationError>>,
     pub simultaneous_joins: Vec<Result<(), ceiba_identity::application::JoinOrganizationError>>,
+    /// How many organizations a person may own, when the scenario says it,
+    /// and the result of the last attempt to found one more (E18-1).
+    pub max_owned: Option<u32>,
+    pub founding: Option<Result<(), ceiba_identity::application::FoundAnotherOrganizationError>>,
+    pub simultaneous_foundings:
+        Vec<Result<(), ceiba_identity::application::FoundAnotherOrganizationError>>,
+    /// Result of the last attempt to rename the organization, as its name,
+    /// and of two attempts at the same time (E18-8).
+    pub renaming: Option<Result<String, ceiba_identity::application::RenameOrganizationError>>,
+    pub simultaneous_renamings:
+        Vec<Result<String, ceiba_identity::application::RenameOrganizationError>>,
+    /// Result of the last attempt to leave the organization, and of two
+    /// attempts at the same time (E18-9).
+    pub leaving: Option<Result<(), ceiba_identity::application::LeaveOrganizationError>>,
+    pub simultaneous_leavings: Vec<Result<(), ceiba_identity::application::LeaveOrganizationError>>,
     /// Whether each of two things done at the same time was saved.
     pub saved_at_once: Vec<bool>,
     /// Results of two expulsions attempted at the same time.

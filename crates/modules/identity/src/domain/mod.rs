@@ -26,9 +26,9 @@ pub use events::IdentityEvent;
 pub use known_device::{KnownDevice, KnownDeviceId};
 pub use login_attempts::{AttemptCounter, AttemptDecision, LoginAttempts, LoginThrottlePolicy};
 pub use organization::{
-    ChangeRoleViolation, ExpelViolation, Organization, OrganizationAction, OrganizationId,
-    OrganizationMember, OrganizationName, OrganizationNameViolation, OrganizationRole,
-    ReadmitViolation, WrongTeamCode,
+    Absence, ChangeRoleViolation, ExpelViolation, LeaveViolation, NameChangedMeanwhile,
+    Organization, OrganizationAction, OrganizationId, OrganizationMember, OrganizationName,
+    OrganizationNameViolation, OrganizationRole, ReadmitViolation, ReturnViolation, WrongTeamCode,
 };
 pub use ownership_transfer::{
     NoPendingTransfer, OfferViolation, OwnershipTransfer, OwnershipTransferId,

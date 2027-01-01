@@ -31,6 +31,7 @@ pub const METRICS_TOKEN: &str = "CEIBA_METRICS_TOKEN";
 pub const BACKUP_DIR: &str = "CEIBA_BACKUP_DIR";
 pub const BACKUP_KEEP: &str = "CEIBA_BACKUP_KEEP";
 pub const ATTACHMENTS_MAX_MIB: &str = "CEIBA_ATTACHMENTS_MAX_MIB";
+pub const MAX_OWNED_ORGANIZATIONS: &str = "CEIBA_MAX_OWNED_ORGANIZATIONS";
 pub const SECRET_KEY: &str = "CEIBA_SECRET_KEY";
 pub const PLUGINS: &str = "CEIBA_PLUGINS";
 pub const AI_API_URL: &str = "CEIBA_AI_API_URL";
@@ -110,6 +111,10 @@ pub struct ServerConfig {
     /// organization may weigh together (E4-6, D82). `None` keeps the
     /// adapter's default.
     pub attachment_bytes_per_organization: Option<u64>,
+    /// `CEIBA_MAX_OWNED_ORGANIZATIONS`: how many organizations a person may
+    /// own to found one more (E18-1, D107); 0, nobody founds any. `None`
+    /// keeps the adapter's default.
+    pub max_owned_organizations: Option<u32>,
     /// The plugins of this installation (E11-1, D79): `CEIBA_PLUGINS`.
     /// Unset, all of them.
     pub plugins: InstalledPlugins,
@@ -145,6 +150,7 @@ pub enum ConfigError {
     InvalidMaxPasswordChecks(String),
     InvalidBackupKeep(String),
     InvalidAttachmentsMax(String),
+    InvalidMaxOwnedOrganizations(String),
     UnknownPlugin(String),
     /// The first needs the second, which is not in the list.
     PluginNeeds(&'static str, &'static str),
@@ -209,6 +215,10 @@ impl fmt::Display for ConfigError {
             Self::InvalidAttachmentsMax(value) => write!(
                 formatter,
                 "{ATTACHMENTS_MAX_MIB} must be a positive whole number of MiB, not {value:?}"
+            ),
+            Self::InvalidMaxOwnedOrganizations(value) => write!(
+                formatter,
+                "{MAX_OWNED_ORGANIZATIONS} must be a whole number, 0 for none, not {value:?}"
             ),
             Self::UnknownPlugin(value) => {
                 let known = Plugin::ALL.map(Plugin::id).join(",");
@@ -412,6 +422,14 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
             .map_err(|_| ConfigError::InvalidBackupKeep(value))?,
     };
 
+    let max_owned_organizations = match var(MAX_OWNED_ORGANIZATIONS) {
+        None => None,
+        Some(value) => match value.parse() {
+            Ok(most) => Some(most),
+            Err(_) => return Err(ConfigError::InvalidMaxOwnedOrganizations(value)),
+        },
+    };
+
     let attachment_bytes_per_organization = match var(ATTACHMENTS_MAX_MIB) {
         None => None,
         Some(value) => match value.parse::<u64>().map(|mib| mib.checked_mul(1024 * 1024)) {
@@ -487,6 +505,7 @@ pub fn config_from(vars: impl Fn(&str) -> Option<String>) -> Result<ServerConfig
         backup_dir: var(BACKUP_DIR).map(PathBuf::from),
         backup_keep,
         attachment_bytes_per_organization,
+        max_owned_organizations,
         plugins,
         github,
         outside,
@@ -590,6 +609,25 @@ mod tests {
             let error = with_url(&[(ATTACHMENTS_MAX_MIB, value)]).unwrap_err();
             assert_eq!(error, ConfigError::InvalidAttachmentsMax(value.to_owned()));
             assert!(error.to_string().contains(ATTACHMENTS_MAX_MIB));
+        }
+    }
+
+    #[test]
+    fn a_person_owns_a_limited_number_of_organizations() {
+        assert_eq!(with_url(&[]).unwrap().max_owned_organizations, None);
+        for (value, expected) in [("0", 0), ("20", 20)] {
+            let config = with_url(&[(MAX_OWNED_ORGANIZATIONS, value)]).unwrap();
+            assert_eq!(config.max_owned_organizations, Some(expected));
+            assert_eq!(
+                crate::http_config(&config).max_owned_organizations,
+                expected
+            );
+        }
+        for value in ["-1", "all", "4294967296"] {
+            let error = with_url(&[(MAX_OWNED_ORGANIZATIONS, value)]).unwrap_err();
+            let expected = ConfigError::InvalidMaxOwnedOrganizations(value.to_owned());
+            assert_eq!(error, expected);
+            assert!(error.to_string().contains(MAX_OWNED_ORGANIZATIONS));
         }
     }
 

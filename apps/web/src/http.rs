@@ -10,7 +10,7 @@ use ceiba_ui::gateway::{
     AccessLevel, AccessTokenInfo, AccessTokenStatus, AccessTokens, AccountId, AiIdea, AiModel,
     AiProvider, AiReply, AiTurn, ChangedIssues, ColumnDraft, DeletedIssues, EmailSettings, Gateway,
     GatewayError, GitHubItem, GitHubItemKind, GitHubProblem, GitHubRepository, IssueGitHub,
-    IssuedResetCode, IssuesChange, JoinedOrganization, Me, Mode, MyOrganization, NewAccessToken,
+    IssuedResetCode, IssuesChange, Me, Mode, MyOrganization, NamedOrganization, NewAccessToken,
     NewAccount, NewOrganization, NewProject, NewSprint, NewWorkspace, Notification,
     NotificationReason, OpenedProject, OrganizationId, OrganizationMember, OrganizationPlugins,
     OrganizationProject, OrganizationRole, OwnershipTransfer, OwnershipTransferId, PluginChoice,
@@ -286,6 +286,7 @@ struct MeBody {
     username: String,
     email: Option<String>,
     organizations: Vec<OrganizationBody>,
+    may_found_organizations: bool,
 }
 
 #[derive(Deserialize)]
@@ -614,6 +615,7 @@ struct MemberBody {
     role: String,
     active: bool,
     expelled: bool,
+    left: bool,
     email: Option<String>,
 }
 
@@ -799,10 +801,29 @@ struct JoinOrganizationBody<'a> {
     team_code: &'a str,
 }
 
+#[derive(Serialize)]
+struct RenameOrganizationBody<'a> {
+    name: &'a str,
+    current_name: &'a str,
+}
+
+#[derive(Serialize)]
+struct FoundAnotherBody<'a> {
+    organization_name: &'a str,
+}
+
 #[derive(Deserialize)]
-struct JoinedOrganizationBody {
+struct NamedOrganizationBody {
     organization_id: String,
     name: String,
+}
+
+fn named(text: &str) -> Result<NamedOrganization, GatewayError> {
+    let body: NamedOrganizationBody = read(text)?;
+    Ok(NamedOrganization {
+        id: OrganizationId(body.organization_id),
+        name: body.name,
+    })
 }
 
 #[derive(Serialize)]
@@ -1427,16 +1448,18 @@ impl Gateway for HttpGateway {
         send("POST", "/organizations", Some(body)).await.map(|_| ())
     }
 
-    async fn join_organization(&self, code: &str) -> Result<JoinedOrganization, GatewayError> {
+    async fn join_organization(&self, code: &str) -> Result<NamedOrganization, GatewayError> {
         let body = write(&JoinOrganizationBody { team_code: code })?;
-        fetch("POST", "/organizations/join", Some(body), |text| {
-            let joined: JoinedOrganizationBody = read(&text)?;
-            Ok(JoinedOrganization {
-                id: OrganizationId(joined.organization_id),
-                name: joined.name,
-            })
-        })
-        .await
+        let answer = |text: String| named(&text);
+        fetch("POST", "/organizations/join", Some(body), answer).await
+    }
+
+    async fn found_another(&self, name: &str) -> Result<NamedOrganization, GatewayError> {
+        let body = write(&FoundAnotherBody {
+            organization_name: name,
+        })?;
+        let answer = |text: String| named(&text);
+        fetch("POST", "/account/organizations", Some(body), answer).await
     }
 
     async fn register(&self, account: &NewAccount) -> Result<(), GatewayError> {
@@ -1516,6 +1539,7 @@ impl Gateway for HttpGateway {
                         })
                     })
                     .collect::<Result<_, GatewayError>>()?,
+                may_found_organizations: body.may_found_organizations,
             })
         })
         .await
@@ -1668,6 +1692,7 @@ impl Gateway for HttpGateway {
                         username: member.username,
                         active: member.active,
                         expelled: member.expelled,
+                        left: member.left,
                         email: member.email,
                     })
                 })
@@ -1683,6 +1708,25 @@ impl Gateway for HttpGateway {
             Ok(body.team_code)
         })
         .await
+    }
+
+    async fn rename_organization(
+        &self,
+        organization: &OrganizationId,
+        name: &str,
+        seen: &str,
+    ) -> Result<NamedOrganization, GatewayError> {
+        let path = organization_path(organization, "/name");
+        let body = write(&RenameOrganizationBody {
+            name,
+            current_name: seen,
+        })?;
+        fetch("PUT", &path, Some(body), |text| named(&text)).await
+    }
+
+    async fn leave_organization(&self, organization: &OrganizationId) -> Result<(), GatewayError> {
+        let path = organization_path(organization, "/departure");
+        send("POST", &path, None).await.map(|_| ())
     }
 
     async fn regenerate_team_code(

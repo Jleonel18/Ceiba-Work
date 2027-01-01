@@ -104,6 +104,12 @@ pub(crate) fn decode_identity_event(
             account_id: account("account_id")?,
             occurred_at,
         },
+        "MemberLeft" => IdentityEvent::MemberLeft {
+            event_id,
+            organization_id: organization()?,
+            account_id: account("account_id")?,
+            occurred_at,
+        },
         "MemberExpelled" => IdentityEvent::MemberExpelled {
             event_id,
             organization_id: organization()?,
@@ -718,6 +724,16 @@ mod tests {
     #[test]
     fn a_member_joined_event_survives_the_row() {
         round_trip(IdentityEvent::MemberJoinedOrganization {
+            event_id: new_id(),
+            organization_id: OrganizationId::new(new_id()),
+            account_id: account(),
+            occurred_at: now(),
+        });
+    }
+
+    #[test]
+    fn a_member_left_event_survives_the_row() {
+        round_trip(IdentityEvent::MemberLeft {
             event_id: new_id(),
             organization_id: OrganizationId::new(new_id()),
             account_id: account(),

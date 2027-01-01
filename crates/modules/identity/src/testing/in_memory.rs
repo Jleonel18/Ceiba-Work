@@ -8,7 +8,7 @@ use super::in_memory_organizations::InMemoryOrganizationRepository;
 use super::in_memory_password_resets::InMemoryPasswordResetRepository;
 use crate::application::ports::{AccountRepository, SaveOutcome, StorageError};
 use crate::domain::{
-    Account, AccountId, IdentityEvent, Organization, OrganizationMember, OrganizationRole,
+    Absence, Account, AccountId, IdentityEvent, Organization, OrganizationMember, OrganizationRole,
     OwnershipTransfer, PasswordReset, Username,
 };
 
@@ -99,8 +99,18 @@ impl State {
             .then_some(Taken::Email)
     }
 
+    /// Whether the stored account is active and has the credential version of
+    /// this copy. Called under the lock, together with the write it guards.
+    pub(super) fn account_unchanged(&self, account: &Account) -> bool {
+        self.accounts.iter().any(|stored| {
+            stored.id() == account.id()
+                && stored.is_active()
+                && stored.credential_version() == account.credential_version()
+        })
+    }
+
     /// Whether `actor`, the membership a change was authorized with, is
-    /// still the stored one: at the same revision, not expelled, and with
+    /// still the stored one: at the same revision, present, and with
     /// its account active. Called under the lock, together with the write
     /// it guards.
     pub(super) fn actor_unchanged(&self, actor: &OrganizationMember) -> bool {
@@ -108,7 +118,7 @@ impl State {
             m.organization_id() == actor.organization_id()
                 && m.account_id() == actor.account_id()
                 && m.revision() == actor.revision()
-                && !m.is_expelled()
+                && m.is_present()
         });
         membership
             && self
@@ -227,9 +237,15 @@ impl AccountRepository for InMemoryAccountRepository {
             .filter(|member| member.account_id() == account.id())
             .any(|member| {
                 let known = memberships.iter().any(|known| {
-                    known.organization_id() == member.organization_id() && !known.is_expelled()
+                    known.organization_id() == member.organization_id() && known.is_present()
                 });
-                member.role() == OrganizationRole::Owner || !(member.is_expelled() || known)
+                // Who left since it was checked has nobody there to reset it.
+                let stands = match member.absence() {
+                    None => known,
+                    Some(Absence::Expelled { .. }) => true,
+                    Some(Absence::Left { .. }) => !known,
+                };
+                member.role() == OrganizationRole::Owner || !stands
             });
         if refused {
             return Ok(SaveOutcome::Stale);

@@ -1930,6 +1930,47 @@ Date of this round: November 10, 2026.
 - **Local mode** does not change: it has one organization. There is no change to the API and no migration.
 - **Out:** the organization's own key in the address, `NORTE/CEI` (E18-10); a bell that adds up the notifications of all of them (the unread count of each one in the menu is E9-3); founding another (E18-1) and leaving one (E18-9).
 
+## D107 · Creating one's own organization (E18-1)
+
+- **Decision (approved by the product owner, 2026-12-31):** any active account creates organizations and becomes their owner, as D22 foresaw. Also whoever was expelled from their only one, from the screen that tells them. Creating an account without a code stays closed (E18-7).
+- **Limit:** each person can be the owner of 5 at most to create another. Whoever runs the server changes it with `CEIBA_MAX_OWNED_ORGANIZATIONS`; with 0 nobody creates any besides the first one, and the interface does not offer it (`GET /me` says so with `may_found_organizations`). Receiving one by transfer (D102) is not blocked, but it counts.
+- **What the window warns about,** before creating: no admin can give the owner a code if they forget the password (D22), they cannot deactivate their account without transferring it first (D103), and for now it cannot be deleted (E18-6).
+- **Name:** the only thing asked. Two organizations may have the same one, since they are told apart by their identifier.
+- **On creating it:** it opens on "My projects", with a notice that leads to "Organization", where its team code is, generated on its own.
+- **If the answer is lost:** the window says that it may have been created and asks to reload before trying again, because repeating would create another with the same name.
+- **At the same time:** the limit, the active account and its credential version are checked in the same operation that saves. In PostgreSQL the account's row orders them, so two requests at once never pass the limit, and of creating and deactivating the account only one is saved.
+- **API:** `POST /account/organizations` with `{organization_name}`, which answers 201 with `{organization_id, name}`. Errors: those of the name (422), `organization_limit_reached` and `changed_meanwhile` (409), `not_allowed` (403). `POST /organizations` stays for the first person of the server. It does not exist in local mode, and MCP does not offer it.
+- **Trace:** `OrganizationFounded`, the event of the first one (E1-1). No migration.
+- **Out:** deleting it (E18-6), changing its name (E18-8), its own key in the addresses (E18-10) and open sign-up (E18-7).
+
+## D108 · Changing the name of the organization (E18-8)
+
+- **Decision (approved by the product owner, 2026-12-31):** the owner and the admins change the name in "Organization", with "Change name" next to the title. Members do not see the button. The rules of the name are the usual ones: 1 to 80 characters, and two organizations may have the same one. Giving it the name it already has changes nothing and emits nothing.
+- **At the same time:** the request says which name the person was looking at. If it is no longer that one, an admin gets `changed_meanwhile`: the window says what it is called now, keeps what they wrote and lets them save again. **The owner's name always stays**, whether it arrives before or after the admin's: before, the admin is told; after, it replaces it without asking. An admin who has already seen the owner's name may change it later.
+- **What does not get in the way:** regenerating the team code at the same time (E1-8) keeps both changes. Whoever is expelled, stops being an admin or deactivates their account meanwhile gets `not_allowed`.
+- **If the answer is lost:** saving again is safe, since it already has that name.
+- **Who sees it:** whoever changed it, at once; everyone else, on opening their menu or reloading. There are no notifications and no history on screen.
+- **API:** `PUT /organizations/{org}/name` with `{name, current_name}`, which answers 200 with `{organization_id, name}`. Errors: those of the name (422), `not_allowed` (403) and `changed_meanwhile` (409). It does not exist in local mode, and MCP does not offer it.
+- **Trace:** `OrganizationRenamed`, with the previous name, the new one and who changed it. No migration.
+- **Long names:** one of a single long word breaks in the title and is cut in the bar, instead of widening the page.
+- **Out:** a key of its own in the addresses (E18-10) and changing the name in local mode.
+
+## D109 · Leaving the organization on one's own (E18-9)
+
+- **Decision (approved by the product owner, 2026-12-31):** any member or admin leaves from "Leave the organization", at the end of "Organization". Their account, their sessions, their other organizations and the history of what they did stay. The owner cannot: they are told to transfer the ownership first (D102).
+- **Leaving is not being expelled:** whoever left comes back with the team code, always as `Member`. Whoever was expelled does not: only the owner or an admin readmits them (D22).
+- **Projects:** they leave all those of the organization, as in an expulsion, and where they were the only admin the owner becomes one (D25, D26). On coming back they recover none. Having been removed from a project by its admin lasts through leaving and coming back: its code still does not let them in (D33). The issues assigned to them stay assigned.
+- **What the window warns about,** without asking for the password: what they lose, the names of the projects where they are the only admin, whose issues the owner will see, and, if it is their only organization, that nobody will be able to give them a code if they forget the password.
+- **Who left, in the list:** members do not see them. The owner and the admins do, in the filter "Left", with their username and without their email. From there they can **keep them from coming back**, which is expelling them: from then on they are in "Expelled".
+- **A reminder about the team code:** after expelling someone or keeping them from coming back, the interface says that they could sign up with another account if they still have the team code, and offers to regenerate it. It is not done on its own, since the code is shared by the whole team.
+- **Passwords:** the admins of an organization the person left cannot give them a code to reset it, and a pending one stops working while they are out.
+- **Afterwards:** another of their organizations opens, with a notice; without any, a screen to join one or create their own. Their other tabs say that they left, not that they were expelled: an organization that is no longer in `GET /me` was left, and one that expelled them is still there, with `expelled`.
+- **At the same time:** of leaving and being expelled, or of leaving and accepting the ownership, only one is saved; the other gets `changed_meanwhile`. An ownership offered to whoever left is no longer valid. If the answer is lost, the interface asks who the person is and learns whether they are out, instead of showing an error.
+- **API:** `POST /organizations/{org}/departure`, without a body, which answers 204. Errors: `owner_must_transfer` and `changed_meanwhile` (409), `not_allowed` (403). Keeping someone from coming back is `POST /organizations/{org}/members/{username}/expulsion`, the one of expelling, and each member of the list has `left`. It does not exist in local mode, and MCP does not offer it.
+- **Trace:** `MemberLeft`, with who and when. The `projects` module reacts to it as to an expulsion, with whoever left as the actor.
+- **Storage:** migration `0054_member_departure`: `ORGANIZATION_MEMBER.left_at`. Undoing it leaves whoever had left as expelled, so that nobody gets back in by going back a version.
+- **Accepted limits:** an owner who is alone cannot leave until the organization can be deleted (E18-6). Personal tokens do not work while the person is out, and work again if they come back. A deactivated account has to be reactivated before leaving.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.

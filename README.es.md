@@ -8,7 +8,7 @@ Gestor de proyectos y tareas open source al estilo de Jira, escrito en Rust. Pen
 - **Servidor para equipos**, autoalojado o en la nube, con PostgreSQL y cambios en tiempo real.
 - **Navegador**, como cliente del servidor.
 
-Cada servidor aloja cuentas y organizaciones: una persona tiene una sola cuenta en el servidor y trabaja en las organizaciones a las que pertenece. Puede unirse a varias y cambiar de una a otra. Por ahora, solo la primera persona de un servidor puede fundar una organización; crear más llegará con E18-1.
+Cada servidor aloja cuentas y organizaciones: una persona tiene una sola cuenta en el servidor y trabaja en las organizaciones a las que pertenece. Puede unirse a varias, cambiar de una a otra y crear la suya.
 
 GitHub, inteligencia artificial y correo se integran como plugins.
 
@@ -57,6 +57,7 @@ La API queda en `http://127.0.0.1:8080/api/v1` (decisión D27). Variables de ent
 | `CEIBA_BACKUP_DIR`          | Carpeta en la que el servidor deja cada día una copia de su base (D68).                                                     | sin copias        |
 | `CEIBA_BACKUP_KEEP`         | Cuántas copias diarias se conservan.                                                                                        | `7`               |
 | `CEIBA_ATTACHMENTS_MAX_MIB` | Cuántos MiB pueden pesar juntos los archivos adjuntos de cada organización (D82).                                           | `1024`            |
+| `CEIBA_MAX_OWNED_ORGANIZATIONS` | De cuántas organizaciones puede ser owner una persona para crear otra (D107); con `0`, nadie crea más que la primera. | `5` |
 
 Un valor no válido detiene el servidor al arrancar con un mensaje que dice qué variable falla.
 

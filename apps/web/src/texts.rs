@@ -7,8 +7,10 @@
 //! in between, as it changes.
 
 use ceiba_ui::Language;
+use ceiba_ui::app::{Departure, DepartureKind};
 use ceiba_ui::gateway::{Failure, OrganizationRole, ProjectRole, ProjectTemplate, SessionStatus};
 use ceiba_ui::screens::create::{KeyError, NAME_MAX_LENGTH, NameError};
+use ceiba_ui::screens::found_organization::FoundOrganizationNotice;
 use ceiba_ui::screens::join::JoinNotice;
 use ceiba_ui::screens::join_organization::JoinOrganizationNotice;
 use ceiba_ui::screens::login::LoginNotice;
@@ -23,6 +25,67 @@ pub struct Notice {
 /// The words before and after a value.
 pub type Around = (&'static str, &'static str);
 
+/// Changing the name of the organization (E18-8, D108).
+#[derive(Debug)]
+pub struct RenameOrganizationTexts {
+    pub button: &'static str,
+    pub title: &'static str,
+    pub help: &'static str,
+    pub save: &'static str,
+    pub changed: &'static str,
+    /// Around the name it has now.
+    pub now_named: Around,
+    /// When the name it has now could not be read.
+    pub check_name: &'static str,
+    /// Around its new name.
+    pub renamed: Around,
+    pub renamed_detail: &'static str,
+}
+
+/// Leaving the organization, and who left it (E18-9, D109).
+#[derive(Debug)]
+pub struct LeaveOrganizationTexts {
+    pub title: &'static str,
+    pub help: &'static str,
+    /// What the owner has to do first.
+    pub owner: Notice,
+    pub owner_detail_become: &'static str,
+    /// Around the name of the organization.
+    pub window_title: Around,
+    pub window_help: &'static str,
+    pub consequences: [&'static str; 2],
+    /// The last one: the person has others, or this is the only one.
+    pub others: &'static str,
+    pub only_one: &'static str,
+    pub checking: &'static str,
+    /// Before the names of the projects where the person is the only admin.
+    pub projects: &'static str,
+    /// Which ones could not be looked up.
+    pub projects_unknown: &'static str,
+    pub changed: Notice,
+    /// Around the name of the organization.
+    pub left: Around,
+    /// With another organization open.
+    pub left_detail: &'static str,
+    /// Without any.
+    pub left_alone_detail: &'static str,
+    pub none: &'static str,
+    pub none_detail: &'static str,
+    // Who left, for the owner and the admins.
+    pub filter: &'static str,
+    pub state: &'static str,
+    pub keep_out: &'static str,
+    /// Around the person.
+    pub keep_out_title: Around,
+    /// Around the name of the organization.
+    pub keep_out_help: Around,
+    pub keep_out_lead: &'static str,
+    /// Around the person and then the organization.
+    pub expelled: (&'static str, &'static str, &'static str),
+    pub expelled_detail: &'static str,
+    pub new_code: &'static str,
+}
+
 /// Joining another organization with its team code (E18-2, D105).
 #[derive(Debug)]
 pub struct JoinOrganizationTexts {
@@ -35,6 +98,23 @@ pub struct JoinOrganizationTexts {
     pub wrong_code: Notice,
     pub already_member: Notice,
     pub expelled: Notice,
+}
+
+/// Founding one's own organization (E18-1, D107).
+#[derive(Debug)]
+pub struct FoundOrganizationTexts {
+    pub title: &'static str,
+    pub help: &'static str,
+    pub no_reset: &'static str,
+    pub no_deactivation: &'static str,
+    pub no_deletion: &'static str,
+    pub create: &'static str,
+    pub limit_reached: Notice,
+    pub outcome_unknown: Notice,
+    /// Around the name of the new one.
+    pub founded: Around,
+    pub founded_detail: &'static str,
+    pub see_code: &'static str,
 }
 
 /// The notice of each kind of failure (E19-3, D64): whether the person can
@@ -494,6 +574,9 @@ pub struct Texts {
     pub expelled: Around,
     pub expelled_detail: &'static str,
     pub join_organization: JoinOrganizationTexts,
+    pub found_organization: FoundOrganizationTexts,
+    pub rename_organization: RenameOrganizationTexts,
+    pub leave_organization: LeaveOrganizationTexts,
 
     // The bar.
     pub sections: &'static str,
@@ -1657,6 +1740,14 @@ impl Texts {
         }
     }
 
+    pub fn found_organization_notice(&self, notice: FoundOrganizationNotice) -> Notice {
+        match notice {
+            FoundOrganizationNotice::LimitReached => self.found_organization.limit_reached,
+            FoundOrganizationNotice::OutcomeUnknown => self.found_organization.outcome_unknown,
+            FoundOrganizationNotice::Failed(failure) => self.failure(failure),
+        }
+    }
+
     pub fn name_error(&self, error: NameError) -> String {
         match error {
             NameError::Missing => self.name_missing.to_owned(),
@@ -1728,6 +1819,15 @@ impl Texts {
             OrganizationRole::Admin => self.role_org_admin,
             OrganizationRole::Member => self.role_org_member,
         }
+    }
+
+    /// That the person is no longer in an organization, and why.
+    pub fn departed(&self, departure: &Departure) -> String {
+        let (before, after) = match departure.kind {
+            DepartureKind::Expelled => self.expelled,
+            DepartureKind::Left => self.leave_organization.left,
+        };
+        format!("{before}{}{after}", departure.organization)
     }
 
     pub fn session_status(&self, status: SessionStatus) -> &'static str {
@@ -2243,6 +2343,77 @@ static SPANISH: Texts = Texts {
 
     expelled: ("Ya no perteneces a ", "."),
     expelled_detail: "Si crees que es un error, habla con un admin de la organización.",
+    rename_organization: RenameOrganizationTexts {
+        button: "Cambiar nombre",
+        title: "Cambiar el nombre de la organización",
+        help: "Lo verán todos sus miembros. El código del equipo y los proyectos siguen igual.",
+        save: "Guardar nombre",
+        changed: "Alguien cambió el nombre mientras tanto.",
+        now_named: (
+            "Ahora se llama «",
+            "». Guarda otra vez si quieres cambiarlo por el tuyo.",
+        ),
+        check_name: "No pudimos leer cómo se llama ahora. Guarda otra vez para volver a comprobarlo.",
+        renamed: ("La organización ahora se llama ", "."),
+        renamed_detail: "Los demás lo verán al abrir su menú o al recargar la página.",
+    },
+    leave_organization: LeaveOrganizationTexts {
+        title: "Salir de la organización",
+        help: "Tu cuenta sigue abierta y lo que hiciste se queda en la organización.",
+        owner: Notice {
+            title: "Como owner, no puedes salir todavía.",
+            detail: "Antes transfiere la propiedad a otra persona, desde las acciones de su fila, y espera a que la acepte.",
+        },
+        owner_detail_become: "Te transfirieron la propiedad mientras tanto. Para salir, antes tienes que transferirla.",
+        window_title: ("Salir de ", ""),
+        window_help: "Para volver necesitarás el código del equipo.",
+        consequences: [
+            "Sales de todos sus proyectos. Si vuelves, entras como miembro y no los recuperas.",
+            "Tus tareas asignadas siguen a tu nombre, y se conserva tu historial.",
+        ],
+        others: "Tu cuenta y tus otras organizaciones siguen igual.",
+        only_one: "Tu cuenta sigue abierta, pero no tienes otra organización. Si olvidas tu contraseña después de salir, ningún admin podrá darte un código: dependerás de quien opera el servidor.",
+        checking: "Comprobando tus proyectos…",
+        projects: "El owner pasará a ser admin, y verá todas sus tareas, en los proyectos donde solo tú eres admin:",
+        projects_unknown: "No pudimos comprobar tus proyectos. Donde seas el único admin, el owner pasará a ser admin y verá todas sus tareas.",
+        changed: Notice {
+            title: "No saliste: algo cambió mientras tanto.",
+            detail: "Sigues en la organización. Vuelve a intentarlo.",
+        },
+        left: ("Saliste de ", "."),
+        left_detail: "Para volver, únete con su código del equipo.",
+        left_alone_detail: "Tu cuenta sigue abierta. Para volver, o para entrar en otra, necesitas un código del equipo.",
+        none: "No perteneces a ninguna organización.",
+        none_detail: "Únete a una con su código del equipo.",
+        filter: "Salieron",
+        state: "Salió",
+        keep_out: "Impedir que vuelva",
+        keep_out_title: ("Impedir que ", " vuelva"),
+        keep_out_help: ("El código del equipo no le servirá para volver a ", "."),
+        keep_out_lead: "Pasa a «Expulsados», desde donde puedes readmitir a esta persona cuando quieras.",
+        expelled: ("", " ya no puede entrar en ", "."),
+        expelled_detail: "Si conserva el código del equipo, podría registrarse con otra cuenta. Un código nuevo lo evita.",
+        new_code: "Regenerar el código del equipo",
+    },
+    found_organization: FoundOrganizationTexts {
+        title: "Crear una organización",
+        help: "Serás su owner y nadie más estará en ella hasta que des su código del equipo.",
+        no_reset: "Si olvidas tu contraseña, ningún admin podrá darte un código para cambiarla.",
+        no_deactivation: "No podrás desactivar tu cuenta sin transferir antes la organización a otra persona.",
+        no_deletion: "Por ahora una organización no se puede eliminar.",
+        create: "Crear organización",
+        limit_reached: Notice {
+            title: "Ya tienes todas las organizaciones que permite este servidor.",
+            detail: "Para crear otra, transfiere antes una de las tuyas a otra persona.",
+        },
+        outcome_unknown: Notice {
+            title: "No sabemos si la organización se creó.",
+            detail: "Recarga la página antes de volver a intentarlo: si se creó, la verás en tu menú.",
+        },
+        founded: ("Ya eres owner de ", "."),
+        founded_detail: "Para que entren más personas, dales su código del equipo.",
+        see_code: "Ver el código",
+    },
     join_organization: JoinOrganizationTexts {
         title: "Unirse a otra organización",
         help: "Escribe su código del equipo. Te lo da su owner o uno de sus admins, y entrarás como miembro.",
@@ -4112,6 +4283,77 @@ static ENGLISH: Texts = Texts {
 
     expelled: ("You no longer belong to ", "."),
     expelled_detail: "If you think this is a mistake, talk to an admin of the organization.",
+    rename_organization: RenameOrganizationTexts {
+        button: "Change name",
+        title: "Change the organization's name",
+        help: "All its members will see it. The team code and the projects stay the same.",
+        save: "Save name",
+        changed: "Someone changed the name in the meantime.",
+        now_named: (
+            "It's now called “",
+            "”. Save again if you want to replace it with yours.",
+        ),
+        check_name: "We couldn't read its current name. Save again to check it once more.",
+        renamed: ("The organization is now called ", "."),
+        renamed_detail: "Everyone else will see it when they open their menu or reload the page.",
+    },
+    leave_organization: LeaveOrganizationTexts {
+        title: "Leave the organization",
+        help: "Your account stays open, and what you did stays in the organization.",
+        owner: Notice {
+            title: "As the owner, you can't leave yet.",
+            detail: "First transfer the ownership to someone else, from the actions of their row, and wait for them to accept it.",
+        },
+        owner_detail_become: "The ownership was transferred to you in the meantime. To leave, you have to transfer it first.",
+        window_title: ("Leave ", ""),
+        window_help: "To come back you'll need the team code.",
+        consequences: [
+            "You leave all its projects. If you come back, you come back as a member and don't get them back.",
+            "The issues assigned to you stay in your name, and your history is kept.",
+        ],
+        others: "Your account and your other organizations stay the same.",
+        only_one: "Your account stays open, but you have no other organization. If you forget your password after leaving, no admin can give you a code: you'll depend on whoever runs the server.",
+        checking: "Checking your projects…",
+        projects: "The owner will become an admin, and see all the issues, of the projects where you're the only admin:",
+        projects_unknown: "We couldn't check your projects. Where you're the only admin, the owner will become an admin and see all the issues.",
+        changed: Notice {
+            title: "You haven't left: something changed in the meantime.",
+            detail: "You're still in the organization. Try again.",
+        },
+        left: ("You left ", "."),
+        left_detail: "To come back, join with its team code.",
+        left_alone_detail: "Your account is still open. To come back, or to join another one, you need a team code.",
+        none: "You don't belong to any organization.",
+        none_detail: "Join one with its team code.",
+        filter: "Left",
+        state: "Left",
+        keep_out: "Keep from coming back",
+        keep_out_title: ("Keep ", " from coming back"),
+        keep_out_help: ("The team code won't let them back into ", "."),
+        keep_out_lead: "They move to «Expelled», from where you can readmit them any time.",
+        expelled: ("", " can no longer get into ", "."),
+        expelled_detail: "If they still have the team code, they could sign up with another account. A new code prevents it.",
+        new_code: "Regenerate the team code",
+    },
+    found_organization: FoundOrganizationTexts {
+        title: "Create an organization",
+        help: "You'll be its owner, and nobody else will be in it until you share its team code.",
+        no_reset: "If you forget your password, no admin can give you a code to change it.",
+        no_deactivation: "You can't deactivate your account without transferring the organization to someone else first.",
+        no_deletion: "For now, an organization can't be deleted.",
+        create: "Create organization",
+        limit_reached: Notice {
+            title: "You already have as many organizations as this server allows.",
+            detail: "To create another, transfer one of yours to someone else first.",
+        },
+        outcome_unknown: Notice {
+            title: "We don't know if the organization was created.",
+            detail: "Reload the page before trying again: if it was, you'll see it in your menu.",
+        },
+        founded: ("You're now the owner of ", "."),
+        founded_detail: "To let more people in, give them its team code.",
+        see_code: "See the code",
+    },
     join_organization: JoinOrganizationTexts {
         title: "Join another organization",
         help: "Enter its team code. Its owner or one of its admins gives it to you, and you'll join as a member.",

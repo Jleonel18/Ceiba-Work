@@ -522,13 +522,13 @@ impl From<StorageError> for RemoveFromOrganizationProjectsError {
     }
 }
 
-/// Use case: reaction to `MemberExpelled` and to `MemberReadmitted` of the
-/// identity module (D25). It removes the account from every project of the
+/// Use case: reaction to `MemberExpelled`, to `MemberReadmitted` and to
+/// `MemberLeft` of the identity module (D25, D109). It removes the account from every project of the
 /// organization where its membership no longer counts: granted before it
-/// was expelled, or before it was readmitted. If it was the only admin of
+/// was expelled, left, was readmitted or came back. If it was the only admin of
 /// one, the Owner of the organization becomes its admin. The composition
-/// root calls it when either event arrives; it has no actor of its own, and
-/// its events carry as actor who expelled or readmitted.
+/// root calls it when any of them arrives; it has no actor of its own, and
+/// its events carry as actor who expelled, readmitted or left.
 ///
 /// First it refreshes this module's copy of whether the account may work
 /// in the organization. A membership that no longer counts stops counting
@@ -572,7 +572,8 @@ where
         }
     }
 
-    /// `actor` expelled `account` from `organization`, or readmitted it.
+    /// `actor` expelled `account` from `organization` or readmitted it, or is
+    /// that account, which left.
     pub async fn execute(
         &self,
         account: AccountId,

@@ -216,7 +216,8 @@ async function offer(page, username) {
     // The page of the previous owner is still open.
     await owner.getByRole('button', { name: 'Cancelar la transferencia', exact: true }).click();
     await says(owner, tag, 'Tu papel ya no te deja hacer esto.');
-    await owner.waitForLoadState('networkidle');
+    // The notice comes first and the list is asked for again afterwards.
+    await row(owner, to).filter({ hasText: 'Owner' }).waitFor({ timeout: 10000 }).catch(() => {});
     check((await row(owner, to).innerText()).includes('Owner'), `${tag}: ${to} is listed as owner`);
     check((await row(owner, from).innerText()).includes('Admin'), `${tag}: ${from} is listed as admin`);
     check(await more(owner, to).count() === 0, `${tag}: and the new owner's row has no menu`);

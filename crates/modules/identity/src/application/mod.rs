@@ -27,8 +27,10 @@ mod find_organization_owner;
 mod forget_ended_credentials;
 mod forget_idle_login_attempts;
 mod forget_unused_known_devices;
+mod found_another_organization;
 mod found_organization;
 mod join_organization;
+mod leave_organization;
 mod list_members;
 mod list_my_organizations;
 mod list_sessions;
@@ -40,6 +42,7 @@ pub mod ports;
 mod reactivate_account;
 mod regenerate_team_code;
 mod register_with_team_code;
+mod rename_organization;
 mod reset_password;
 mod transfer_ownership;
 mod view_my_account;
@@ -67,10 +70,15 @@ pub use forget_ended_credentials::{
 };
 pub use forget_idle_login_attempts::ForgetIdleLoginAttempts;
 pub use forget_unused_known_devices::ForgetUnusedKnownDevices;
+pub use found_another_organization::{
+    AnotherOrganization, DEFAULT_MAX_OWNED_ORGANIZATIONS, FoundAnotherOrganization,
+    FoundAnotherOrganizationError,
+};
 pub use found_organization::{
     FoundOrganization, FoundOrganizationCommand, FoundOrganizationError, FoundedOrganization,
 };
 pub use join_organization::{JoinOrganization, JoinOrganizationError, JoinedOrganization};
+pub use leave_organization::{LeaveOrganization, LeaveOrganizationError};
 pub use list_members::{ListMembers, ListMembersError, MemberSummary};
 pub use list_my_organizations::{ListMyOrganizations, OrganizationSummary};
 pub use list_sessions::{ListSessions, SessionSummary};
@@ -85,6 +93,7 @@ pub use regenerate_team_code::{RegenerateTeamCode, RegenerateTeamCodeError};
 pub use register_with_team_code::{
     RegisterWithTeamCode, RegisterWithTeamCodeCommand, RegisterWithTeamCodeError,
 };
+pub use rename_organization::{RenameOrganization, RenameOrganizationError, RenamedOrganization};
 pub use reset_password::{
     CompletePasswordReset, CompletePasswordResetCommand, CompletePasswordResetError,
     IssuePasswordReset, IssuePasswordResetError, IssuedPasswordReset,

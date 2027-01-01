@@ -66,7 +66,10 @@ pub(crate) async fn regenerate_other_code(world: &IdentityWorld) {
 }
 
 /// The organizations of the person: name, role and whether expelled.
-async fn mine(world: &IdentityWorld, username: &str) -> Vec<(String, OrganizationRole, bool)> {
+pub(crate) async fn mine(
+    world: &IdentityWorld,
+    username: &str,
+) -> Vec<(String, OrganizationRole, bool)> {
     let actor = account_named(world, username).await.id();
     ListMyOrganizations::new(&organizations(world))
         .execute(actor)
@@ -122,7 +125,7 @@ async fn deactivated_while_joining(world: &mut IdentityWorld, username: String, 
     world.joining = Some(join_meanwhile(world, &username, &code, Meanwhile::Deactivated).await);
 }
 
-async fn join_meanwhile(
+pub(crate) async fn join_meanwhile(
     world: &IdentityWorld,
     username: &str,
     code: &str,

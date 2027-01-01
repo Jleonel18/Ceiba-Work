@@ -49,6 +49,7 @@ impl From<ChangeRoleViolation> for ChangeOrganizationRoleError {
             ChangeRoleViolation::IsOwner => Self::TargetIsOwner,
             ChangeRoleViolation::OwnerByTransfer => Self::OwnerByTransfer,
             ChangeRoleViolation::Expelled => Self::MemberExpelled,
+            ChangeRoleViolation::Left => Self::AccountNotFound,
             ChangeRoleViolation::SameRole => Self::SameRole,
         }
     }

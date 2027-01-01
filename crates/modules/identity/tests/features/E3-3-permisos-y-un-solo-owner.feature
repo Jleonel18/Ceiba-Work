@@ -42,6 +42,8 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
       | ana     | puede     | nombrar y quitar admins               |
       | ana     | puede     | transferir la propiedad               |
       | ana     | puede     | responder a una transferencia         |
+      | ana     | puede     | cambiar el nombre                     |
+      | ana     | puede     | salir por su cuenta                   |
       | marta   | puede     | ver quién pertenece                   |
       | marta   | puede     | ver los correos de los miembros       |
       | marta   | puede     | ver el código del equipo              |
@@ -56,6 +58,8 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
       | marta   | puede     | nombrar y quitar admins               |
       | marta   | no puede  | transferir la propiedad               |
       | marta   | puede     | responder a una transferencia         |
+      | marta   | puede     | cambiar el nombre                     |
+      | marta   | puede     | salir por su cuenta                   |
       | luis    | puede     | ver quién pertenece                   |
       | luis    | no puede  | ver los correos de los miembros       |
       | luis    | no puede  | ver el código del equipo              |
@@ -70,6 +74,8 @@ Característica: La organización rechaza lo que el rol no permite y tiene un so
       | luis    | no puede  | nombrar y quitar admins               |
       | luis    | no puede  | transferir la propiedad               |
       | luis    | puede     | responder a una transferencia         |
+      | luis    | no puede  | cambiar el nombre                     |
+      | luis    | puede     | salir por su cuenta                   |
 
   Esquema del escenario: Quien fue expulsado no puede nada, tuviera el rol que tuviera
     Dado que "ana" expulsó a "<persona>"

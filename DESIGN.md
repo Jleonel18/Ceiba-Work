@@ -340,7 +340,7 @@ A modal only for a short task that interrupts on purpose: joining a project, cre
 
 ### Menus
 
-- **Person menu:** the avatar in the bar is a button (with the person's organization, name and an arrow) that opens a menu: a header with name and email, “My account”, the organizations when there are two or more (name, role as a label and a check mark on the open one; long names are cut and a long list scrolls), “Join another organization”, the language (mobile only) and “Sign out”. White surface, 10px corners, rule outline and short shadow; 40px rows with an ink-2 stroke icon; panel on hover.
+- **Person menu:** the avatar in the bar is a button (with the person's organization, name and an arrow) that opens a menu: a header with name and email, “My account”, the organizations when there are two or more (name, role as a label and a check mark on the open one; long names are cut and a long list scrolls), “Join another organization”, “Create an organization” (where the server allows it), the language (mobile only) and “Sign out”. White surface, 10px corners, rule outline and short shadow; 40px rows with an ink-2 stroke icon; panel on hover.
 - **Row menu:** the same menu, opened from a row's “more” button (32px, three drawn dots), with the actions for that person. It closes with Escape or on a click outside.
 - **Row text action:** ink 600 text, without underline, with an orange underline on hover (“Close”, “Remove”, “Leave”, “Readmit”).
 
