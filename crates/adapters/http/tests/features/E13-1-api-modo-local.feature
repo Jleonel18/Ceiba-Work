@@ -65,6 +65,7 @@ Característica: La API dentro del escritorio, en modo local
       | POST /password-resets                                             |
       | POST /organizations/join                                          |
       | POST /account/organizations                                       |
+      | GET /account/notifications                                        |
       | PUT /organizations/{org}/name                                     |
       | POST /organizations/{org}/departure                               |
       | GET /organizations/{org}/team-code                                |

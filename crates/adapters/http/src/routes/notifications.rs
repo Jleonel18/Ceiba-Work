@@ -1,12 +1,13 @@
 //! `/organizations/{org}/notifications`: the bell of whoever asks (E9-2,
-//! D72).
+//! D72). And `/account/notifications`: how many they have unread in each of
+//! their organizations (E9-3, D110).
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, StatusCode};
 use ceiba_kernel::Id;
 use ceiba_notifications::application::{
-    BELL_SIZE, Bell, BellItem, MarkNotificationsRead, ViewBell,
+    BELL_SIZE, Bell, BellError, BellItem, CountUnread, MarkNotificationsRead, ViewBell,
 };
 use ceiba_notifications::domain::{AccountId, NotificationId, OrganizationId};
 use serde::{Deserialize, Serialize};
@@ -94,6 +95,42 @@ pub(crate) async fn show<P: NotificationPorts>(
             unread,
             notifications,
         }),
+    ))
+}
+
+#[derive(Serialize)]
+pub(crate) struct UnreadResponse {
+    /// Those that use the plugin.
+    organizations: Vec<UnreadInResponse>,
+}
+
+#[derive(Serialize)]
+struct UnreadInResponse {
+    id: String,
+    unread: usize,
+}
+
+/// `GET /account/notifications`, on the server only: the desktop has one
+/// organization.
+pub(crate) async fn show_unread<P: NotificationPorts>(
+    State(state): State<AppState<P>>,
+    actor: Actor,
+) -> Result<([(HeaderName, String); 1], Json<UnreadResponse>), ApiError> {
+    let ports = &*state.ports;
+    let counts = CountUnread::new(ports.notifications(), ports.notifications_core())
+        .execute(AccountId::new(actor.account_id.as_id()))
+        .await
+        .map_err(BellError::from)?;
+    let organizations = counts
+        .into_iter()
+        .map(|one| UnreadInResponse {
+            id: wire::id(one.organization.as_id()),
+            unread: one.unread,
+        })
+        .collect();
+    Ok((
+        [session::no_store()],
+        Json(UnreadResponse { organizations }),
     ))
 }
 
