@@ -1954,6 +1954,22 @@ Fecha de esta ronda: 10 de noviembre de 2026.
 - **Nombres largos:** uno de una sola palabra larga se parte en el título y se recorta en la barra, en vez de ensanchar la página.
 - **Fuera:** una clave propia en las direcciones (E18-10) y cambiar el nombre en modo local.
 
+## D109 · Salir de la organización por cuenta propia (E18-9)
+
+- **Decisión (aprobada por el product owner, 2026-12-31):** cualquier miembro o admin sale con «Salir de la organización», al final de «Organización». Conserva su cuenta, sus sesiones, sus otras organizaciones y el historial de lo que hizo. El owner no puede: se le dice que antes transfiera la propiedad (D102).
+- **Salir no es ser expulsado:** quien salió vuelve con el código del equipo, siempre como `Member`. A quien expulsaron no le sirve: solo lo readmite el owner o un admin (D22).
+- **Proyectos:** sale de todos los de la organización, como en una expulsión, y donde era el único admin pasa a serlo el owner (D25, D26). Al volver no recupera ninguno. Que el admin de un proyecto lo quitara sigue valiendo aunque salga y vuelva: el código de ese proyecto no le deja entrar (D33). Las tareas que tenía asignadas siguen asignadas.
+- **De qué avisa la ventana,** sin pedir la contraseña: lo que pierde, los nombres de los proyectos donde es el único admin, cuyas tareas verá el owner, y, si es su única organización, que nadie podrá darle un código si olvida la contraseña.
+- **Quién salió, en la lista:** los miembros no lo ven. El owner y los admins sí, en el filtro «Salieron», con su nombre de usuario y sin su correo. Desde ahí pueden **impedir que vuelva**, que es expulsarlo: desde entonces está en «Expulsados».
+- **Un recordatorio sobre el código del equipo:** tras expulsar a alguien o impedir que vuelva, la interfaz dice que podría registrarse con otra cuenta si conserva el código del equipo, y ofrece regenerarlo. No se hace solo, porque el código lo comparte todo el equipo.
+- **Contraseñas:** los admins de una organización de la que la persona salió no pueden darle un código para restablecerla, y uno pendiente deja de servir mientras esté fuera.
+- **Después:** se abre otra de sus organizaciones, con un aviso; si no le queda ninguna, una pantalla para unirse a una o crear la suya. Sus otras pestañas dicen que salió, no que lo expulsaron: una organización que ya no está en `GET /me` es una de la que salió, y la que lo expulsó sigue ahí, con `expelled`.
+- **A la vez:** de salir y ser expulsado, o de salir y aceptar la propiedad, solo se guarda una cosa; la otra recibe `changed_meanwhile`. Una propiedad ofrecida a quien salió deja de valer. Si se pierde la respuesta, la interfaz pregunta quién es la persona y averigua si ya está fuera, en vez de mostrar un error.
+- **API:** `POST /organizations/{org}/departure`, sin cuerpo, que responde 204. Errores: `owner_must_transfer` y `changed_meanwhile` (409), `not_allowed` (403). Impedir que alguien vuelva es `POST /organizations/{org}/members/{username}/expulsion`, el de expulsar, y cada miembro de la lista lleva `left`. No existe en modo local, y MCP no la ofrece.
+- **Rastro:** `MemberLeft`, con quién y cuándo. El módulo `projects` reacciona como a una expulsión, con quien salió como actor.
+- **Almacenamiento:** migración `0054_member_departure`: `ORGANIZATION_MEMBER.left_at`. Deshacerla deja como expulsado a quien había salido, para que nadie vuelva a entrar por retroceder de versión.
+- **Límites aceptados:** un owner que está solo no puede salir hasta que se pueda eliminar la organización (E18-6). Los tokens personales no funcionan mientras la persona está fuera y vuelven a funcionar si regresa. Una cuenta desactivada hay que reactivarla antes de salir.
+
 ## Sin decidir
 
 - Alcances de los tokens de las cuentas de servicio (E1-9) y contrato de la API pública.

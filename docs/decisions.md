@@ -1955,6 +1955,22 @@ Date of this round: November 10, 2026.
 - **Long names:** one of a single long word breaks in the title and is cut in the bar, instead of widening the page.
 - **Out:** a key of its own in the addresses (E18-10) and changing the name in local mode.
 
+## D109 · Leaving the organization on one's own (E18-9)
+
+- **Decision (approved by the product owner, 2026-12-31):** any member or admin leaves from "Leave the organization", at the end of "Organization". Their account, their sessions, their other organizations and the history of what they did stay. The owner cannot: they are told to transfer the ownership first (D102).
+- **Leaving is not being expelled:** whoever left comes back with the team code, always as `Member`. Whoever was expelled does not: only the owner or an admin readmits them (D22).
+- **Projects:** they leave all those of the organization, as in an expulsion, and where they were the only admin the owner becomes one (D25, D26). On coming back they recover none. Having been removed from a project by its admin lasts through leaving and coming back: its code still does not let them in (D33). The issues assigned to them stay assigned.
+- **What the window warns about,** without asking for the password: what they lose, the names of the projects where they are the only admin, whose issues the owner will see, and, if it is their only organization, that nobody will be able to give them a code if they forget the password.
+- **Who left, in the list:** members do not see them. The owner and the admins do, in the filter "Left", with their username and without their email. From there they can **keep them from coming back**, which is expelling them: from then on they are in "Expelled".
+- **A reminder about the team code:** after expelling someone or keeping them from coming back, the interface says that they could sign up with another account if they still have the team code, and offers to regenerate it. It is not done on its own, since the code is shared by the whole team.
+- **Passwords:** the admins of an organization the person left cannot give them a code to reset it, and a pending one stops working while they are out.
+- **Afterwards:** another of their organizations opens, with a notice; without any, a screen to join one or create their own. Their other tabs say that they left, not that they were expelled: an organization that is no longer in `GET /me` was left, and one that expelled them is still there, with `expelled`.
+- **At the same time:** of leaving and being expelled, or of leaving and accepting the ownership, only one is saved; the other gets `changed_meanwhile`. An ownership offered to whoever left is no longer valid. If the answer is lost, the interface asks who the person is and learns whether they are out, instead of showing an error.
+- **API:** `POST /organizations/{org}/departure`, without a body, which answers 204. Errors: `owner_must_transfer` and `changed_meanwhile` (409), `not_allowed` (403). Keeping someone from coming back is `POST /organizations/{org}/members/{username}/expulsion`, the one of expelling, and each member of the list has `left`. It does not exist in local mode, and MCP does not offer it.
+- **Trace:** `MemberLeft`, with who and when. The `projects` module reacts to it as to an expulsion, with whoever left as the actor.
+- **Storage:** migration `0054_member_departure`: `ORGANIZATION_MEMBER.left_at`. Undoing it leaves whoever had left as expelled, so that nobody gets back in by going back a version.
+- **Accepted limits:** an owner who is alone cannot leave until the organization can be deleted (E18-6). Personal tokens do not work while the person is out, and work again if they come back. A deactivated account has to be reactivated before leaving.
+
 ## Undecided
 
 - Scopes of the tokens of service accounts (E1-9) and the public API contract.
