@@ -8,8 +8,9 @@ use ceiba_identity::application::ports::OrganizationRepository as _;
 use ceiba_identity::application::{
     AnswerOwnershipTransfer, ChangeOrganizationRole, ChangePassword, ChangePasswordCommand,
     DeactivateAccount, DeactivateAccountCommand, ExpelMember, FoundOrganization,
-    FoundOrganizationCommand, LogIn, LogInCommand, OfferOwnership, ReactivateAccount,
-    ReadmitMember, RegisterWithTeamCode, RegisterWithTeamCodeCommand,
+    FoundOrganizationCommand, JoinOrganization, LeaveOrganization, LogIn, LogInCommand,
+    OfferOwnership, ReactivateAccount, ReadmitMember, RegisterWithTeamCode,
+    RegisterWithTeamCodeCommand,
 };
 use ceiba_identity::domain::{
     AccountId as IdentityAccountId, IdentityEvent, LoginThrottlePolicy, OrganizationId,
@@ -301,6 +302,7 @@ async fn created_project(
 }
 
 #[given(expr = "que {string} añadió a {string} al proyecto {string} como miembro")]
+#[when(expr = "{string} añade a {string} al proyecto {string} como miembro")]
 async fn added_member(world: &mut ServerWorld, actor: String, member: String, key: String) {
     let actor = account(world, &actor).await;
     let member = account(world, &member).await;
@@ -603,6 +605,34 @@ async fn expels(world: &mut ServerWorld, actor: String, member: String, _organiz
 #[when(expr = "{string} readmite a {string} en {string}")]
 async fn readmits(world: &mut ServerWorld, actor: String, member: String, _organization: String) {
     readmit(world, &actor, &member).await;
+}
+
+#[when(expr = "{string} sale de {string}")]
+async fn leaves(world: &mut ServerWorld, member: String, _organization: String) {
+    LeaveOrganization::new(
+        &world.accounts,
+        &world.accounts.organizations(),
+        &DiscardedEvents,
+        &world.clock,
+        &ids(world),
+    )
+    .execute(identity_account(world, &member).await, organization(world))
+    .await
+    .unwrap();
+}
+
+#[when(expr = "{string} vuelve a {string} con el código del equipo")]
+async fn comes_back(world: &mut ServerWorld, member: String, _organization: String) {
+    JoinOrganization::new(
+        &world.accounts,
+        &world.accounts.organizations(),
+        &DiscardedEvents,
+        &world.clock,
+        &ids(world),
+    )
+    .execute(identity_account(world, &member).await, TEAM_CODE)
+    .await
+    .unwrap();
 }
 
 #[when(expr = "{string} se registra en {string} con el código del equipo")]
