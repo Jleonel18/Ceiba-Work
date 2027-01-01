@@ -22,6 +22,7 @@ mod founding;
 mod github;
 mod health;
 mod joining;
+mod leaving;
 mod local;
 mod logs;
 mod mcp;

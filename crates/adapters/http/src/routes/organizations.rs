@@ -1,13 +1,14 @@
 //! `/organizations`: founding the first organization (E1-1) and joining
 //! another one (E18-2); `/account/organizations`: founding one more with the
-//! account of the session (E18-1); and `/organizations/{org}/name` (E18-8).
+//! account of the session (E18-1); and `/organizations/{org}/name` (E18-8)
+//! and `/organizations/{org}/departure` (E18-9).
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use ceiba_identity::application::{
     FoundAnotherOrganization, FoundOrganization, FoundOrganizationCommand, JoinOrganization,
-    RenameOrganization,
+    LeaveOrganization, RenameOrganization,
 };
 use serde::{Deserialize, Serialize};
 
@@ -170,4 +171,25 @@ pub(crate) async fn rename<P: IdentityPorts>(
         organization_id: wire::id(renamed.id.as_id()),
         name: renamed.name,
     }))
+}
+
+/// `POST /organizations/{org}/departure`: the person of the session leaves
+/// the organization.
+pub(crate) async fn leave<P: IdentityPorts>(
+    State(state): State<AppState<P>>,
+    session: CurrentSession,
+    PathParams(organization): PathParams<String>,
+) -> Result<StatusCode, ApiError> {
+    let organization = wire::organization_id(&organization)?;
+    let ports = &*state.ports;
+    LeaveOrganization::new(
+        ports.accounts(),
+        ports.organizations(),
+        ports.events(),
+        ports.clock(),
+        ports.ids(),
+    )
+    .execute(session.account_id, organization)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }

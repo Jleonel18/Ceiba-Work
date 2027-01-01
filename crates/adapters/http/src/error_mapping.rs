@@ -29,9 +29,9 @@ use ceiba_identity::application::{
     AuthenticateAccessTokenError, AuthenticateError, ChangeOrganizationRoleError,
     ChangePasswordError, CompletePasswordResetError, CreateAccessTokenError,
     DeactivateAccountError, ExpelMemberError, FoundAnotherOrganizationError,
-    FoundOrganizationError, IssuePasswordResetError, JoinOrganizationError, ListMembersError,
-    LogInError, LogOutError, OfferOwnershipError, OpenLocalWorkspaceError, OwnershipTransferError,
-    ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError,
+    FoundOrganizationError, IssuePasswordResetError, JoinOrganizationError, LeaveOrganizationError,
+    ListMembersError, LogInError, LogOutError, OfferOwnershipError, OpenLocalWorkspaceError,
+    OwnershipTransferError, ReadmitMemberError, RegenerateTeamCodeError, RegisterWithTeamCodeError,
     RenameOrganizationError, RevokeAccessTokenError, ViewOwnershipTransferError, ViewTeamCodeError,
 };
 use ceiba_identity::domain::{
@@ -405,6 +405,17 @@ impl From<ExpelMemberError> for ApiError {
             ExpelMemberError::AlreadyExpelled => conflict("already_expelled"),
             ExpelMemberError::Changed => changed_meanwhile(),
             ExpelMemberError::Storage(error) => error.into(),
+        }
+    }
+}
+
+impl From<LeaveOrganizationError> for ApiError {
+    fn from(error: LeaveOrganizationError) -> Self {
+        match error {
+            LeaveOrganizationError::NotAllowed => Self::not_allowed(),
+            LeaveOrganizationError::IsOwner => conflict("owner_must_transfer"),
+            LeaveOrganizationError::Changed => changed_meanwhile(),
+            LeaveOrganizationError::Storage(error) => error.into(),
         }
     }
 }

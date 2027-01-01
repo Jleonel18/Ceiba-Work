@@ -28,6 +28,8 @@ pub(crate) struct MemberResponse {
     role: &'static str,
     active: bool,
     expelled: bool,
+    /// Left on their own (E18-9). Only for those who see it, as `expelled`.
+    left: bool,
     email: Option<String>,
 }
 
@@ -53,6 +55,7 @@ pub(crate) async fn list<P: IdentityPorts>(
                 role: wire::role(member.role),
                 active: member.active,
                 expelled: member.expelled,
+                left: member.left,
                 email: member.email,
             })
             .collect(),
@@ -60,7 +63,8 @@ pub(crate) async fn list<P: IdentityPorts>(
     Ok(([session::no_store()], Json(body)))
 }
 
-/// `POST /organizations/{org}/members/{username}/expulsion`.
+/// `POST /organizations/{org}/members/{username}/expulsion`. On someone who
+/// left it keeps them from coming back with the team code (E18-9).
 pub(crate) async fn expel<P: IdentityPorts>(
     State(state): State<AppState<P>>,
     session: CurrentSession,
